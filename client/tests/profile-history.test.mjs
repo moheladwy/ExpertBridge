@@ -302,7 +302,8 @@ test('post edits and soft deletion refresh titles in other authors’ loaded com
   await finishRefetches();
   assert.equal(commentsApiSlice.endpoints.getProfileCommentsPaged.select(args)(store.getState()).data.pages[0].data[0].postTitle, 'Edited title');
   requests.length = 0;
-  await store.dispatch(postsApiSlice.endpoints.deletePost.initiate({ postId: 'p1', authorId: 'alice' })).unwrap();
+  const deleted = await store.dispatch(postsApiSlice.endpoints.deletePost.initiate({ postId: 'p1', authorId: 'alice' })).unwrap();
+  assert.equal(deleted, null);
   await finishRefetches();
   assert.equal(commentsApiSlice.endpoints.getProfileCommentsPaged.select(args)(store.getState()).data.pages[0].data[0].postTitle, null);
   assert.equal(requests.includes('GET /api/profiles/bob'), false);

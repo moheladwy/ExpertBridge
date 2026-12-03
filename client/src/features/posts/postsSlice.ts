@@ -406,7 +406,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 			},
 		}),
 
-		deletePost: builder.mutation<void, { postId: string; authorId: string }>({
+		deletePost: builder.mutation<null, { postId: string; authorId: string }>({
 			query: ({ postId }) => ({
 				url: `/posts/${postId}`,
 				method: "DELETE",
