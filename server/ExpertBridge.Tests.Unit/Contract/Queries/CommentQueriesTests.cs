@@ -369,4 +369,214 @@ public sealed class CommentQueriesTests : IDisposable
         results.First().PostId.ShouldBe("post-123");
         results.First().Content.ShouldBe("Comment for post 123");
     }
+
+    [Fact]
+    public async Task SelectFlatCommentResponse_WithBuildCommentTree_ShouldNestRepliesAtAllDepths()
+    {
+        // Arrange
+        var author = TestDataBuilder.CreateProfile(id: "author-profile-1", userId: "author-user-1");
+        var now = DateTime.UtcNow;
+
+        var root = TestDataBuilder.CreateComment(author.Id, "Root", "post-123", id: "root", createdAt: now);
+        var laterReply = TestDataBuilder.CreateComment(
+            author.Id, "Later reply", "post-123", parentCommentId: "root", id: "reply-b", createdAt: now.AddMinutes(2));
+        var earlierReply = TestDataBuilder.CreateComment(
+            author.Id, "Earlier reply", "post-123", parentCommentId: "root", id: "reply-a", createdAt: now.AddMinutes(1));
+        var nestedReply = TestDataBuilder.CreateComment(
+            author.Id, "Nested reply", "post-123", parentCommentId: "reply-a", id: "reply-a-1",
+            createdAt: now.AddMinutes(3));
+        var deepReply = TestDataBuilder.CreateComment(
+            author.Id, "Deep reply", "post-123", parentCommentId: "reply-a-1", id: "reply-a-1-1",
+            createdAt: now.AddMinutes(4));
+
+        _context.Profiles.Add(author);
+        _context.Comments.AddRange(root, laterReply, earlierReply, nestedReply, deepReply);
+        await _context.SaveChangesAsync();
+
+        // SaveChanges stamps CreatedAt on insert, so set the intended timestamps afterwards.
+        root.CreatedAt = now;
+        earlierReply.CreatedAt = now.AddMinutes(1);
+        laterReply.CreatedAt = now.AddMinutes(2);
+        nestedReply.CreatedAt = now.AddMinutes(3);
+        deepReply.CreatedAt = now.AddMinutes(4);
+        await _context.SaveChangesAsync();
+
+        // Act
+        var flat = await _context.Comments
+            .Where(c => c.PostId == "post-123")
+            .SelectFlatCommentResponse(null)
+            .ToListAsync();
+        var tree = flat.BuildCommentTree();
+
+        // Assert
+        tree.Count.ShouldBe(1);
+        tree[0].Id.ShouldBe("root");
+        tree[0].Replies.Select(r => r.Id).ShouldBe(["reply-a", "reply-b"]);
+        tree[0].Replies[0].Replies.Single().Id.ShouldBe("reply-a-1");
+        tree[0].Replies[0].Replies[0].Replies.Single().Id.ShouldBe("reply-a-1-1");
+        tree[0].Replies[0].Replies[0].Replies[0].ParentCommentId.ShouldBe("reply-a-1");
+    }
+
+    [Fact]
+    public async Task SelectFlatCommentResponse_ShouldComputeVotesAndUserVoteStateForReplies()
+    {
+        // Arrange
+        var author = TestDataBuilder.CreateProfile(id: "author-profile-1", userId: "author-user-1");
+        var root = TestDataBuilder.CreateComment(author.Id, postId: "post-123", id: "root");
+        var reply = TestDataBuilder.CreateComment(author.Id, postId: "post-123", parentCommentId: "root", id: "reply");
+
+        _context.Profiles.Add(author);
+        _context.Comments.AddRange(root, reply);
+        _context.Set<CommentVote>().AddRange(
+            TestDataBuilder.CreateCommentVote("root", "voter-1"),
+            TestDataBuilder.CreateCommentVote("reply", "current-user-profile"),
+            TestDataBuilder.CreateCommentVote("reply", "voter-1"),
+            TestDataBuilder.CreateCommentVote("reply", "voter-2", false));
+        await _context.SaveChangesAsync();
+
+        // Act
+        var tree = (await _context.Comments
+                .Where(c => c.PostId == "post-123")
+                .SelectFlatCommentResponse("current-user-profile")
+                .ToListAsync())
+            .BuildCommentTree();
+
+        // Assert
+        var rootResponse = tree.Single();
+        rootResponse.Upvotes.ShouldBe(1);
+        rootResponse.Downvotes.ShouldBe(0);
+        rootResponse.IsUpvoted.ShouldBeFalse();
+
+        var replyResponse = rootResponse.Replies.Single();
+        replyResponse.Upvotes.ShouldBe(2);
+        replyResponse.Downvotes.ShouldBe(1);
+        replyResponse.IsUpvoted.ShouldBeTrue();
+        replyResponse.IsDownvoted.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SelectFlatCommentResponse_ShouldProjectAuthorAndMedias()
+    {
+        // Arrange
+        var author = TestDataBuilder.CreateProfile(
+            id: "author-profile-1",
+            userId: "author-user-1",
+            firstName: "Jane",
+            lastName: "Doe",
+            username: "janedoe",
+            jobTitle: "Plumber");
+        var comment = TestDataBuilder.CreateComment(author.Id, postId: "post-123", id: "comment-1");
+        var media = (CommentMedia)TestDataBuilder.CreatePostMedia(
+            commentId: "comment-1", key: "photo.jpg", type: "image/jpeg", id: "media-1");
+
+        _context.Profiles.Add(author);
+        _context.Comments.Add(comment);
+        _context.Add(media);
+        await _context.SaveChangesAsync();
+
+        // Act
+        var result = await _context.Comments
+            .Where(c => c.PostId == "post-123")
+            .SelectFlatCommentResponse(null)
+            .SingleAsync();
+
+        // Assert
+        result.Author.ShouldNotBeNull();
+        result.Author!.Id.ShouldBe("author-profile-1");
+        result.Author.UserId.ShouldBe("author-user-1");
+        result.Author.FirstName.ShouldBe("Jane");
+        result.Author.LastName.ShouldBe("Doe");
+        result.Author.Username.ShouldBe("janedoe");
+        result.Author.JobTitle.ShouldBe("Plumber");
+        result.Medias.ShouldNotBeNull();
+        var mediaResponse = result.Medias!.Single();
+        mediaResponse.Id.ShouldBe("media-1");
+        mediaResponse.Type.ShouldBe("image/jpeg");
+        mediaResponse.Url.ShouldBe("https://expert-bridge-media.s3.amazonaws.com/photo.jpg");
+    }
+
+    [Fact]
+    public async Task SelectFlatCommentResponse_ShouldExcludeDeletedCommentsRepliesAndAuthors()
+    {
+        // Arrange
+        var author = TestDataBuilder.CreateProfile(id: "author-profile-1", userId: "author-user-1");
+        var deletedAuthor = TestDataBuilder.CreateProfile(id: "deleted-profile", userId: "deleted-user");
+        deletedAuthor.IsDeleted = true;
+
+        var visibleRoot = TestDataBuilder.CreateComment(author.Id, postId: "post-123", id: "visible-root");
+        var deletedRoot = TestDataBuilder.CreateComment(author.Id, postId: "post-123", id: "deleted-root");
+        deletedRoot.IsDeleted = true;
+        var orphanReply = TestDataBuilder.CreateComment(
+            author.Id, postId: "post-123", parentCommentId: "deleted-root", id: "orphan-reply");
+        var deletedAuthorReply = TestDataBuilder.CreateComment(
+            deletedAuthor.Id, postId: "post-123", parentCommentId: "visible-root", id: "deleted-author-reply");
+
+        _context.Profiles.AddRange(author, deletedAuthor);
+        _context.Comments.AddRange(visibleRoot, deletedRoot, orphanReply, deletedAuthorReply);
+        await _context.SaveChangesAsync();
+
+        // Act
+        var tree = (await _context.Comments
+                .Where(c => c.PostId == "post-123")
+                .SelectFlatCommentResponse(null)
+                .ToListAsync())
+            .BuildCommentTree();
+
+        // Assert
+        tree.Select(c => c.Id).ShouldBe(["visible-root"]);
+        tree[0].Replies.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void BuildCommentTree_ShouldHandleVeryDeepThreadsWithoutRecursion()
+    {
+        // Arrange
+        const int depth = 100_000;
+        var start = DateTime.UtcNow;
+        var flat = Enumerable.Range(0, depth)
+            .Select(i => new CommentResponse
+            {
+                Id = $"c{i}",
+                AuthorId = "author",
+                Content = "x",
+                ParentCommentId = i == 0 ? null : $"c{i - 1}",
+                CreatedAt = start.AddSeconds(i)
+            })
+            .ToList();
+
+        // Act
+        var tree = flat.BuildCommentTree();
+
+        // Assert
+        tree.Count.ShouldBe(1);
+        var node = tree[0];
+        var levels = 1;
+        while (node.Replies.Count > 0)
+        {
+            node = node.Replies.Single();
+            levels++;
+        }
+
+        levels.ShouldBe(depth);
+    }
+
+    [Fact]
+    public void BuildCommentTree_ShouldOmitCommentsInParentCycles()
+    {
+        // Arrange
+        var now = DateTime.UtcNow;
+        List<CommentResponse> flat =
+        [
+            new() { Id = "root", AuthorId = "a", Content = "x", CreatedAt = now },
+            new() { Id = "a", AuthorId = "a", Content = "x", ParentCommentId = "b", CreatedAt = now },
+            new() { Id = "b", AuthorId = "a", Content = "x", ParentCommentId = "a", CreatedAt = now }
+        ];
+
+        // Act
+        var tree = flat.BuildCommentTree();
+
+        // Assert
+        tree.Select(c => c.Id).ShouldBe(["root"]);
+        tree[0].Replies.ShouldBeEmpty();
+    }
 }

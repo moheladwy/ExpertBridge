@@ -30,6 +30,7 @@ public static class CommentQueries
     {
         return query
             .AsNoTracking()
+            .AsSplitQuery()
             .Where(c => c.ParentCommentId == null)
             .Include(c => c.Votes)
             .Include(c => c.Author)
@@ -63,8 +64,6 @@ public static class CommentQueries
         this IQueryable<Comment> query,
         string? userProfileId)
     {
-        var hasReplies = query.Any(c => c.Replies.Count > 0);
-
         return query
             .Select(c => SelectCommentResponseFromFullComment(c, userProfileId));
     }
@@ -101,5 +100,108 @@ public static class CommentQueries
                 .SelectCommentResponseFromFullComment(userProfileId)
                 .ToList()
         };
+    }
+
+    /// <summary>
+    ///     Projects comments to flat <see cref="CommentResponse" /> rows entirely in SQL, without populating
+    ///     <see cref="CommentResponse.Replies" />.
+    /// </summary>
+    /// <param name="query">The source queryable of comments (top-level comments and replies alike).</param>
+    /// <param name="userProfileId">The ID of the current user for determining vote states.</param>
+    /// <returns>A queryable of flat comment responses; combine with <see cref="BuildCommentTree" /> to nest them.</returns>
+    /// <remarks>
+    ///     Vote counts and the current user's vote state are computed as SQL aggregates, so vote rows are never
+    ///     transferred. Only the author columns needed by <see cref="AuthorResponse" /> are selected (the profile's
+    ///     embedding vector is not loaded), and medias are fetched in a separate split query, so there is no
+    ///     cartesian explosion between votes, medias and replies. Comments whose author is soft-deleted are excluded,
+    ///     matching the behavior of <see cref="FullyPopulatedCommentQuery(IQueryable{Comment})" />.
+    /// </remarks>
+    public static IQueryable<CommentResponse> SelectFlatCommentResponse(
+        this IQueryable<Comment> query,
+        string? userProfileId)
+    {
+        return query
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Where(c => c.Author != null)
+            .Select(c => new CommentResponse
+            {
+                Id = c.Id,
+                Content = c.Content,
+                Author = new AuthorResponse
+                {
+                    Id = c.Author.Id,
+                    UserId = c.Author.UserId,
+                    JobTitle = c.Author.JobTitle,
+                    ProfilePictureUrl = c.Author.ProfilePictureUrl,
+                    FirstName = c.Author.FirstName,
+                    LastName = c.Author.LastName,
+                    Username = c.Author.Username
+                },
+                AuthorId = c.AuthorId,
+                PostId = c.PostId,
+                JobPostingId = c.JobPostingId,
+                ParentCommentId = c.ParentCommentId,
+                LastModified = c.UpdatedAt,
+                Upvotes = c.Votes.Count(v => v.IsUpvote),
+                Downvotes = c.Votes.Count(v => !v.IsUpvote),
+                IsUpvoted = c.Votes.Any(v => v.IsUpvote && v.ProfileId == userProfileId),
+                IsDownvoted = c.Votes.Any(v => !v.IsUpvote && v.ProfileId == userProfileId),
+                CreatedAt = c.CreatedAt.Value,
+                Medias = c.Medias
+                    .Select(m => new MediaObjectResponse
+                    {
+                        Id = m.Id,
+                        Name = m.Name,
+                        Type = m.Type,
+                        Url = $"https://expert-bridge-media.s3.amazonaws.com/{m.Key}"
+                    })
+                    .ToList()
+            });
+    }
+
+    /// <summary>
+    ///     Assembles flat comment responses (top-level comments and replies at any depth) into nested trees.
+    /// </summary>
+    /// <param name="comments">The flat comment responses, e.g. every comment of a single post.</param>
+    /// <returns>
+    ///     The top-level comments (ParentCommentId == null) ordered by CreatedAt, each with its replies nested at
+    ///     every depth and ordered by CreatedAt.
+    /// </returns>
+    /// <remarks>
+    ///     Runs in O(n) without recursion, so arbitrarily deep threads cannot overflow the stack. Replies whose
+    ///     parent is not in <paramref name="comments" /> (e.g. a soft-deleted parent) are unreachable from a
+    ///     top-level comment and are therefore omitted, as are any comments caught in a parent cycle.
+    /// </remarks>
+    public static List<CommentResponse> BuildCommentTree(this IEnumerable<CommentResponse> comments)
+    {
+        ArgumentNullException.ThrowIfNull(comments);
+
+        var ordered = comments
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id, StringComparer.Ordinal)
+            .ToList();
+
+        var byId = new Dictionary<string, CommentResponse>(ordered.Count, StringComparer.Ordinal);
+        foreach (var comment in ordered)
+        {
+            comment.Replies = [];
+            byId.TryAdd(comment.Id, comment);
+        }
+
+        var roots = new List<CommentResponse>();
+        foreach (var comment in ordered)
+        {
+            if (comment.ParentCommentId is null)
+            {
+                roots.Add(comment);
+            }
+            else if (byId.TryGetValue(comment.ParentCommentId, out var parent))
+            {
+                parent.Replies.Add(comment);
+            }
+        }
+
+        return roots;
     }
 }

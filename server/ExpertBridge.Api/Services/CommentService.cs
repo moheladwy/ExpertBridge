@@ -442,8 +442,7 @@ public sealed class CommentService
     ///     - Projects to CommentResponse DTOs
     ///     - AsNoTracking for performance
     ///     **Comment Threading:**
-    ///     Returns flat list including both top-level and nested comments.
-    ///     Client responsible for building tree structure using ParentCommentId.
+    ///     Returns the top-level comments, each with its replies nested at every depth (ordered by CreatedAt).
     ///     **Example Usage:**
     ///     <code>
     /// var comments = await commentService.GetCommentsByPostAsync("post123", currentUser.ProfileId);
@@ -468,12 +467,14 @@ public sealed class CommentService
             throw new PostNotFoundException($"Post with id={postId} was not found for retrieving comments.");
         }
 
-        var commentEntities = await _dbContext.Comments
-            .FullyPopulatedCommentQuery(c => c.PostId == postId)
-            .SelectCommentResponseFromFullComment(userProfileId)
+        // Load every comment of the post (top-level and replies at any depth) as flat SQL projections, then
+        // nest them in memory. See CommentQueries.SelectFlatCommentResponse for why this avoids issue #410.
+        var comments = await _dbContext.Comments
+            .Where(c => c.PostId == postId)
+            .SelectFlatCommentResponse(userProfileId)
             .ToListAsync();
 
-        return commentEntities;
+        return comments.BuildCommentTree();
     }
 
     /// <summary>
@@ -520,12 +521,13 @@ public sealed class CommentService
                 $"JobPosting with id={jobPostingId} was not found for retrieving comments.");
         }
 
-        var commentEntities = await _dbContext.Comments
-            .FullyPopulatedCommentQuery(c => c.JobPostingId == jobPostingId)
-            .SelectCommentResponseFromFullComment(userProfileId)
+        // Same flat projection + in-memory nesting as GetCommentsByPostAsync.
+        var comments = await _dbContext.Comments
+            .Where(c => c.JobPostingId == jobPostingId)
+            .SelectFlatCommentResponse(userProfileId)
             .ToListAsync();
 
-        return commentEntities;
+        return comments.BuildCommentTree();
     }
 
     /// <summary>
