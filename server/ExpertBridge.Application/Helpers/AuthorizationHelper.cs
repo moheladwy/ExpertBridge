@@ -83,4 +83,26 @@ public sealed class AuthorizationHelper
             .FirstOrDefaultAsync(u => u.Email == email);
         return user;
     }
+
+    /// <summary>
+    ///     Retrieves only the profile ID of the currently authenticated user.
+    /// </summary>
+    /// <returns>
+    ///     The profile ID, or <see langword="null" /> if no user is authenticated, the user doesn't exist, or the
+    ///     user has no (non-deleted) profile.
+    /// </returns>
+    /// <remarks>
+    ///     Selects a single column instead of materializing the <see cref="User" /> and its profile (including the
+    ///     profile's embedding vector), which matters on hot anonymous-friendly read endpoints.
+    /// </remarks>
+    public async Task<string?> GetCurrentUserProfileIdAsync()
+    {
+        var email = _httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.Email);
+
+        return await _dbContext.Users
+            .AsNoTracking()
+            .Where(u => u.Email == email)
+            .Select(u => u.Profile != null ? u.Profile.Id : null)
+            .FirstOrDefaultAsync();
+    }
 }

@@ -101,8 +101,7 @@ public sealed class UserService
     /// </remarks>
     public async Task<string> GetCurrentUserProfileIdOrEmptyAsync()
     {
-        var user = await _authHelper.GetCurrentUserAsync();
-        return user?.Profile?.Id ?? string.Empty;
+        return await _authHelper.GetCurrentUserProfileIdAsync() ?? string.Empty;
     }
 
     /// <summary>
