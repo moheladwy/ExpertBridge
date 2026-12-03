@@ -16,6 +16,11 @@ export type ProfileResponse = {
 	isOnboarded: boolean;
 	commentsUpvotes: number;
 	commentsDownvotes: number;
+	// Optional during a rolling deployment with older profile responses.
+	postCount?: number;
+	commentCount?: number;
+	postsUpvotes?: number;
+	postsDownvotes?: number;
 	reputation: number;
 	skills: string[];
 };

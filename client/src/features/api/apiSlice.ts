@@ -57,6 +57,8 @@ export const apiSlice = createApi({
     "Post",
     "Comment",
     "Profile",
+    "ProfileHistory",
+    "ProfileHistoryPost",
     "Tag",
     "CurrentUserSkills",
     "ProfileSkills",

@@ -6,26 +6,28 @@ import defaultProfile from "../../../../assets/Profile-pic/ProfilePic.svg";
 
 interface ProfileCommentCardProps {
 	comment: Comment;
-	postTitle?: string;
 }
 
 const ProfileCommentCard: React.FC<ProfileCommentCardProps> = ({
 	comment,
-	postTitle,
 }) => {
 	const netVotes = comment.upvotes - comment.downvotes;
+	const discussionUrl = comment.postId
+		? `/feed/${comment.postId}`
+		: comment.jobPostingId ? `/job/${comment.jobPostingId}` : undefined;
+	const discussionTitle = comment.postId ? comment.postTitle : "Job discussion";
 
 	return (
 		<div className="group flex flex-col gap-3 p-4 border border-border rounded-xl bg-card hover:border-primary/50 hover:shadow-lg transition-all duration-300">
-			{postTitle && (
+			{discussionUrl && discussionTitle && (
 				<div className="mb-2 text-sm text-muted-foreground">
-					<span className="font-semibold">On Post: </span>
+					<span className="font-semibold">{comment.postId ? "On Post: " : "On Job: "}</span>
 					<Link
-						to={`/feed/${comment.postId}`}
+						to={discussionUrl}
 						className="hover:text-primary hover:underline transition-colors"
 						dir="auto"
 					>
-						{postTitle}
+						{discussionTitle}
 					</Link>
 				</div>
 			)}
@@ -91,12 +93,12 @@ const ProfileCommentCard: React.FC<ProfileCommentCardProps> = ({
 				</div>
 
 				{/* View post link */}
-				<Link
-					to={`/feed/${comment.postId}`}
+				{discussionUrl && <Link
+					to={discussionUrl}
 					className="text-xs font-medium text-primary hover:text-primary/80 transition-colors"
 				>
 					View Discussion →
-				</Link>
+				</Link>}
 			</div>
 		</div>
 	);

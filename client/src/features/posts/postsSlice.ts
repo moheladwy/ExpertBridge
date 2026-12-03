@@ -1,4 +1,11 @@
 import {
+	ProfileHistoryArgs,
+	ProfileHistoryPage,
+	profileHistoryQuery,
+	nextProfileHistoryPage,
+	profileHistoryTags,
+} from "../profiles/profileHistory";
+import {
 	createEntityAdapter,
 	createSelector,
 	EntityState,
@@ -13,7 +20,6 @@ import {
 	SimilarPostsResponse,
 } from "./types";
 import { RootState } from "@/app/store";
-import { useAppSelector } from "@/app/hooks";
 
 type PostsState = EntityState<Post, string>;
 const postsAdapter = createEntityAdapter<Post>({
@@ -60,6 +66,19 @@ const transformPagesToFlatPosts = (
 
 export const postsApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
+		getProfilePostsPaged: builder.infiniteQuery<ProfileHistoryPage<Post>, ProfileHistoryArgs, number>({
+			query: ({ queryArg, pageParam }) => profileHistoryQuery("posts", queryArg, pageParam),
+			infiniteQueryOptions: { initialPageParam: 1, getNextPageParam: nextProfileHistoryPage },
+			transformResponse: (response: ProfileHistoryPage<PostResponse>) => ({
+				...response,
+				data: response.data.map(postResponseTransformer),
+			}),
+			providesTags: (result, _error, { profileId }) => [
+				...profileHistoryTags("posts", profileId),
+				...(result?.pages.flatMap(page => page.data.map(post => ({ type: "ProfileHistoryPost" as const, id: post.id }))) ?? []),
+			],
+		}),
+
 		getPostsCursor: builder.infiniteQuery<
 			PostsCursorPaginatedResponse,
 			undefined, // query arg
@@ -150,6 +169,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 			}),
 			// invalidatesTags: [{ type: 'Post', id: 'LIST' }],
 			transformResponse: postResponseTransformer,
+			invalidatesTags: (result, error) => !error && result ? profileHistoryTags("posts", result.author.id) : [],
 			onQueryStarted: async (request, lifecycleApi) => {
 				try {
 					const { data: createdPost } =
@@ -184,6 +204,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 			}),
 			transformResponse: postResponseTransformer,
+			invalidatesTags: (result, error) => !error && result ? [...profileHistoryTags("posts", result.author.id), { type: "ProfileHistoryPost", id: result.id }] : [],
 			onQueryStarted: async (post, lifecycleApi) => {
 				let upvotes = post.upvotes;
 				let downvotes = post.downvotes;
@@ -261,6 +282,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 			}),
 			transformResponse: postResponseTransformer,
+			invalidatesTags: (result, error) => !error && result ? [...profileHistoryTags("posts", result.author.id), { type: "ProfileHistoryPost", id: result.id }] : [],
 			onQueryStarted: async (post, lifecycleApi) => {
 				let upvotes = post.upvotes;
 				let downvotes = post.downvotes;
@@ -340,6 +362,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 				body: updateData,
 			}),
+			invalidatesTags: (result, error) => !error && result ? [...profileHistoryTags("posts", result.author.id), { type: "ProfileHistoryPost", id: result.id }] : [],
 			onQueryStarted: async (request, lifecycleApi) => {
 				const getPostsPatchResult = lifecycleApi.dispatch(
 					postsApiSlice.util.updateQueryData(
@@ -347,9 +370,8 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 						undefined,
 						(draft) => {
 							// const updateCandidate = draft.entities[request.postId];
-							const updateCandidate = useAppSelector((state) =>
-								selectPostById(state, request.postId)
-							);
+							const updateCandidate = draft.pages.flatMap(page => page.posts)
+								.find(post => post.id === request.postId);
 							if (updateCandidate) {
 								updateCandidate.title =
 									request.title ?? updateCandidate.title;
@@ -384,14 +406,15 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 			},
 		}),
 
-		deletePost: builder.mutation<void, string>({
-			query: (postId) => ({
+		deletePost: builder.mutation<void, { postId: string; authorId: string }>({
+			query: ({ postId }) => ({
 				url: `/posts/${postId}`,
 				method: "DELETE",
 			}),
-			onQueryStarted: async (postId, lifecycleApi) => {
+			invalidatesTags: (_result, error, { postId, authorId }) => error ? [] : [...profileHistoryTags("posts", authorId), { type: "ProfileHistoryPost", id: postId }],
+			onQueryStarted: async ({ postId }, lifecycleApi) => {
 				try {
-					const response = await lifecycleApi.queryFulfilled;
+					await lifecycleApi.queryFulfilled;
 
 					const getPostsPatchResult = lifecycleApi.dispatch(
 						postsApiSlice.util.updateQueryData(
@@ -432,6 +455,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 });
 
 export const {
+	useGetProfilePostsPagedInfiniteQuery,
 	useGetPostQuery,
 	useGetSimilarPostsQuery,
 	useGetAllPostsByProfileIdQuery,

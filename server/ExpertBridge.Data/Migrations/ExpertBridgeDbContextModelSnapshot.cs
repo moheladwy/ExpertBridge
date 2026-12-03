@@ -203,6 +203,12 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("AuthorId");
 
+                    b.HasIndex("AuthorId", "CreatedAt", "Id")
+                        .IsDescending(false, true, false);
+
+                    b.HasIndex("AuthorId", "UpdatedAt", "Id")
+                        .IsDescending(false, true, false);
+
                     b.HasIndex("IsProcessed");
 
                     b.HasIndex("JobPostingId");
@@ -1277,6 +1283,12 @@ namespace ExpertBridge.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AuthorId");
+
+                    b.HasIndex("AuthorId", "CreatedAt", "Id")
+                        .IsDescending(false, true, false);
+
+                    b.HasIndex("AuthorId", "UpdatedAt", "Id")
+                        .IsDescending(false, true, false);
 
                     b.HasIndex("Embedding")
                         .HasAnnotation("Npgsql:StorageParameter:ef_construction", 128)

@@ -1,3 +1,5 @@
+import { skipToken } from "@reduxjs/toolkit/query";
+import { ProfilePostsHistory, ProfileCommentsHistory } from "@/views/components/common/profile/ProfileHistory";
 import { useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/views/components/ui/button";
 import {
@@ -7,7 +9,7 @@ import {
 	TabsTrigger,
 } from "@/views/components/ui/tabs";
 import { Badge } from "@/views/components/ui/badge";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Separator } from "@/views/components/ui/separator";
 import { useGetProfileByIdQuery } from "@/features/profiles/profilesSlice";
 import { UserPlusIcon } from "lucide-react";
@@ -15,11 +17,6 @@ import useIsUserLoggedIn from "@/hooks/useIsUserLoggedIn";
 import defaultProfile from "../../../assets/Profile-pic/ProfilePic.svg";
 import { Skeleton } from "@/views/components/ui/skeleton";
 import toast from "react-hot-toast";
-import { useGetAllPostsByProfileIdQuery } from "@/features/posts/postsSlice";
-import { useGetCommentsByUserIdQuery } from "@/features/comments/commentsSlice";
-import ProfilePostCard from "@/views/components/common/posts/ProfilePostCard";
-import ProfileCommentCard from "@/views/components/common/comments/ProfileCommentCard";
-import { Comment } from "@/features/comments/types";
 import HiringModal from "@/views/components/common/jobs/HiringModal";
 
 const UserProfilePage = () => {
@@ -28,38 +25,14 @@ const UserProfilePage = () => {
 	const [_, __, ___, authUser, appUser] = useIsUserLoggedIn();
 
 	const {
-		data: profile,
-		isLoading: isProfileLoading,
+		currentData: profile,
+		isFetching: isProfileFetching,
 		error,
-	} = useGetProfileByIdQuery(userId || "");
+	} = useGetProfileByIdQuery(userId || skipToken);
 
+	const isProfileLoading = !profile && isProfileFetching;
 	const [activeTab, setActiveTab] = useState("questions");
 	const [isHiringModalOpen, setIsHiringModalOpen] = useState(false);
-
-	const {
-		data: userPosts,
-		isLoading: isPostsLoading,
-		isError: isPostsError,
-		error: postsError,
-	} = useGetAllPostsByProfileIdQuery(userId || "");
-
-	const {
-		data: userComments,
-		isLoading: isCommentsLoading,
-		isError: isCommentsError,
-		error: commentsError,
-	} = useGetCommentsByUserIdQuery(userId || "");
-
-	console.log("userComments", userComments);
-
-	// Calculate total upvotes from all user posts
-	const totalUpvotes = useMemo(() => {
-		return userPosts?.reduce((sum, post) => sum + post.upvotes, 0) || 0;
-	}, [userPosts]);
-
-	const totalDownvotes = useMemo(() => {
-		return userPosts?.reduce((sum, post) => sum + post.downvotes, 0) || 0;
-	}, [userPosts]);
 
 	// Check if the requested profile is the current user's profile
 	useEffect(() => {
@@ -76,33 +49,20 @@ const UserProfilePage = () => {
 				"Error loading profile. This user may not exist or you may not have permission to view their profile."
 			);
 		}
-
-		if (isCommentsError && commentsError) {
-			toast.error("Error loading user comments.");
-			console.error("Error loading comments:", commentsError);
-		}
-	}, [error, isCommentsError, commentsError]);
+	}, [error]);
 
 	const fullName = `${profile?.firstName || ""} ${profile?.lastName || ""}`;
 	const jobTitle = profile?.jobTitle || "Expert";
 	const username = profile?.username;
 	const bio = profile?.bio || "No bio availabe";
 
-	// Placeholder stats - these would come from API calls
+	// Profile totals stay independent of the loaded history pages.
 	const stats = {
-		questions: userPosts?.length,
-		votes: totalUpvotes - totalDownvotes,
-		answers: userComments?.length || 0,
+		questions: profile?.postCount ?? "—",
+		votes: profile?.postsUpvotes !== undefined && profile?.postsDownvotes !== undefined
+			? profile.postsUpvotes - profile.postsDownvotes : undefined,
+		answers: profile?.commentCount ?? "—",
 		skills: profile?.skills?.length || 0,
-	};
-
-	// Helper function to find post title by post ID
-	const getPostTitleById = (postId: string) => {
-		if (userPosts) {
-			const post = userPosts.find((p) => p.id === postId);
-			return post ? post.title : "Unknown Post";
-		}
-		return "Unknown Post";
 	};
 
 	// Handle hiring modal
@@ -229,7 +189,7 @@ const UserProfilePage = () => {
 
 					{/* Stats Section */}
 					<div className="grid grid-cols-4 gap-4 my-6">
-						{isProfileLoading || isCommentsLoading ? (
+						{isProfileLoading ? (
 							<>
 								<div className="text-center p-4 rounded-xl bg-muted/30">
 									<Skeleton className="h-10 w-16 mx-auto mb-2" />
@@ -260,10 +220,10 @@ const UserProfilePage = () => {
 								</div>
 								<div className="text-center p-4 rounded-xl bg-muted/30 hover:bg-muted/50 transition-colors">
 									<div
-										className={`text-3xl font-bold mb-1 ${stats.votes < 0 ? "text-red-600" : stats.votes > 0 ? "text-green-600" : "text-card-foreground"}`}
+										className={`text-3xl font-bold mb-1 ${(stats.votes ?? 0) < 0 ? "text-red-600" : (stats.votes ?? 0) > 0 ? "text-green-600" : "text-card-foreground"}`}
 									>
-										{stats.votes > 0 ? "+" : ""}
-										{stats.votes}
+										{(stats.votes ?? 0) > 0 ? "+" : ""}
+										{stats.votes ?? "—"}
 									</div>
 									<div className="text-sm text-muted-foreground font-medium">
 										Total Votes
@@ -296,8 +256,7 @@ const UserProfilePage = () => {
 
 					{/* Tabs Section */}
 					<div className="my-6">
-						{isProfileLoading ||
-						(activeTab === "answers" && isCommentsLoading) ? (
+						{isProfileLoading ? (
 							<>
 								<Skeleton className="h-10 w-full mb-6" />
 								<div className="space-y-4">
@@ -318,7 +277,7 @@ const UserProfilePage = () => {
 							</>
 						) : (
 							<Tabs
-								defaultValue="questions"
+								value={activeTab}
 								onValueChange={setActiveTab}
 								className="w-full"
 							>
@@ -348,42 +307,9 @@ const UserProfilePage = () => {
 									value="questions"
 									className="space-y-4"
 								>
-									{isPostsLoading ? (
-										<div className="space-y-4">
-											{[1, 2, 3].map((i) => (
-												<div
-													key={i}
-													className="border rounded-lg p-4 border-border"
-												>
-													<Skeleton className="h-6 w-3/4 mb-2" />
-													<div className="flex my-1">
-														<Skeleton className="h-4 w-24 mr-4" />
-														<Skeleton className="h-4 w-32" />
-													</div>
-													<Skeleton className="h-16 w-full" />
-												</div>
-											))}
-										</div>
-									) : userPosts && userPosts.length > 0 ? (
-										[...userPosts]
-											.sort((a, b) =>
-												b.createdAt.localeCompare(
-													a.createdAt
-												)
-											)
-											.map((post) => (
-												<ProfilePostCard
-													key={post.id}
-													post={post}
-												/>
-											))
-									) : (
-										<div className="text-center py-12 text-muted-foreground bg-muted/30 rounded-xl">
-											<p className="text-lg">
-												This user hasn't asked any
-												questions yet.
-											</p>
-										</div>
+									{activeTab === "questions" && (
+										<ProfilePostsHistory key={userId} profileId={userId}
+											emptyMessage="This user hasn't asked any questions yet." />
 									)}
 								</TabsContent>
 
@@ -392,46 +318,9 @@ const UserProfilePage = () => {
 									value="answers"
 									className="space-y-4"
 								>
-									{isCommentsLoading ? (
-										<div className="space-y-4">
-											{[1, 2, 3].map((i) => (
-												<div
-													key={i}
-													className="border rounded-xl p-4 border-border"
-												>
-													<Skeleton className="h-6 w-3/4 mb-2" />
-													<div className="flex my-1">
-														<Skeleton className="h-4 w-24 mr-4" />
-														<Skeleton className="h-4 w-32" />
-													</div>
-													<Skeleton className="h-16 w-full" />
-												</div>
-											))}
-										</div>
-									) : userComments &&
-									  userComments.length > 0 ? (
-										[...userComments]
-											.sort((a, b) =>
-												b.createdAt.localeCompare(
-													a.createdAt
-												)
-											)
-											.map((comment: Comment) => (
-												<ProfileCommentCard
-													key={comment.id}
-													comment={comment}
-													postTitle={getPostTitleById(
-														comment.postId!
-													)}
-												/>
-											))
-									) : (
-										<div className="text-center py-12 text-muted-foreground bg-muted/30 rounded-xl">
-											<p className="text-lg">
-												This user hasn't answered any
-												questions yet.
-											</p>
-										</div>
+									{activeTab === "answers" && (
+										<ProfileCommentsHistory key={userId} profileId={userId}
+											emptyMessage="This user hasn't answered any questions yet." />
 									)}
 								</TabsContent>
 

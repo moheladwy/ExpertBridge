@@ -44,5 +44,8 @@ jobs:
       - name: Run ESLint
         run: npm run lint -- --quiet
 
+      - name: Run profile history tests
+        run: npm run test:profile-history
+
       - name: Build application
         run: npm run build

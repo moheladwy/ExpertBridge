@@ -66,14 +66,19 @@ public sealed class PostgresTestGroup : ICollectionFixture<PostgresFixture>
 public sealed class SqlCommandRecorder : DbCommandInterceptor
 {
     private readonly List<string> _commands = [];
+    private readonly List<TimeSpan> _durations = [];
 
     /// <summary>Gets the recorded command texts, in execution order.</summary>
     public IReadOnlyList<string> Commands => _commands;
+
+    /// <summary>Gets completed reader-command execution times (excluding client-side materialization).</summary>
+    public IReadOnlyList<TimeSpan> Durations => _durations;
 
     /// <summary>Forgets every recorded command.</summary>
     public void Clear()
     {
         _commands.Clear();
+        _durations.Clear();
     }
 
     /// <inheritdoc />
@@ -93,6 +98,16 @@ public sealed class SqlCommandRecorder : DbCommandInterceptor
         ArgumentNullException.ThrowIfNull(command);
         _commands.Add(command.CommandText);
         return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public override ValueTask<DbDataReader> ReaderExecutedAsync(
+        DbCommand command, CommandExecutedEventData eventData, DbDataReader result,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        _durations.Add(eventData.Duration);
+        return base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
     }
 
     /// <inheritdoc />

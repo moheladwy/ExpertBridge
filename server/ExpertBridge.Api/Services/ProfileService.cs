@@ -24,7 +24,7 @@ namespace ExpertBridge.Api.Services;
 /// <summary>
 ///     Provides profile management including updates, skill management, and AI-powered recommendations.
 /// </summary>
-public sealed class ProfileService
+public sealed partial class ProfileService
 {
     private readonly AuthorizationHelper _authHelper;
     private readonly ExpertBridgeDbContext _dbContext;
@@ -196,21 +196,20 @@ public sealed class ProfileService
 
         var skills = await GetProfileSkillsByProfileIdAsync(profile.Id, cancellationToken);
 
-        var comments = await _dbContext.CommentVotes
-            .AsNoTracking()
-            .Include(cv => cv.Comment)
-            .Where(cv => cv.Comment.AuthorId == profile.Id)
-            .Select(cv => cv.IsUpvote)
-            .ToListAsync(cancellationToken);
-        _logger.LogInformation("Retrieved {CommentCount} comments for profile ID: {ProfileId}", comments.Count,
-            profile.Id);
-
-        var upvotes = comments.Count(c => c);
-        _logger.LogInformation("Retrieved {UpvoteCount} upvotes for profile ID: {ProfileId}", upvotes, profile.Id);
-
-        var downvotes = comments.Count - upvotes;
-        _logger.LogInformation("Retrieved {DownvoteCount} downvotes for profile ID: {ProfileId}", downvotes,
-            profile.Id);
+        // Aggregate in SQL instead of transferring one value per vote. Reputation still includes replies,
+        // while CommentCount matches the top-level history shown on the profile.
+        var summary = await _dbContext.Profiles
+            .Where(p => p.Id == profile.Id)
+            .Select(p => new
+            {
+                PostCount = p.Posts.Count,
+                CommentCount = p.Comments.Count(c => c.ParentCommentId == null),
+                PostsUpvotes = _dbContext.PostVotes.Count(v => v.Post.AuthorId == p.Id && v.IsUpvote),
+                PostsDownvotes = _dbContext.PostVotes.Count(v => v.Post.AuthorId == p.Id && !v.IsUpvote),
+                CommentsUpvotes = _dbContext.CommentVotes.Count(v => v.Comment.AuthorId == p.Id && v.IsUpvote),
+                CommentsDownvotes = _dbContext.CommentVotes.Count(v => v.Comment.AuthorId == p.Id && !v.IsUpvote)
+            })
+            .SingleAsync(cancellationToken);
 
         var response = new ProfileResponse
         {
@@ -230,9 +229,13 @@ public sealed class ProfileService
             Username = profile.Username,
             IsOnboarded = profile.User.IsOnboarded,
             Skills = skills,
-            CommentsUpvotes = upvotes,
-            CommentsDownvotes = downvotes,
-            Reputation = upvotes - downvotes
+            PostCount = summary.PostCount,
+            CommentCount = summary.CommentCount,
+            PostsUpvotes = summary.PostsUpvotes,
+            PostsDownvotes = summary.PostsDownvotes,
+            CommentsUpvotes = summary.CommentsUpvotes,
+            CommentsDownvotes = summary.CommentsDownvotes,
+            Reputation = summary.CommentsUpvotes - summary.CommentsDownvotes
         };
 
         _logger.LogInformation("Successfully retrieved profile with ID: {ProfileId}", profile.Id);

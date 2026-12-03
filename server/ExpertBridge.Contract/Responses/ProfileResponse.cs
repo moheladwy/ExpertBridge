@@ -12,6 +12,18 @@ namespace ExpertBridge.Contract.Responses;
 /// </remarks>
 public sealed class ProfileResponse
 {
+    /// <summary>Gets or sets the total nondeleted posts in this profile's history.</summary>
+    public int PostCount { get; set; }
+
+    /// <summary>Gets or sets the total nondeleted top-level comments in this profile's history.</summary>
+    public int CommentCount { get; set; }
+
+    /// <summary>Gets or sets total upvotes on nondeleted posts.</summary>
+    public int PostsUpvotes { get; set; }
+
+    /// <summary>Gets or sets total downvotes on nondeleted posts.</summary>
+    public int PostsDownvotes { get; set; }
+
     /// <summary>
     ///     Gets or sets the unique identifier of the profile.
     /// </summary>

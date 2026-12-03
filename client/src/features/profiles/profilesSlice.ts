@@ -1,5 +1,6 @@
 import { apiSlice } from "../api/apiSlice";
 import { userLoggedIn } from "../auth/authSlice";
+import { profileHistoryTags } from "./profileHistory";
 import {
 	OnboardUserRequest,
 	ProfileResponse,
@@ -11,7 +12,13 @@ export const profilesApiSlice = apiSlice.injectEndpoints({
 		// Get current user profile (single profile response)
 		getCurrentUserProfile: builder.query<ProfileResponse, void>({
 			query: () => `/profiles`,
-			providesTags: ["CurrentUser"],
+			providesTags: (result) => [
+				"CurrentUser",
+				...(result ? [
+					...profileHistoryTags("posts", result.id),
+					...profileHistoryTags("comments", result.id),
+				] : []),
+			],
 			transformResponse: (response: ProfileResponse) => {
 				return response;
 			},
@@ -36,12 +43,15 @@ export const profilesApiSlice = apiSlice.injectEndpoints({
 
 		// Get profile by ID (single profile response)
 		getProfileById: builder.query<ProfileResponse, string>({
-			query: (profileId) => `/profiles/${profileId}`,
+			// Use the RTK Query cache; an HTTP cache hit after invalidation would return stale activity totals.
+			query: (profileId) => ({ url: `/profiles/${profileId}`, cache: "no-store" }),
 			transformResponse: (response: ProfileResponse) => {
 				return response;
 			},
 			providesTags: (result, error, arg) => [
 				{ type: "Profile", id: arg },
+				...profileHistoryTags("posts", arg),
+				...profileHistoryTags("comments", arg),
 			],
 		}),
 
