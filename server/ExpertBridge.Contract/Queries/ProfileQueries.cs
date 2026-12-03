@@ -77,6 +77,10 @@ public static class ProfileQueries
                 Username = p.Username,
                 IsOnboarded = p.User.IsOnboarded,
                 Skills = p.SelectSkillsNamesFromProfile(),
+                PostCount = p.Posts.Count,
+                CommentCount = p.Comments.Count(c => c.ParentCommentId == null),
+                PostsUpvotes = p.Posts.Sum(post => post.Votes.Count(v => v.IsUpvote)),
+                PostsDownvotes = p.Posts.Sum(post => post.Votes.Count(v => !v.IsUpvote)),
                 CommentsUpvotes = p.Comments.Sum(c => c.Votes.Count(v => v.IsUpvote)),
                 CommentsDownvotes = p.Comments.Sum(c => c.Votes.Count(v => !v.IsUpvote)),
                 Reputation = p.SelectReputationFromProfile()

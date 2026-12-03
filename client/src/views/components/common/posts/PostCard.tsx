@@ -74,7 +74,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, currUserId }) => {
 	};
 
 	const handleDeletePost = async () => {
-		await deletePost(memoizedPost.id);
+		await deletePost({ postId: memoizedPost.id, authorId: memoizedPost.author.id });
 	};
 
 	return (

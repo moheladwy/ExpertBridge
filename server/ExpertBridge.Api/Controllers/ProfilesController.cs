@@ -2,6 +2,7 @@ using ExpertBridge.Api.Services;
 using ExpertBridge.Application.Helpers;
 using ExpertBridge.Application.Settings;
 using ExpertBridge.Contract.Requests.OnboardUser;
+using ExpertBridge.Contract.Requests.ProfileHistory;
 using ExpertBridge.Contract.Requests.UpdateProfileRequest;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Exceptions;
@@ -72,6 +73,41 @@ public sealed class ProfilesController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         return await _profileService.GetProfileResponseByIdAsync(id, cancellationToken);
+    }
+
+    /// <summary>Gets a page of public posts by profile ID. Defaults to page 1, 20 items, createdAt descending.</summary>
+    /// <remarks>Sort by createdAt, updatedAt or popularity (net votes); order asc or desc. ID ascending breaks ties.
+    /// UpdatedAt uses PostgreSQL null ordering. Personalized vote state is never shared cached.</remarks>
+    [AllowAnonymous]
+    [HttpGet("{profileId}/posts/paged")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(PagedResponse<PostResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<PagedResponse<PostResponse>> GetPostsPage(
+        [FromRoute] string profileId,
+        [FromQuery] ProfileHistoryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var viewerId = await _authHelper.GetCurrentUserProfileIdAsync();
+        return await _profileService.GetPostsPageAsync(profileId, viewerId, request, cancellationToken);
+    }
+
+    /// <summary>Gets a flat page of top-level comment history by profile ID, including comments on job postings.</summary>
+    /// <remarks>Uses the same pagination and sorting as posts. PostTitle is null when the associated post is unavailable.</remarks>
+    [AllowAnonymous]
+    [HttpGet("{profileId}/comments/paged")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(PagedResponse<ProfileCommentResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<PagedResponse<ProfileCommentResponse>> GetCommentsPage(
+        [FromRoute] string profileId,
+        [FromQuery] ProfileHistoryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var viewerId = await _authHelper.GetCurrentUserProfileIdAsync();
+        return await _profileService.GetCommentsPageAsync(profileId, viewerId, request, cancellationToken);
     }
 
     /// <summary>

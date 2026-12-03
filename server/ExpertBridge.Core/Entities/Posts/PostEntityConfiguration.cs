@@ -15,6 +15,12 @@ public class PostEntityConfiguration : IEntityTypeConfiguration<Post>
     /// <param name="builder">The entity type builder used to configure the entity.</param>
     public void Configure(EntityTypeBuilder<Post> builder)
     {
+        builder.HasIndex(x => x.AuthorId);
+
+        // Equality by profile, then stable chronological paging in either direction.
+        builder.HasIndex(x => new { x.AuthorId, x.CreatedAt, x.Id }).IsDescending(false, true, false);
+        builder.HasIndex(x => new { x.AuthorId, x.UpdatedAt, x.Id }).IsDescending(false, true, false);
+
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id)
             .HasMaxLength(GlobalEntitiesConstraints.MaxIdLength)

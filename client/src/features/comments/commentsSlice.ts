@@ -1,3 +1,10 @@
+import {
+	ProfileHistoryArgs,
+	ProfileHistoryPage,
+	profileHistoryQuery,
+	nextProfileHistoryPage,
+	profileHistoryTags,
+} from "../profiles/profileHistory";
 import { apiSlice } from "../api/apiSlice";
 import {
 	AddCommentRequest,
@@ -29,6 +36,20 @@ const commentsResponseTransformer = (response: CommentResponse[]) => {
 
 export const commentsApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
+		getProfileCommentsPaged: builder.infiniteQuery<ProfileHistoryPage<Comment>, ProfileHistoryArgs, number>({
+			query: ({ queryArg, pageParam }) => profileHistoryQuery("comments", queryArg, pageParam),
+			infiniteQueryOptions: { initialPageParam: 1, getNextPageParam: nextProfileHistoryPage },
+			transformResponse: (response: ProfileHistoryPage<CommentResponse>) => ({
+				...response,
+				data: response.data.map(commentResponseTransformer),
+			}),
+			providesTags: (result, _error, { profileId }) => [
+				...profileHistoryTags("comments", profileId),
+				...(result?.pages.flatMap(page => page.data.flatMap(comment => comment.postId
+					? [{ type: "ProfileHistoryPost" as const, id: comment.postId }] : [])) ?? []),
+			],
+		}),
+
 		getCommentsByPostId: builder.query<Comment[], string>({
 			query: (postId) => `/posts/${postId}/comments`,
 			transformResponse: commentsResponseTransformer,
@@ -75,6 +96,10 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 			//   { type: 'Comment', id: `LIST/${arg.postId}` },
 			//   { type: 'Comment', id: arg.parentCommentId || '' } as const,
 			// ],
+			invalidatesTags: (result, error) => !error && result ? [
+				...profileHistoryTags("comments", result.authorId),
+				...(result.postId ? [{ type: "ProfileHistoryPost" as const, id: result.postId }] : []),
+			] : [],
 			onQueryStarted: async (request, lifecycleApi) => {
 				try {
 					const { data: createdComment } =
@@ -145,6 +170,10 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 				body: initialComment,
 			}),
 			transformResponse: commentResponseTransformer,
+			invalidatesTags: (result, error) => !error && result ? [
+				...profileHistoryTags("comments", result.authorId),
+				...(result.postId ? [{ type: "ProfileHistoryPost" as const, id: result.postId }] : []),
+			] : [],
 			onQueryStarted: async (request, lifecycleApi) => {
 				try {
 					const { data: createdReply } =
@@ -219,6 +248,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 			}),
 			transformResponse: commentResponseTransformer,
+			invalidatesTags: (_result, error, { authorId }) => error ? [] : profileHistoryTags("comments", authorId),
 			onQueryStarted: async (comment, lifecycleApi) => {
 				let upvotes = comment.upvotes;
 				let downvotes = comment.downvotes;
@@ -333,6 +363,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 			}),
 			transformResponse: commentResponseTransformer,
+			invalidatesTags: (_result, error, { authorId }) => error ? [] : profileHistoryTags("comments", authorId),
 			onQueryStarted: async (comment, lifecycleApi) => {
 				let upvotes = comment.upvotes;
 				let downvotes = comment.downvotes;
@@ -447,6 +478,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 				body: request,
 			}),
+			invalidatesTags: (_result, error, { authorId }) => error ? [] : profileHistoryTags("comments", authorId),
 			onQueryStarted: async (request, lifecycleApi) => {
 				const getByPostPatchResult = lifecycleApi.dispatch(
 					commentsApiSlice.util.updateQueryData(
@@ -603,8 +635,10 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 				url: `/comments/${request.commentId}`,
 				method: "DELETE",
 			}),
-			invalidatesTags: (_, __, arg) => [
+			invalidatesTags: (_result, error, arg) => error ? [] : [
 				{ type: "Comment", id: `LIST/${arg.authorId}` },
+				...profileHistoryTags("comments", arg.authorId),
+				...(arg.postId ? [{ type: "ProfileHistoryPost" as const, id: arg.postId }] : []),
 			],
 			onQueryStarted: async (request, lifecycleApi) => {
 				try {
@@ -736,6 +770,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 });
 
 export const {
+	useGetProfileCommentsPagedInfiniteQuery,
 	useGetCommentQuery,
 	useGetCommentsByPostIdQuery,
 	useGetCommentsByJobPostingIdQuery,

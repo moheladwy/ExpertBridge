@@ -31,7 +31,7 @@ import PostingTags from "../tags/PostingTags";
 
 interface FullPostWithCommentsProps {
 	post: Post;
-	deletePost: (...args: any) => any;
+	deletePost: (request: { postId: string; authorId: string }) => unknown;
 }
 
 const FullPostWithComments: React.FC<FullPostWithCommentsProps> = ({
@@ -56,7 +56,7 @@ const FullPostWithComments: React.FC<FullPostWithCommentsProps> = ({
 	};
 
 	const handleDeletePost = async () => {
-		deletePost(post.id);
+		deletePost({ postId: post.id, authorId: post.author.id });
 		navigate("/home");
 	};
 

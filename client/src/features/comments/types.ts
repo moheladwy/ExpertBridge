@@ -6,6 +6,7 @@ export interface Comment {
 	author: Author;
 	authorId: string;
 	postId?: string;
+	postTitle?: string | null;
 	jobPostingId?: string;
 	parentCommentId?: string | null;
 	content: string;
@@ -24,6 +25,7 @@ export interface CommentResponse {
 	author: Author;
 	authorId: string;
 	postId?: string;
+	postTitle?: string | null;
 	jobPostingId?: string;
 	parentCommentId?: string | null;
 	content: string;
