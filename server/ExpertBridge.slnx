@@ -17,6 +17,7 @@
     <Project Path="ExpertBridge.Worker/ExpertBridge.Worker.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="ExpertBridge.Tests.Integration/ExpertBridge.Tests.Integration.csproj" />
     <Project Path="ExpertBridge.Tests.Unit/ExpertBridge.Tests.Unit.csproj" />
   </Folder>
 </Solution>

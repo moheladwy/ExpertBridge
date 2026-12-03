@@ -15,6 +15,7 @@ using ExpertBridge.Notifications;
 using FluentValidation;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
+using BadHttpRequestException = ExpertBridge.Core.Exceptions.BadHttpRequestException;
 
 namespace ExpertBridge.Api.Services;
 
@@ -149,6 +150,9 @@ public sealed class CommentService
     /// <exception cref="ArgumentException">Thrown when Content is null or empty.</exception>
     /// <exception cref="PostNotFoundException">Thrown when neither PostId nor JobPostingId resolves to an existing entity.</exception>
     /// <exception cref="CommentNotFoundException">Thrown when ParentCommentId doesn't resolve to an existing comment.</exception>
+    /// <exception cref="BadHttpRequestException">
+    ///     Thrown when the parent comment belongs to a different post or job posting than the request.
+    /// </exception>
     /// <remarks>
     ///     **Complete Creation Workflow:**
     ///     **1. Target Validation:**
@@ -290,6 +294,15 @@ public sealed class CommentService
             {
                 throw new CommentNotFoundException($"Parent comment with id={request.ParentCommentId} was not found.");
             }
+
+            // A reply must belong to the same post/job posting as its parent; otherwise it would be listed under
+            // neither thread when comments are loaded per post/job.
+            if (NullIfEmpty(parentComment.PostId) != NullIfEmpty(request.PostId) ||
+                NullIfEmpty(parentComment.JobPostingId) != NullIfEmpty(request.JobPostingId))
+            {
+                throw new BadHttpRequestException(
+                    $"Parent comment with id={request.ParentCommentId} belongs to a different post or job posting.");
+            }
         }
 
         var comment = new Comment
@@ -416,7 +429,7 @@ public sealed class CommentService
         ArgumentException.ThrowIfNullOrEmpty(commentId);
 
         var comment = await _dbContext.Comments
-            .FullyPopulatedCommentQuery(c => c.Id == commentId) // Uses your existing query extension
+            .FullyPopulatedCommentByIdQuery(commentId)
             .SelectCommentResponseFromFullComment(userProfileId)
             .FirstOrDefaultAsync();
 
@@ -442,7 +455,8 @@ public sealed class CommentService
     ///     - Projects to CommentResponse DTOs
     ///     - AsNoTracking for performance
     ///     **Comment Threading:**
-    ///     Returns the top-level comments, each with its replies nested at every depth (ordered by CreatedAt).
+    ///     Returns the top-level comments, each carrying all of its descendant replies (at any depth) as one flat
+    ///     list ordered by CreatedAt. Every reply keeps its real ParentCommentId.
     ///     **Example Usage:**
     ///     <code>
     /// var comments = await commentService.GetCommentsByPostAsync("post123", currentUser.ProfileId);
@@ -467,8 +481,9 @@ public sealed class CommentService
             throw new PostNotFoundException($"Post with id={postId} was not found for retrieving comments.");
         }
 
-        // Load every comment of the post (top-level and replies at any depth) as flat SQL projections, then
-        // nest them in memory. See CommentQueries.SelectFlatCommentResponse for why this avoids issue #410.
+        // Load every comment of the post (top-level and replies at any depth) in one flat projection, then group
+        // the replies under their top-level comment in memory. See CommentQueries.SelectFlatCommentResponse for
+        // why this avoids issue #410, and BuildCommentTree for why the response is kept two levels deep.
         var comments = await _dbContext.Comments
             .Where(c => c.PostId == postId)
             .SelectFlatCommentResponse(userProfileId)
@@ -521,7 +536,7 @@ public sealed class CommentService
                 $"JobPosting with id={jobPostingId} was not found for retrieving comments.");
         }
 
-        // Same flat projection + in-memory nesting as GetCommentsByPostAsync.
+        // Same flat projection + in-memory grouping as GetCommentsByPostAsync.
         var comments = await _dbContext.Comments
             .Where(c => c.JobPostingId == jobPostingId)
             .SelectFlatCommentResponse(userProfileId)
@@ -722,7 +737,7 @@ public sealed class CommentService
         // Return the potentially updated comment, mapped to response
         // Re-fetch with full population to ensure response is complete.
         var updatedCommentEntity = await _dbContext.Comments
-            .FullyPopulatedCommentQuery(c => c.Id == commentId)
+            .FullyPopulatedCommentByIdQuery(commentId)
             .SelectCommentResponseFromFullComment(editorProfile.Id)
             .FirstOrDefaultAsync();
 
@@ -876,7 +891,7 @@ public sealed class CommentService
 
         // Re-fetch the comment with all details for the response
         var updatedComment = await _dbContext.Comments
-            .FullyPopulatedCommentQuery(c => c.Id == commentId)
+            .FullyPopulatedCommentByIdQuery(commentId)
             .SelectCommentResponseFromFullComment(voterProfile.Id)
             .FirstAsync();
 
@@ -999,5 +1014,10 @@ public sealed class CommentService
         await _dbContext.SaveChangesAsync();
 
         return true;
+    }
+
+    private static string? NullIfEmpty(string? value)
+    {
+        return string.IsNullOrEmpty(value) ? null : value;
     }
 }
