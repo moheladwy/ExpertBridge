@@ -201,6 +201,38 @@ const { MemoryRouter, Routes, Route } = await import('react-router-dom');
 const { default: MyProfilePage } = await import('../src/views/pages/profile/MyProfilePage.tsx');
 const { default: UserProfilePage } = await import('../src/views/pages/profile/UserProfilePage.tsx');
 const { default: ProfileCommentCard } = await import('../src/views/components/common/comments/ProfileCommentCard.tsx');
+const { default: useIsUserLoggedIn } = await import('../src/hooks/useIsUserLoggedIn.ts');
+
+test('current-user profile refresh keeps the route available after initial loading', async () => {
+  setup();
+  const profile = { id: 'alice', postCount: 1 };
+  const query = profilesApiSlice.endpoints.getCurrentUserProfile;
+  let respond;
+  globalThis.fetch = () => new Promise(resolve => { respond = resolve; });
+  function RouteProbe() {
+    const [loggedIn, loading] = useIsUserLoggedIn();
+    return createElement('span', null, loading ? 'Initial loader' : loggedIn ? 'Current route' : 'Signed out');
+  }
+  const markup = () => renderWithStore(createElement(RouteProbe));
+
+  const first = store.dispatch(query.initiate());
+  assert.match(markup(), /Initial loader/);
+  await new Promise(resolve => setImmediate(resolve));
+  respond(Response.json(profile));
+  await first.unwrap();
+  assert.match(markup(), /Current route/);
+
+  const refresh = store.dispatch(query.initiate(undefined, { forceRefetch: true }));
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.match(markup(), /Current route/);
+    assert.doesNotMatch(markup(), /Initial loader/);
+  } finally {
+    respond(Response.json({ ...profile, postCount: 2 }));
+    await refresh.unwrap();
+  }
+  assert.equal(query.select()(store.getState()).data.postCount, 2);
+});
 function renderWithStore(element, path = '/profile/alice') {
   return renderToStaticMarkup(createElement(Provider, { store },
     createElement(MemoryRouter, { initialEntries: [path] }, element)));
@@ -228,7 +260,7 @@ for (const [name, Component, current] of [['MyProfilePage', MyProfilePage, true]
     assert.match(markup, />501</);
     assert.match(markup, />342</);
     if (current) { assert.match(markup, />900</); assert.match(markup, />100</); }
-    else assert.match(markup, /600/);
+    else assert.match(markup, />\+800<\/div><div[^>]*>Total Votes<\/div>/);
     assert.match(markup, /Load More/);
     assert.equal(commentsApiSlice.endpoints.getProfileCommentsPaged.select({ profileId: 'alice' })(store.getState()).isUninitialized, true);
     assert.equal(requests.some(url => url.pathname.includes('/comments')), false);

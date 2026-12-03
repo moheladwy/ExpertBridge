@@ -19,6 +19,10 @@ GET /api/profiles/{profileId}/comments/paged?page=2&pageSize=20&sortBy=createdAt
 
 Each response contains `data` and a `pagination` object with `currentPage`, `pageSize`, `totalItems`, `totalPages`, `hasNextPage`, and `hasPreviousPage`. A comment can also include `postTitle` when the associated post is visible. The existing routes without `/paged` still return arrays for older clients. Deploy the API before the new client.
 
+## Database rollout
+
+The API's production startup migration creates four indexes concurrently, outside the migration transaction, so the existing API can continue writing posts and comments during the builds. The new API waits for the migration to finish; allow for build time on large tables, or apply the migration with EF ahead of the rollout. Do not wrap it in a transaction. If an interrupted build leaves an invalid index, the migration names it and stops. A database operator should confirm that specific index is invalid, drop it concurrently outside a transaction, and rerun the migration. Completed indexes are reused.
+
 ## Smoke test
 
 With a local test profile that has more than 20 visible posts and comments:

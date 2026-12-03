@@ -77,8 +77,8 @@ const useIsUserLoggedIn = (): IsUserLoggedInHook => {
 	// Derive isLoggedIn directly instead of using state
 	const isLoggedIn = !!(authUser && appUser);
 
-	// Derive loading state directly
-	const loading = userError ? false : (!isAuthReady || userLoading);
+	// Keep mounted routes usable while refreshing a profile already in the cache.
+	const loading = userError ? false : (!isAuthReady || (userLoading && !appUser));
 
 	return [isLoggedIn, loading, error, authUser, appUser];
 };

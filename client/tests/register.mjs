@@ -9,6 +9,15 @@ registerHooks({
     if (specifier === '@/lib/util/config') return { url: 'test:config', shortCircuit: true };
     if (specifier === '@/lib/services/TokenManager') return { url: 'test:token', shortCircuit: true };
     if (specifier === '@/hooks/useIsUserLoggedIn') return { url: 'test:auth', shortCircuit: true };
+    if (context.parentURL?.endsWith('/useIsUserLoggedIn.ts')) {
+      const authMocks = {
+        '@/lib/firebase': 'test:firebase',
+        '@/lib/firebase/useSignOut': 'test:signout',
+        './useCurrentAuthUser': 'test:auth-user',
+        './useAuthReady': 'test:auth-ready',
+      };
+      if (authMocks[specifier]) return { url: authMocks[specifier], shortCircuit: true };
+    }
     if (/\/(UpdateProfile|HiringModal)$/.test(specifier)) return { url: 'test:modal', shortCircuit: true };
     if (specifier === '@/app/hooks') return { url: 'test:hooks', shortCircuit: true };
     const path = specifier.startsWith('@/') ? src + specifier.slice(2)
@@ -25,6 +34,10 @@ registerHooks({
   load(url, context, next) {
     const mocks = {
       'test:auth': 'export default () => [true, false, undefined, {uid: "synthetic-viewer"}, {id: "viewer"}]',
+      'test:firebase': 'export const auth = {}',
+      'test:signout': 'export default () => [() => {}]',
+      'test:auth-user': 'export const useCurrentAuthUser = () => ({ uid: "synthetic-viewer", emailVerified: true })',
+      'test:auth-ready': 'export const useAuthReady = () => ({ isAuthReady: true, isAuthenticated: true })',
       'test:modal': 'export default () => null',
       'test:config': 'export default {VITE_SERVER_URL: "https://synthetic.invalid/api"}',
       'test:token': 'export const tokenManager = {getToken: async () => null, clearCache() {}}',

@@ -8,7 +8,10 @@ using ExpertBridge.Core.Entities.Posts;
 using ExpertBridge.Core.Entities.PostVotes;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
+using ExpertBridge.Data.Migrations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Pgvector;
 
 namespace ExpertBridge.Tests.Integration;
@@ -145,10 +148,23 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
         await using var api = new ProfilePaginationApi(database, recorder);
         foreach (var resource in new[] { "posts", "comments" })
         {
+            var isPosts = resource == "posts";
+            var firstIds = isPosts ? new[] { "p3", "p4" } : new[] { "c6job", "c5hidden" };
+            var secondIds = isPosts ? new[] { "p2", "p1" } : new[] { "c3", "c4" };
+            var first = await api.GetAsync(history.Path(resource) + "?page=1&pageSize=2", history.Email("caller"));
+            first.Status.ShouldBe(200);
+            first.Body.GetProperty("data").EnumerateArray().Select(row => row.GetProperty("id").GetString())
+                .ShouldBe(firstIds.Select(history.Id));
+            first.Body.GetProperty("data").EnumerateArray().ShouldAllBe(row => row.GetProperty("medias").GetArrayLength() == 0);
+
             recorder.Clear();
             var result = await api.GetAsync(history.Path(resource) + "?page=2&pageSize=2", history.Email("caller"));
             result.Status.ShouldBe(200);
-            result.Body.GetProperty("data").GetArrayLength().ShouldBe(2);
+            var rows = result.Body.GetProperty("data").EnumerateArray().ToArray();
+            rows.Select(row => row.GetProperty("id").GetString()).ShouldBe(secondIds.Select(history.Id));
+            rows[0].GetProperty("medias").EnumerateArray().Select(media => media.GetProperty("name").GetString()).Order()
+                .ShouldBe(["boundary-1", "boundary-2", "boundary-3"]);
+            rows[1].GetProperty("medias").GetArrayLength().ShouldBe(0);
             recorder.Commands.Count.ShouldBeLessThanOrEqualTo(6);
             recorder.Commands.ShouldAllBe(sql => !sql.Contains("Embedding", StringComparison.Ordinal));
             var mediaTable = resource == "posts" ? "\"PostMedias\"" : "\"CommentMedias\"";
@@ -191,6 +207,18 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
         recorder.Commands.Single(sql => sql.Contains(mediaTable, StringComparison.Ordinal)).ShouldContain("LIMIT");
         var last = await api.GetAsync($"/api/profiles/{history.Id("large")}/{resource}/paged?page=26");
         last.Body.GetProperty("data").GetArrayLength().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ProfilePaginationMigration_BuildsAllIndexesConcurrentlyOutsideTransaction()
+    {
+        await using var db = database.CreateContext();
+        var migration = new AddProfileHistoryPaginationIndexes();
+        var commands = db.GetService<IMigrationsSqlGenerator>().Generate(migration.UpOperations);
+        var creates = commands.Where(command => command.CommandText.StartsWith("CREATE INDEX ", StringComparison.Ordinal)).ToList();
+        creates.Count.ShouldBe(4);
+        creates.ShouldAllBe(command => command.TransactionSuppressed &&
+            command.CommandText.StartsWith("CREATE INDEX CONCURRENTLY ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -261,6 +289,13 @@ public sealed class ProfileHistoryFixture(PostgresFixture database) : IAsyncLife
             new PostMedia { PostId = Id("p0"), Name = "deleted", Type = "image/png", Key = "gone", IsDeleted = true },
             new CommentMedia { CommentId = Id("c0"), Name = "visible", Type = "image/png", Key = "visible" },
             new CommentMedia { CommentId = Id("c0"), Name = "deleted", Type = "image/png", Key = "gone", IsDeleted = true });
+        for (var i = 1; i <= 3; i++)
+        {
+            var name = $"boundary-{i}";
+            db.AddRange(
+                new PostMedia { PostId = Id("p2"), Name = name, Type = "image/png", Key = $"post-{name}" },
+                new CommentMedia { CommentId = Id("c3"), Name = name, Type = "image/png", Key = $"comment-{name}" });
+        }
         for (var i = 0; i < 501; i++)
         {
             db.Add(new Post { Id = Id($"large-p{i:D3}"), AuthorId = Id("large"), Title = "Large history", Content = "post" });
