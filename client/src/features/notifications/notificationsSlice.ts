@@ -64,7 +64,7 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 			},
 		}),
 
-		markNotificationRead: builder.mutation<void, { userId: string; notificationId: string }>({
+		markNotificationRead: builder.mutation<null, { userId: string; notificationId: string }>({
 			query: ({ notificationId }) => ({
 				url: `/notifications/${notificationId}/read`,
 				method: "PATCH",
@@ -89,7 +89,7 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 			},
 		}),
 
-		markAllNotificationsRead: builder.mutation<void, string>({
+		markAllNotificationsRead: builder.mutation<null, string>({
 			query: () => ({ url: "/notifications", method: "PATCH" }),
 			onQueryStarted: async (userId, lifecycleApi) => {
 				const patchResult = lifecycleApi.dispatch(
