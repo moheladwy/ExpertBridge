@@ -107,6 +107,83 @@ test('bulk mark-read rolls back when the request fails', async () => {
   assert.equal(getNotifications()[0].isRead, false);
 });
 
+test('a failed bulk read preserves a successful item read and notifications reordered while it was pending', async () => {
+  let receiveNotification;
+  let failBulk;
+  const originalHub = globalThis.__notificationHub;
+  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
+  setup(async (request) => {
+    if (request.method === 'PATCH' && request.url.endsWith('/notifications')) {
+      return new Promise((resolve) => { failBulk = () => resolve(Response.json({}, { status: 500 })); });
+    }
+    if (request.method === 'PATCH') return Response.json(null);
+    return Response.json([notification('notification-1'), notification('notification-2')]);
+  });
+  await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+
+  const bulkRequest = store.dispatch(notificationsApiSlice.endpoints.markAllNotificationsRead.initiate('profile-1'));
+  await store.dispatch(notificationsApiSlice.endpoints.markNotificationRead.initiate({
+    userId: 'profile-1', notificationId: 'notification-1',
+  })).unwrap();
+  receiveNotification(notification('notification-3'));
+  failBulk();
+  await assert.rejects(bulkRequest.unwrap());
+
+  assert.deepEqual(getNotifications().map((item) => item.id), [
+    'notification-3', 'notification-2', 'notification-1',
+  ]);
+  assert.deepEqual(getNotifications().map((item) => item.isRead), [false, false, true]);
+  globalThis.__notificationHub = originalHub;
+});
+
+test('a failed item read cannot undo a successful overlapping bulk read', async () => {
+  let failItem;
+  setup(async (request) => {
+    if (request.method === 'PATCH' && request.url.endsWith('/notifications')) return Response.json(null);
+    if (request.method === 'PATCH') {
+      return new Promise((resolve) => { failItem = () => resolve(Response.json({}, { status: 500 })); });
+    }
+    return Response.json([notification('notification-1'), notification('notification-2')]);
+  });
+  await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+
+  const itemRequest = store.dispatch(notificationsApiSlice.endpoints.markNotificationRead.initiate({
+    userId: 'profile-1', notificationId: 'notification-1',
+  }));
+  await store.dispatch(notificationsApiSlice.endpoints.markAllNotificationsRead.initiate('profile-1')).unwrap();
+  failItem();
+  await assert.rejects(itemRequest.unwrap());
+
+  assert.deepEqual(getNotifications().map((item) => item.isRead), [true, true]);
+});
+
+test('overlapping item and bulk failures restore originally unread IDs', async () => {
+  let failItem;
+  let failBulk;
+  setup(async (request) => {
+    if (request.method === 'PATCH' && request.url.endsWith('/notifications')) {
+      return new Promise((resolve) => { failBulk = () => resolve(Response.json({}, { status: 500 })); });
+    }
+    if (request.method === 'PATCH') {
+      return new Promise((resolve) => { failItem = () => resolve(Response.json({}, { status: 500 })); });
+    }
+    return Response.json([notification('notification-1')]);
+  });
+  await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+
+  const itemRequest = store.dispatch(notificationsApiSlice.endpoints.markNotificationRead.initiate({
+    userId: 'profile-1', notificationId: 'notification-1',
+  }));
+  const bulkRequest = store.dispatch(notificationsApiSlice.endpoints.markAllNotificationsRead.initiate('profile-1'));
+  await new Promise((resolve) => setImmediate(resolve));
+  failItem();
+  await assert.rejects(itemRequest.unwrap());
+  failBulk();
+  await assert.rejects(bulkRequest.unwrap());
+
+  assert.equal(getNotifications()[0].isRead, false);
+});
+
 test('a newly received notification remains unread and survives a stale refetch', async () => {
   let receiveNotification;
   const originalHub = globalThis.__notificationHub;

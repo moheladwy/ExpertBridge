@@ -4,6 +4,36 @@ import { NotificationResponse } from "./types";
 import * as signalR from "@microsoft/signalr";
 import { tokenManager } from "@/lib/services/TokenManager";
 
+const pendingReadsByUser = new Map<string, Map<string, { requests: Set<string>; succeeded: boolean; shouldRollback: boolean }>>();
+
+const beginReadOperation = (userId: string, requestId: string, ids: string[], rollbackEligibleIds: string[] = ids) => {
+	const userReads = pendingReadsByUser.get(userId) ?? new Map();
+	ids.forEach((id) => {
+		const read = userReads.get(id) ?? { requests: new Set<string>(), succeeded: false, shouldRollback: false };
+		read.shouldRollback ||= rollbackEligibleIds.includes(id);
+		read.requests.add(requestId);
+		userReads.set(id, read);
+	});
+	pendingReadsByUser.set(userId, userReads);
+};
+
+const finishReadOperation = (userId: string, requestId: string, ids: string[], succeeded: boolean) => {
+	const userReads = pendingReadsByUser.get(userId);
+	const rollbackIds: string[] = [];
+	ids.forEach((id) => {
+		const read = userReads?.get(id);
+		if (!read) return;
+		if (succeeded) read.succeeded = true;
+		read.requests.delete(requestId);
+		if (read.requests.size === 0) {
+			if (!read.succeeded && read.shouldRollback) rollbackIds.push(id);
+			userReads?.delete(id);
+		}
+	});
+	if (userReads?.size === 0) pendingReadsByUser.delete(userId);
+	return rollbackIds;
+};
+
 export const notificationsApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
 		getNotifications: builder.query<NotificationResponse[], string>({
@@ -70,21 +100,36 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 			}),
 			onQueryStarted: async ({ userId, notificationId }, lifecycleApi) => {
-				const patchResult = lifecycleApi.dispatch(
+				let changed = false;
+				lifecycleApi.dispatch(
 					notificationsApiSlice.util.updateQueryData(
 						"getNotifications",
 						userId,
 						(draft) => {
 							const notification = draft.find((item) => item.id === notificationId);
-							if (notification) notification.isRead = true;
+							if (notification) {
+								changed = !notification.isRead;
+								notification.isRead = true;
+							}
 						}
 					)
 				);
+				beginReadOperation(userId, lifecycleApi.requestId, [notificationId], changed ? [notificationId] : []);
 
 				try {
 					await lifecycleApi.queryFulfilled;
+					finishReadOperation(userId, lifecycleApi.requestId, [notificationId], true);
 				} catch {
-					patchResult.undo();
+					const rollbackIds = finishReadOperation(userId, lifecycleApi.requestId, [notificationId], false);
+					if (rollbackIds.length > 0) {
+						lifecycleApi.dispatch(notificationsApiSlice.util.updateQueryData(
+							"getNotifications", userId, (draft) => {
+								draft.forEach((notification) => {
+									if (rollbackIds.includes(notification.id)) notification.isRead = false;
+								});
+							}
+						));
+					}
 				}
 			},
 		}),
@@ -92,17 +137,34 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 		markAllNotificationsRead: builder.mutation<null, string>({
 			query: () => ({ url: "/notifications", method: "PATCH" }),
 			onQueryStarted: async (userId, lifecycleApi) => {
-				const patchResult = lifecycleApi.dispatch(
+				let changedIds: string[] = [];
+				let operationIds: string[] = [];
+				lifecycleApi.dispatch(
 					notificationsApiSlice.util.updateQueryData(
 						"getNotifications",
 						userId,
-						(draft) => draft.forEach((notification) => { notification.isRead = true; })
+						(draft) => {
+							operationIds = draft.map((notification) => notification.id);
+							changedIds = draft.filter((notification) => !notification.isRead).map((notification) => notification.id);
+							draft.forEach((notification) => { notification.isRead = true; });
+						}
 					)
 				);
+				beginReadOperation(userId, lifecycleApi.requestId, operationIds, changedIds);
 				try {
 					await lifecycleApi.queryFulfilled;
+					finishReadOperation(userId, lifecycleApi.requestId, operationIds, true);
 				} catch {
-					patchResult.undo();
+					const rollbackIds = finishReadOperation(userId, lifecycleApi.requestId, operationIds, false);
+					if (rollbackIds.length > 0) {
+						lifecycleApi.dispatch(notificationsApiSlice.util.updateQueryData(
+							"getNotifications", userId, (draft) => {
+								draft.forEach((notification) => {
+									if (rollbackIds.includes(notification.id)) notification.isRead = false;
+								});
+							}
+						));
+					}
 				}
 			},
 		}),

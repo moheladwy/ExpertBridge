@@ -13,7 +13,7 @@ import {
 	useGetReceivedJobOffersQuery,
 	useUpdateJobOfferStatusMutation,
 	useDeleteJobOfferMutation,
-} from "@/features/jobs/jobsSlice";
+} from "@/features/jobs/jobOffersSlice";
 import { toast } from "sonner";
 import JobOfferCard from "@/views/components/common/jobs/JobOfferCard";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
