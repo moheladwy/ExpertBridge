@@ -21,7 +21,7 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 			},
 		}),
 
-		getMyJobOffers: builder.query<JobOfferResponse[], void>({
+		getMyJobOffers: builder.query<JobOfferResponse[], undefined>({
 			query: () => "/jobs/offers",
 			providesTags: (result) => [offerListTag, ...(result ?? []).map(({ id }) => ({ type: "JobOffer" as const, id }))],
 		}),
@@ -31,7 +31,7 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 			invalidatesTags: [offerListTag],
 		}),
 
-		getReceivedJobOffers: builder.query<JobOfferResponse[], void>({
+		getReceivedJobOffers: builder.query<JobOfferResponse[], undefined>({
 			query: () => "/jobs/offers/received",
 			providesTags: (result) => [offerListTag, ...(result ?? []).map(({ id }) => ({ type: "JobOffer" as const, id }))],
 		}),
@@ -57,7 +57,7 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 			},
 		}),
 
-		deleteJobOffer: builder.mutation<void, string>({
+		deleteJobOffer: builder.mutation<null, string>({
 			query: (id) => ({ url: `/jobs/offers/${id}`, method: "DELETE" }),
 			invalidatesTags: [offerListTag, { type: "JobOffer", id: "LIST" }, "Job", "JobPosting"],
 			onQueryStarted: async (id, lifecycleApi) => {

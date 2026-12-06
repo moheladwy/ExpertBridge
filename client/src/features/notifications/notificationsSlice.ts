@@ -100,7 +100,7 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 			}),
 			onQueryStarted: async ({ userId, notificationId }, lifecycleApi) => {
-				let changed = false;
+				const changedIds: string[] = [];
 				lifecycleApi.dispatch(
 					notificationsApiSlice.util.updateQueryData(
 						"getNotifications",
@@ -108,13 +108,13 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 						(draft) => {
 							const notification = draft.find((item) => item.id === notificationId);
 							if (notification) {
-								changed = !notification.isRead;
+								if (!notification.isRead) changedIds.push(notificationId);
 								notification.isRead = true;
 							}
 						}
 					)
 				);
-				beginReadOperation(userId, lifecycleApi.requestId, [notificationId], changed ? [notificationId] : []);
+				beginReadOperation(userId, lifecycleApi.requestId, [notificationId], changedIds);
 
 				try {
 					await lifecycleApi.queryFulfilled;

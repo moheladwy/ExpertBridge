@@ -65,14 +65,14 @@ const JobOffersDashboardPage = () => {
 		isLoading: sentLoading,
 		error: sentError,
 		refetch: refetchMyOffers,
-	} = useGetMyJobOffersQuery();
+	} = useGetMyJobOffersQuery(undefined);
 
 	const {
 		data: receivedOffers = [],
 		isLoading: receivedLoading,
 		error: receivedError,
 		refetch: refetchReceivedOffers,
-	} = useGetReceivedJobOffersQuery();
+	} = useGetReceivedJobOffersQuery(undefined);
 
 	useRefetchOnLogin(refetchReceivedOffers);
 	useRefetchOnLogin(refetchMyOffers);
