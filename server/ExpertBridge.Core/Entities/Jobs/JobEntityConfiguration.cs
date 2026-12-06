@@ -44,6 +44,7 @@ public class JobEntityConfiguration : IEntityTypeConfiguration<Job>
 
         builder.Property(j => j.Status)
             .IsRequired()
+            .IsConcurrencyToken()
             .HasConversion<string>()
             .HasMaxLength(GlobalEntitiesConstraints.MaxEnumsLength);
 

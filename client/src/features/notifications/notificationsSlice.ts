@@ -22,7 +22,7 @@ const finishReadOperation = (userId: string, requestId: string, ids: string[], s
 	const rollbackIds: string[] = [];
 	ids.forEach((id) => {
 		const read = userReads?.get(id);
-		if (!read) return;
+		if (!read?.requests.has(requestId)) return;
 		if (succeeded) read.succeeded = true;
 		read.requests.delete(requestId);
 		if (read.requests.size === 0) {
@@ -34,10 +34,25 @@ const finishReadOperation = (userId: string, requestId: string, ids: string[], s
 	return rollbackIds;
 };
 
-export const notificationsApiSlice = apiSlice.injectEndpoints({
+const notificationsApi = apiSlice.enhanceEndpoints({ addTagTypes: ["Notification"] });
+
+export const notificationsApiSlice = notificationsApi.injectEndpoints({
 	endpoints: (builder) => ({
 		getNotifications: builder.query<NotificationResponse[], string>({
 			query: () => "/notifications",
+			providesTags: (_result, _error, userId) => [{ type: "Notification", id: userId }],
+			onQueryStarted: async (userId, { queryFulfilled }) => {
+				try {
+					const { data } = await queryFulfilled;
+					const pendingReads = pendingReadsByUser.get(userId);
+					for (const item of data) {
+						const pending = pendingReads?.get(item.id);
+						if (item.isRead && pending) pending.succeeded = true;
+					}
+				} catch {
+					// A failed fetch has no authoritative read status to reconcile.
+				}
+			},
 			merge: (currentCache, serverNotifications) => {
 				const currentById = new Map(currentCache.map((item) => [item.id, item]));
 				const mergedServerNotifications = serverNotifications.map((item) => {
@@ -59,28 +74,34 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 					.withAutomaticReconnect()
 					.build();
 
+				const insertNotifications = (notifications: NotificationResponse[]) => {
+					lifecycleApi.updateCachedData((draft) => {
+						const existingIds = new Set(draft.map((item) => item.id));
+						for (const item of notifications) {
+							if (existingIds.has(item.id)) continue;
+							draft.push(item);
+							existingIds.add(item.id);
+						}
+						draft.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+					});
+				};
+				let bufferedNotifications: NotificationResponse[] | null = [];
+				connection.on("ReceiveNotification", (notification: NotificationResponse) => {
+					if (notification.recipientId !== currentUserId) return;
+					if (bufferedNotifications) {
+						bufferedNotifications.push(notification);
+					} else {
+						insertNotifications([notification]);
+					}
+				});
+				void lifecycleApi.cacheDataLoaded.then(() => {
+					const buffered = bufferedNotifications;
+					bufferedNotifications = null;
+					if (buffered?.length) insertNotifications(buffered);
+				}, () => { bufferedNotifications = null; });
+
 				try {
 					await connection.start();
-					console.log("Connected to Notifications Hub.");
-
-					connection.on(
-						"ReceiveNotification",
-						(notification: NotificationResponse) => {
-							// console.log('notification received: ', notification);
-
-							if (notification.recipientId !== currentUserId)
-								return;
-
-							lifecycleApi.updateCachedData((draft) => {
-								if (!draft.some((item) => item.id === notification.id)) {
-									draft.push(notification);
-								}
-								draft.sort((a, b) =>
-									b.createdAt.localeCompare(a.createdAt)
-								);
-							});
-						}
-					);
 				} catch (error) {
 					console.error("Connection to Notifications Hub failed:", error);
 				}
@@ -136,6 +157,8 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 
 		markAllNotificationsRead: builder.mutation<null, string>({
 			query: () => ({ url: "/notifications", method: "PATCH" }),
+			// The server may also mark notifications that arrived during the request.
+			invalidatesTags: (_result, error, userId) => error ? [] : [{ type: "Notification", id: userId }],
 			onQueryStarted: async (userId, lifecycleApi) => {
 				let changedIds: string[] = [];
 				let operationIds: string[] = [];

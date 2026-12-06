@@ -13,7 +13,18 @@ public sealed class AddJobAcceptanceLinks : Migration
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
 
-        // Nullable additions preserve all existing offer/application rows and need no data rewrite.
+        // The previous acceptance paths set StartedAt but left the status at its default, Offered.
+        // Normalize these contracts without guessing a source offer/application or changing payment state.
+        migrationBuilder.Sql("""
+            UPDATE "Jobs"
+            SET "Status" = 'Accepted'
+            WHERE "Status" = 'Offered'
+                AND "StartedAt" IS NOT NULL
+                AND "EndedAt" IS NULL
+                AND NOT "IsCompleted"
+                AND NOT "IsDeleted";
+            """);
+
         migrationBuilder.AddColumn<string>(
             name: "JobId",
             table: "JobApplications",
@@ -61,6 +72,7 @@ public sealed class AddJobAcceptanceLinks : Migration
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
 
+        // Do not revert job statuses: the legacy defaults were incorrect and jobs may have progressed since Up.
         migrationBuilder.DropForeignKey(name: "FK_JobApplications_Jobs_JobId", table: "JobApplications");
         migrationBuilder.DropForeignKey(name: "FK_JobOffers_Jobs_JobId", table: "JobOffers");
         migrationBuilder.DropIndex(name: "IX_JobApplications_JobId", table: "JobApplications");

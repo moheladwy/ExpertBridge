@@ -43,6 +43,51 @@ function getNotifications() {
   return notificationsApiSlice.endpoints.getNotifications.select('profile-1')(store.getState()).data;
 }
 
+test('a live notification during the initial HTTP request is not lost', async () => {
+  let receiveNotification;
+  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
+  try {
+    let finishList;
+    setup(() => new Promise((resolve) => { finishList = resolve; }));
+    const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    receiveNotification(notification('notification-2'));
+    receiveNotification(notification('notification-1'));
+    finishList(Response.json([notification('notification-1', true)]));
+    await query.unwrap();
+
+    assert.deepEqual(getNotifications().map(({ id, isRead }) => [id, isRead]), [
+      ['notification-2', false], ['notification-1', true],
+    ]);
+  } finally {
+    delete globalThis.__notificationHub;
+  }
+});
+
+test('a failed local read cannot revert a server-confirmed read received during the request', async () => {
+  let failRead;
+  let serverHasRead = false;
+  setup(async (request) => {
+    if (request.method === 'PATCH') {
+      return new Promise((resolve) => { failRead = () => resolve(Response.json({}, { status: 500 })); });
+    }
+    return Response.json([notification('notification-1', serverHasRead)]);
+  });
+
+  const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+  await query.unwrap();
+  const read = store.dispatch(notificationsApiSlice.endpoints.markNotificationRead.initiate({
+    userId: 'profile-1', notificationId: 'notification-1',
+  }));
+  serverHasRead = true;
+  await query.refetch().unwrap();
+  failRead();
+  await assert.rejects(read.unwrap());
+
+  assert.equal(getNotifications()[0].isRead, true);
+});
+
 test('fetching notifications leaves unread items unread without a read request', async () => {
   const methods = [];
   setup(async (request) => {
@@ -94,6 +139,36 @@ test('bulk mark-read is optimistic, persists, and includes every unread item', a
 
   assert.equal(patchedUrl, 'https://synthetic.invalid/api/notifications');
   assert.deepEqual(getNotifications().map((item) => item.isRead), [true, true]);
+});
+
+test('a successful bulk read reconciles notifications that arrived during the request', async () => {
+  let receiveNotification;
+  let finishBulk;
+  let nextList;
+  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
+  try {
+    setup(async (request) => {
+      if (request.method === 'PATCH') {
+        return new Promise((resolve) => { finishBulk = () => resolve(new Response(null, { status: 204 })); });
+      }
+      return Response.json(nextList ?? [notification('notification-1')]);
+    });
+    await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+
+    const bulk = store.dispatch(notificationsApiSlice.endpoints.markAllNotificationsRead.initiate('profile-1'));
+    await new Promise((resolve) => setImmediate(resolve));
+    receiveNotification(notification('notification-2'));
+    nextList = [notification('notification-1', true), notification('notification-2', true), notification('notification-3')];
+    finishBulk();
+    await bulk.unwrap();
+    await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
+
+    assert.deepEqual(getNotifications().map(({ id, isRead }) => [id, isRead]), [
+      ['notification-3', false], ['notification-2', true], ['notification-1', true],
+    ]);
+  } finally {
+    delete globalThis.__notificationHub;
+  }
 });
 
 test('bulk mark-read rolls back when the request fails', async () => {

@@ -7,6 +7,12 @@ The chat client connects to `/api/messagingHub` with `tokenManager.getToken()` a
 existing `ReceiveMessage` payload. Notifications use `/api/notificationsHub` with the same
 Firebase authentication setup.
 
-Deploy the API and worker before the updated client. During the transition the API also publishes
-chat messages to the legacy authenticated, recipient-scoped notification hub so older clients do
-not lose real-time chat. Remove that compatibility path only once those clients have been retired.
+Coordinate the API, worker, and client rollout. The previous client did not send a bearer token
+when opening the notification hub, so it will lose live notifications and chat until it reloads the
+updated client. The legacy endpoint can carry chat only for clients that already authenticate;
+do not allow anonymous fallback to preserve compatibility.
+
+Configure the API and worker with the same Redis connection and backplane channel prefix. Use HTTPS
+and ensure ingress and application request logs omit hub query strings, because the browser's
+WebSocket and Server-Sent Events transports put the bearer token there. Verify signed-in notification
+and chat delivery across the API and worker before completing the rollout.

@@ -3,17 +3,24 @@ using ExpertBridge.Api.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Contract.Requests.CreateJobOffer;
 using ExpertBridge.Contract.Requests.UpdateJobStatus;
+using ExpertBridge.Core.Entities.Chats;
 using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.JobPostings;
+using ExpertBridge.Core.Entities.JobStatuses;
+using ExpertBridge.Core.Entities.Jobs;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
+using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
+using ExpertBridge.Data.Interceptors;
 using ExpertBridge.Notifications;
 using FluentValidation;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace ExpertBridge.Tests.Integration;
 
@@ -52,6 +59,108 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
         offer.JobId.ShouldBe(results[0].Id);
         offer.IsAccepted.ShouldBeTrue();
         offer.IsDeclined.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AcceptanceMigration_EnablesLifecycleForExistingAcceptedJobsOnly()
+    {
+        // Use a separate database in the local fixture so this test can seed the prior schema.
+        var connection = new NpgsqlConnectionStringBuilder(database.ConnectionString)
+        {
+            Database = $"job_migration_{Guid.NewGuid():N}"
+        };
+        var options = new DbContextOptionsBuilder<ExpertBridgeDbContext>()
+            .UseNpgsql(connection.ConnectionString, o => o.UseVector()).Options;
+        var (hirer, hirerUser) = CreateProfile("legacy-hirer");
+        var (worker, workerUser) = CreateProfile("legacy-worker");
+        var accepted = CreateLegacyJob("Legacy contract", DateTime.UtcNow);
+        var offered = CreateLegacyJob("Unstarted offer", null);
+
+        await using (var before = new ExpertBridgeDbContext(options))
+        {
+            await before.Database.MigrateAsync("20261203170000_AddProfileHistoryPaginationIndexes");
+            before.Users.AddRange(hirerUser, workerUser);
+            before.Profiles.AddRange(hirer, worker);
+            before.Jobs.AddRange(accepted, offered);
+            await before.SaveChangesAsync();
+        }
+
+        await using var after = new ExpertBridgeDbContext(options);
+        await after.Database.MigrateAsync();
+        var jobs = await after.Jobs.AsNoTracking().ToDictionaryAsync(j => j.Id);
+        jobs[accepted.Id].Status.ShouldBe(JobStatusEnum.Accepted);
+        jobs[accepted.Id].ActualCost.ShouldBe(625m);
+        jobs[accepted.Id].IsPaid.ShouldBeFalse();
+        jobs[offered.Id].Status.ShouldBe(JobStatusEnum.Offered);
+
+        Job CreateLegacyJob(string title, DateTime? startedAt) => new()
+        {
+            Title = title, Description = "Description", ActualCost = 625m, Area = "Remote",
+            AuthorId = hirer.Id, WorkerId = worker.Id, StartedAt = startedAt, Status = JobStatusEnum.Offered,
+            Chat = new Chat { HirerId = hirer.Id, WorkerId = worker.Id }
+        };
+    }
+
+    [Theory]
+    [InlineData(false, JobStatusEnum.InProgress)]
+    [InlineData(true, JobStatusEnum.Completed)]
+    public async Task UpdateJobLifecycleStatusAsync_ResolvesStaleStartWithoutRegressingJob(
+        bool completeBeforeStaleWrite, JobStatusEnum expectedStatus)
+    {
+        var fixture = await SeedOfferAsync(database);
+        var job = await AcceptOfferAsync(database, fixture.Worker, fixture.OfferId);
+        await using var winnerDb = database.CreateContext();
+        var winner = CreateService(winnerDb);
+        var start = new UpdateJobStatusRequest { Status = "InProgress" };
+
+        await using var staleDb = CreateContextWithSaveAction(async () =>
+        {
+            await winner.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id, start);
+            if (completeBeforeStaleWrite)
+            {
+                await winner.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id,
+                    new UpdateJobStatusRequest { Status = "PendingClientApproval" });
+                var hirer = await winnerDb.Profiles.SingleAsync(p => p.Id == fixture.HirerId);
+                await winner.UpdateJobLifecycleStatusAsync(hirer, job.Id,
+                    new UpdateJobStatusRequest { Status = "Completed" });
+            }
+        });
+
+        var stale = CreateService(staleDb);
+        var error = await Record.ExceptionAsync(() => stale.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id, start));
+
+        await using var verify = database.CreateContext();
+        var persisted = await verify.Jobs.SingleAsync(j => j.Id == job.Id);
+        persisted.Status.ShouldBe(expectedStatus);
+        persisted.IsCompleted.ShouldBe(completeBeforeStaleWrite);
+        persisted.IsPaid.ShouldBeFalse();
+        if (completeBeforeStaleWrite)
+        {
+            error.ShouldBeOfType<BadHttpRequestException>();
+        }
+        else
+        {
+            error.ShouldBeNull();
+        }
+    }
+
+    private ExpertBridgeDbContext CreateContextWithSaveAction(Func<Task> action)
+    {
+        var options = new DbContextOptionsBuilder<ExpertBridgeDbContext>()
+            .UseNpgsql(database.ConnectionString, o => o.UseVector())
+            .AddInterceptors(new SoftDeleteInterceptor(), new BeforeSaveInterceptor(action))
+            .Options;
+        return new ExpertBridgeDbContext(options);
+    }
+
+    private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            await action();
+            return result;
+        }
     }
 
     private static async Task<(Profile Hirer, string PostingId, string ApplicationId)> SeedApplicationAsync(

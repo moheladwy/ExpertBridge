@@ -762,7 +762,7 @@ public sealed class JobPostingService
             }
             catch (Exception exception)
             {
-                _logger.LogWarning(exception, "Could not deliver job posting vote notification for {PostingId}", postingId);
+                _logger.LogWarning(exception, "Could not deliver job posting vote notification for {VoteId}", vote.Id);
             }
         }
 

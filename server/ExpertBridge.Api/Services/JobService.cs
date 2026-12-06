@@ -742,7 +742,21 @@ public sealed class JobService
             job.EndedAt = job.UpdatedAt;
         }
 
-        await _dbContext.SaveChangesAsync();
+        try
+        {
+            await _dbContext.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            var entry = _dbContext.Entry(job);
+            await entry.ReloadAsync();
+            if (entry.State != EntityState.Detached && !job.IsDeleted && job.Status == requestedStatus)
+            {
+                return job.SelectJobResponseFromFullJob();
+            }
+
+            throw new BadHttpRequestException("The job status changed before it could be updated. Refresh and retry.");
+        }
 
         try
         {
