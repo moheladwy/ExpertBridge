@@ -455,7 +455,7 @@ public sealed class JobService
             throw new JobOfferNotFoundException($"Job offer id={offerId} not found or you are not the worker.");
         }
 
-        return await CreateJobInternalAsync(new Job
+        var job = new Job
         {
             Area = offer.Area,
             AuthorId = offer.AuthorId,
@@ -466,7 +466,17 @@ public sealed class JobService
             Title = offer.Title,
             ActualCost = offer.Budget,
             StartedAt = DateTime.UtcNow
-        });
+        };
+        var response = await CreateJobInternalAsync(job);
+        try
+        {
+            await _notifications.NotifyJobAcceptedAsync(job, workerProfile, offer.Author);
+        }
+        catch (Exception)
+        {
+            // The job is already committed; notification broker failures must not report it as failed.
+        }
+        return response;
     }
 
     /// <summary>
@@ -516,7 +526,7 @@ public sealed class JobService
                 $"Job application id={applicationId} not found or you are not the hirer.");
         }
 
-        return await CreateJobInternalAsync(new Job
+        var job = new Job
         {
             Area = application.JobPosting.Area,
             AuthorId = hirerProfile.Id,
@@ -525,9 +535,19 @@ public sealed class JobService
             Worker = application.Applicant,
             Author = hirerProfile,
             Title = application.JobPosting.Title,
-            ActualCost = application.JobPosting.Budget,
+            ActualCost = application.OfferedCost,
             StartedAt = DateTime.UtcNow
-        });
+        };
+        var response = await CreateJobInternalAsync(job);
+        try
+        {
+            await _notifications.NotifyJobAcceptedAsync(job, hirerProfile, application.Applicant);
+        }
+        catch (Exception)
+        {
+            // The job is already committed; notification broker failures must not report it as failed.
+        }
+        return response;
     }
 
     /// <summary>

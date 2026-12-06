@@ -13,6 +13,16 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 			providesTags: ["Job"],
 		}),
 
+		acceptOffer: builder.mutation<JobResponse, string>({
+			query: (offerId) => ({ url: `/jobs/offers/${offerId}/accept`, method: "PATCH" }),
+			invalidatesTags: ["Job", "JobOffer", "JobPosting"],
+		}),
+
+		acceptApplication: builder.mutation<JobResponse, string>({
+			query: (applicationId) => ({ url: `/jobs/applications/${applicationId}/accept`, method: "PATCH" }),
+			invalidatesTags: ["Job", "JobPosting"],
+		}),
+
 		// Get my job offers (offers I've sent)
 		getMyJobOffers: builder.query<JobOfferResponse[], void>({
 			query: () => "/jobs/offers",
@@ -54,9 +64,7 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 				body: { status },
 			}),
-			invalidatesTags: (result, error, { id }) => [
-				{ type: "JobOffer", id },
-			],
+			invalidatesTags: ["JobOffer", "Job", "JobPosting"],
 		}),
 
 		// Delete a job offer
@@ -73,6 +81,8 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 export const {
 	useGetMyJobsQuery,
 	useGetJobByIdQuery,
+	useAcceptOfferMutation,
+	useAcceptApplicationMutation,
 	useCreateJobOfferMutation,
 	useGetMyJobOffersQuery,
 	useGetReceivedJobOffersQuery,

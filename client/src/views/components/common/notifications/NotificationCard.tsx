@@ -1,17 +1,21 @@
 // Enhanced NotificationCard that accepts isNewNotification prop
 import { NotificationResponse } from "@/features/notifications/types";
+import { useMarkNotificationReadMutation } from "@/features/notifications/notificationsSlice";
 import { useNavigate } from "react-router";
 
 interface NotificationCardProps {
 	notification: NotificationResponse;
+	userId: string;
 	isNewNotification?: boolean;
 }
 
 export function NotificationCard({
 	notification,
+	userId,
 	isNewNotification = false,
 }: NotificationCardProps) {
 	const navigate = useNavigate();
+	const [markRead] = useMarkNotificationReadMutation();
 	return (
 		<li
 			className={`
@@ -34,7 +38,7 @@ export function NotificationCard({
 
 				<div className="flex-1 min-w-0">
 					<div className="flex items-center gap-2">
-						<p className="text-sm text-card-foreground">
+						<p className={`text-sm text-card-foreground ${isNewNotification ? "font-semibold" : ""}`}>
 							{notification.message}
 						</p>
 						{isNewNotification && (
@@ -50,15 +54,26 @@ export function NotificationCard({
 
 					{notification.actionUrl && (
 						<a
-							onClick={() =>
-								navigate(notification.actionUrl ?? "", {
-									replace: false,
-								})
+							onClick={() => {
+							if (!notification.isRead && userId) {
+								markRead({ userId, notificationId: notification.id });
 							}
+							navigate(notification.actionUrl ?? "", { replace: false });
+						}}
 							className="text-primary hover:text-primary/80 hover:cursor-pointer text-sm font-medium mt-2 inline-block"
 						>
 							View Details →
 						</a>
+					)}
+					{!notification.isRead && userId && (
+						<button
+							type="button"
+							aria-label="Mark notification as read"
+							onClick={() => markRead({ userId, notificationId: notification.id })}
+							className="mt-2 text-xs font-medium text-primary hover:underline"
+						>
+							Mark as read
+						</button>
 					)}
 				</div>
 			</div>

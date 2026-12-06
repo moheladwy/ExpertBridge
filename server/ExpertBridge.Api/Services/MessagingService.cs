@@ -7,7 +7,6 @@ using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
 using FluentValidation;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace ExpertBridge.Api.Services;
@@ -55,8 +54,8 @@ namespace ExpertBridge.Api.Services;
 ///     displayMessage(message);
 /// });
 ///
-/// // Server pushes to all connected clients
-/// await _hubContext.Clients.All.ReceiveMessage(messageDto);
+/// // Server pushes to the receiver's profile group
+/// await _realtimePublisher.SendMessageAsync(receiverId, messageDto);
 /// </code>
 ///     **Database Schema:**
 ///     <code>
@@ -100,7 +99,7 @@ namespace ExpertBridge.Api.Services;
 ///     - Exchange contracts
 ///     **Performance Considerations:**
 ///     - Messages loaded with pagination (not implemented yet)
-///     - SignalR broadcasts to all clients (future: targeted delivery)
+///     - SignalR delivers only to the intended recipient's profile group
 ///     - Database queries use indexed ChatId and CreatedAt
 ///     **Future Enhancements:**
 ///     - Message encryption (end-to-end)
@@ -109,14 +108,13 @@ namespace ExpertBridge.Api.Services;
 ///     - File attachments via media service
 ///     - Message search and filtering
 ///     - Pagination for message history
-///     - Targeted SignalR delivery (not broadcast to all)
 ///     Registered as scoped service, sharing DbContext lifetime with HTTP requests.
 /// </remarks>
 public sealed class MessagingService
 {
     private readonly IValidator<CreateMessageRequest> _createMessageValidator;
     private readonly ExpertBridgeDbContext _dbContext;
-    private readonly IHubContext<NotificationsHub, INotificationClient> _hubContext;
+    private readonly RecipientRealtimePublisher _realtimePublisher;
     private readonly ILogger<MessagingService> _logger;
     private readonly NotificationFacade _notifications;
 
@@ -124,19 +122,19 @@ public sealed class MessagingService
     ///     Initializes a new instance of the <see cref="MessagingService" /> class.
     /// </summary>
     /// <param name="dbContext">The database context for message persistence.</param>
-    /// <param name="hubContext">The SignalR hub context for real-time message delivery.</param>
+    /// <param name="realtimePublisher">The recipient-scoped SignalR publisher.</param>
     /// <param name="notifications">The notification facade for push notifications.</param>
     /// <param name="logger">The logger for diagnostic information.</param>
     /// <param name="createMessageValidator">The validator for message creation requests.</param>
     public MessagingService(
         ExpertBridgeDbContext dbContext,
-        IHubContext<NotificationsHub, INotificationClient> hubContext,
+        RecipientRealtimePublisher realtimePublisher,
         NotificationFacade notifications,
         ILogger<MessagingService> logger,
         IValidator<CreateMessageRequest> createMessageValidator)
     {
         _dbContext = dbContext;
-        _hubContext = hubContext;
+        _realtimePublisher = realtimePublisher;
         _notifications = notifications;
         _logger = logger;
         _createMessageValidator = createMessageValidator;
@@ -165,7 +163,7 @@ public sealed class MessagingService
     ///     - Save to database
     ///     **3. Real-Time Delivery:**
     ///     - Send push notification to recipient via NotificationFacade
-    ///     - Broadcast to all SignalR clients via hub context
+    ///     - Send to the other participant's profile group via SignalR
     ///     - Return message response to sender
     ///     **Security Validation:**
     ///     <code>
@@ -182,16 +180,8 @@ public sealed class MessagingService
     ///     ? chat.WorkerId  // Sender is hirer → receiver is worker
     ///     : chat.HirerId;  // Sender is worker → receiver is hirer
     /// </code>
-    ///     **SignalR Broadcast:**
-    ///     Currently broadcasts to ALL connected clients:
-    ///     <code>
-    /// await _hubContext.Clients.All.ReceiveMessage(messageDto);
-    /// </code>
-    ///     **Future Improvement:**
-    ///     Targeted delivery to specific user:
-    ///     <code>
-    /// await _hubContext.Clients.User(receiverId).ReceiveMessage(messageDto);
-    /// </code>
+    ///     **SignalR Delivery:**
+    ///     Sends the message only to the other participant's profile group.
     ///     **Example Usage:**
     ///     <code>
     /// [HttpPost("chats/{chatId}/messages")]
@@ -268,7 +258,7 @@ public sealed class MessagingService
         await _notifications.NotifyNewMessageReceivedAsync(message, receiverId, chat.Job.Id);
 
         // send the message through SignalR
-        await _hubContext.Clients.All.ReceiveMessage(new Notifications.Models.Message
+        await _realtimePublisher.SendMessageAsync(receiverId, new Notifications.Models.Message
         {
             ChatId = chat.Id,
             ReceiverId = receiverId,

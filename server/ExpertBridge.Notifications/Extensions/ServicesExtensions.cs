@@ -1,8 +1,10 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using StackExchange.Redis;
 
 namespace ExpertBridge.Notifications.Extensions;
 
@@ -46,11 +48,19 @@ public static class ServicesExtensions
     public static TBuilder AddNotifications<TBuilder>(this TBuilder builder)
         where TBuilder : IHostApplicationBuilder
     {
-        // Infrastructrue
-        builder.Services.AddSignalR();
+        var signalR = builder.Services.AddSignalR();
+        var redisConnectionString = builder.Configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redisConnectionString))
+        {
+            // The worker publishes while the API owns the client connections.
+            var prefix = builder.Configuration["Notifications:BackplaneChannelPrefix"] ?? "ExpertBridge.Notifications";
+            signalR.AddStackExchangeRedis(redisConnectionString, options =>
+                options.Configuration.ChannelPrefix = RedisChannel.Literal(prefix));
+        }
 
         // Services
         builder.Services.AddScoped<NotificationFacade>();
+        builder.Services.AddScoped<RecipientRealtimePublisher>();
 
         return builder;
     }

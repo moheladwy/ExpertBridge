@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Globalization;
 using ExpertBridge.Contract.Messages;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.Comments;
@@ -9,6 +10,7 @@ using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.JobPostingsVotes;
+using ExpertBridge.Core.Entities.Jobs;
 using ExpertBridge.Core.Entities.Messages;
 using ExpertBridge.Core.Entities.ModerationReports;
 using ExpertBridge.Core.Entities.Notifications;
@@ -384,11 +386,30 @@ public sealed class NotificationFacade
         await NotifyInternalAsync(new Notification
         {
             RecipientId = offer.WorkerId,
-            Message = $"{offer.Author.FirstName} wants to hire you: {offer.Title}",
+            Message = $"{offer.Author.FirstName} wants to hire you: {offer.Title} " +
+                      $"({offer.Budget.ToString("C2", CultureInfo.GetCultureInfo("en-US"))})",
             ActionUrl = "/offers",
             IconUrl = offer.Author.ProfilePictureUrl,
             IconActionUrl = $"/profile/{offer.AuthorId}",
             SenderId = offer.AuthorId
+        });
+    }
+
+    /// <summary>Notifies the other party when an offer or application becomes an active job.</summary>
+    public async Task NotifyJobAcceptedAsync(Job job, Profile sender, Profile recipient)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(sender);
+        ArgumentNullException.ThrowIfNull(recipient);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = recipient.Id,
+            SenderId = sender.Id,
+            Message = $"{sender.FirstName} accepted your job: {job.Title}",
+            ActionUrl = $"/my-jobs/{job.Id}",
+            IconUrl = sender.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{sender.Id}"
         });
     }
 

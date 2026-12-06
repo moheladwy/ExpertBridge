@@ -2,19 +2,30 @@ import config from "@/lib/util/config";
 import { apiSlice } from "../api/apiSlice";
 import { NotificationResponse } from "./types";
 import * as signalR from "@microsoft/signalr";
-import { createAction } from "@reduxjs/toolkit";
-
-const newNotificationsReceived = createAction<NotificationResponse>(
-	"notifications/newNotificationsReceived"
-);
+import { tokenManager } from "@/lib/services/TokenManager";
 
 export const notificationsApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
 		getNotifications: builder.query<NotificationResponse[], string>({
 			query: () => "/notifications",
+			merge: (currentCache, serverNotifications) => {
+				const currentById = new Map(currentCache.map((item) => [item.id, item]));
+				const mergedServerNotifications = serverNotifications.map((item) => {
+					const current = currentById.get(item.id);
+					return current?.isRead ? { ...item, isRead: true } : item;
+				});
+				const serverIds = new Set(serverNotifications.map((item) => item.id));
+				const hubOnlyNotifications = currentCache.filter((item) => !serverIds.has(item.id));
+				return [...mergedServerNotifications, ...hubOnlyNotifications].sort(
+					(a, b) => b.createdAt.localeCompare(a.createdAt)
+				);
+			},
 			onCacheEntryAdded: async (currentUserId, lifecycleApi) => {
 				const connection = new signalR.HubConnectionBuilder()
-					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`, {})
+					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`, {
+						accessTokenFactory: async () =>
+							(await tokenManager.getToken()) ?? "",
+					})
 					.withAutomaticReconnect()
 					.build();
 
@@ -31,56 +42,76 @@ export const notificationsApiSlice = apiSlice.injectEndpoints({
 								return;
 
 							lifecycleApi.updateCachedData((draft) => {
-								draft.push(notification);
+								if (!draft.some((item) => item.id === notification.id)) {
+									draft.push(notification);
+								}
 								draft.sort((a, b) =>
 									b.createdAt.localeCompare(a.createdAt)
 								);
 							});
-
-							lifecycleApi.dispatch(
-								newNotificationsReceived(notification)
-							);
 						}
 					);
 				} catch (error) {
-					console.error(
-						"Connection to Notifications Hub failed: ",
-						error
-					);
+					console.error("Connection to Notifications Hub failed:", error);
+				}
+
+				await lifecycleApi.cacheEntryRemoved;
+				try {
+					await connection.stop();
+				} catch (error) {
+					console.error("Stopping the Notifications Hub failed:", error);
 				}
 			},
 		}),
 
-		readNotifications: builder.mutation<void, string>({
-			query: (userId) => ({
-				url: "/notifications",
+		markNotificationRead: builder.mutation<void, { userId: string; notificationId: string }>({
+			query: ({ notificationId }) => ({
+				url: `/notifications/${notificationId}/read`,
 				method: "PATCH",
 			}),
-			onQueryStarted: async (userId, lifecycleApi) => {
+			onQueryStarted: async ({ userId, notificationId }, lifecycleApi) => {
 				const patchResult = lifecycleApi.dispatch(
 					notificationsApiSlice.util.updateQueryData(
 						"getNotifications",
 						userId,
 						(draft) => {
-							draft.forEach(
-								(notification) => (notification.isRead = true)
-							);
+							const notification = draft.find((item) => item.id === notificationId);
+							if (notification) notification.isRead = true;
 						}
 					)
 				);
 
 				try {
 					await lifecycleApi.queryFulfilled;
-				} catch (error) {
-					console.error(
-						"An error occurred while reading notifications",
-						error
-					);
+				} catch {
+					patchResult.undo();
+				}
+			},
+		}),
+
+		markAllNotificationsRead: builder.mutation<void, string>({
+			query: () => ({ url: "/notifications", method: "PATCH" }),
+			onQueryStarted: async (userId, lifecycleApi) => {
+				const patchResult = lifecycleApi.dispatch(
+					notificationsApiSlice.util.updateQueryData(
+						"getNotifications",
+						userId,
+						(draft) => draft.forEach((notification) => { notification.isRead = true; })
+					)
+				);
+				try {
+					await lifecycleApi.queryFulfilled;
+				} catch {
+					patchResult.undo();
 				}
 			},
 		}),
 	}),
 });
 
-export const { useGetNotificationsQuery, useReadNotificationsMutation } =
+export const {
+	useGetNotificationsQuery,
+	useMarkNotificationReadMutation,
+	useMarkAllNotificationsReadMutation,
+} =
 	notificationsApiSlice;

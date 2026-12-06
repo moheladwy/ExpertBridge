@@ -426,6 +426,7 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 
 		getJobApplications: builder.query<JobApplicationResponse[], string>({
 			query: (postingId) => `/jobPostings/${postingId}/applications`,
+			providesTags: ["JobPosting"],
 		}),
 	}),
 });

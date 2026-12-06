@@ -1,60 +1,22 @@
 // Enhanced Notifications Component with highlight management
 import {
 	useGetNotificationsQuery,
-	useReadNotificationsMutation,
+	useMarkAllNotificationsReadMutation,
 } from "@/features/notifications/notificationsSlice";
 import { NotificationResponse } from "@/features/notifications/types";
 import { useGetCurrentUserProfileQuery } from "@/features/profiles/profilesSlice";
 import { NotificationCard } from "@/views/components/common/notifications/NotificationCard";
-import { useEffect, useState, useRef } from "react";
 
 function Notifications() {
 	const { data: userProfile } = useGetCurrentUserProfileQuery();
+	const userId = userProfile?.id ?? "";
 	const { data: notifications = [], isFetching } = useGetNotificationsQuery(
-		userProfile!.id
+		userId,
+		{ skip: !userId }
 	);
-	const [readAll] = useReadNotificationsMutation();
-
-	// Track which notifications were unread when component first loaded
-	const [initialUnreadIds, setInitialUnreadIds] = useState<Set<string>>(
-		new Set()
-	);
-	const hasInitialized = useRef(false);
-
-	// Capture initial unread notifications
-	useEffect(() => {
-		if (
-			!isFetching &&
-			notifications.length > 0 &&
-			!hasInitialized.current
-		) {
-			const unreadIds = new Set(
-				notifications.filter((n) => !n.isRead).map((n) => n.id)
-			);
-			// Use microtask to avoid synchronous setState in effect
-			Promise.resolve().then(() => {
-				setInitialUnreadIds(unreadIds);
-			});
-			hasInitialized.current = true;
-		}
-	}, [notifications, isFetching]);
-
-	// Mark all as read after a delay to allow user to see new notifications
-	useEffect(() => {
-		if (!isFetching && initialUnreadIds.size > 0) {
-			const timer = setTimeout(() => {
-				readAll(userProfile!.id);
-			}, 3000); // 3 second delay - adjust as needed
-
-			return () => clearTimeout(timer);
-		}
-	}, [
-		isFetching,
-		initialUnreadIds.size,
-		readAll,
-		userProfile?.id,
-		userProfile,
-	]);
+	const [markAllRead, { isLoading: isMarkingAllRead }] =
+		useMarkAllNotificationsReadMutation();
+	const unreadCount = notifications.filter((item) => !item.isRead).length;
 
 	return (
 		<div className="max-w-3xl mx-auto px-4 py-6">
@@ -65,6 +27,16 @@ function Notifications() {
 				<p className="text-muted-foreground">
 					Stay updated with your latest activity
 				</p>
+				{unreadCount > 0 && (
+					<button
+						type="button"
+						disabled={isMarkingAllRead}
+						onClick={() => markAllRead(userId)}
+						className="mt-3 text-sm font-medium text-primary hover:underline disabled:opacity-50"
+					>
+						Mark all as read ({unreadCount})
+					</button>
+				)}
 			</div>
 			{isFetching ? (
 				<div className="flex flex-col items-center justify-center py-16 bg-card rounded-xl border border-border">
@@ -105,9 +77,8 @@ function Notifications() {
 							<NotificationCard
 								key={notification.id}
 								notification={notification}
-								isNewNotification={initialUnreadIds.has(
-									notification.id
-								)}
+								userId={userId}
+								isNewNotification={!notification.isRead}
 							/>
 						))}
 				</ul>

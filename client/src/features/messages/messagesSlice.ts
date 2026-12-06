@@ -3,6 +3,7 @@ import { MessageResponse, CreateMessageRequest } from "./types";
 import config from "@/lib/util/config";
 import * as signalR from "@microsoft/signalr";
 import { createAction } from "@reduxjs/toolkit";
+import { tokenManager } from "@/lib/services/TokenManager";
 
 export const newMessageReceived = createAction<MessageResponse>(
 	"messages/newMessageReceived"
@@ -15,7 +16,10 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 
 			onCacheEntryAdded: async (chatId, lifecycleApi) => {
 				const connection = new signalR.HubConnectionBuilder()
-					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`)
+					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`, {
+						accessTokenFactory: async () =>
+							(await tokenManager.getToken()) ?? "",
+					})
 					.withAutomaticReconnect()
 					.build();
 

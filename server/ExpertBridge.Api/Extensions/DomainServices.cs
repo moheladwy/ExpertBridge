@@ -3,6 +3,7 @@ using ExpertBridge.Application.EmbeddingService;
 using ExpertBridge.Application.Helpers;
 using ExpertBridge.Application.Services;
 using ExpertBridge.Contract.Requests.RegisterUser;
+using ExpertBridge.Notifications;
 using FluentValidation;
 
 namespace ExpertBridge.Api.Extensions;
@@ -22,6 +23,7 @@ internal static class DomainServices
     {
         services.AddValidatorsFromAssemblyContaining<RegisterUserRequestValidator>()
             .AddScoped<AuthorizationHelper>()
+            .AddScoped<INotificationProfileGroupResolver, NotificationProfileGroupResolver>()
             .AddScoped<S3Service>()
             ;
 
