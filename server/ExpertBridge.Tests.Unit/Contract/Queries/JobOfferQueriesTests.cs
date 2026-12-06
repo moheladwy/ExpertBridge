@@ -46,6 +46,7 @@ public sealed class JobOfferQueriesTests : IDisposable
             5000m,
             "Remote"
         );
+        offer.IsAccepted = true;
 
         _context.Profiles.AddRange(author, worker);
         _context.JobOffers.Add(offer);
@@ -66,6 +67,8 @@ public sealed class JobOfferQueriesTests : IDisposable
         result.Description.ShouldBe("Need an experienced React Native developer");
         result.Budget.ShouldBe(5000m);
         result.Area.ShouldBe("Remote");
+        result.IsAccepted.ShouldBeTrue();
+        result.IsDeclined.ShouldBeFalse();
         result.CreatedAt.ShouldNotBeNull();
     }
 

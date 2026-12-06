@@ -44,5 +44,16 @@ public class JobOfferEntityConfiguration : IEntityTypeConfiguration<JobOffer>
             .WithMany(p => p.AuthoredJobOffers)
             .HasForeignKey(j => j.AuthorId)
             .IsRequired();
+
+        builder.Property(j => j.IsDeleted)
+            .IsConcurrencyToken();
+
+        builder.Property(j => j.JobId)
+            .IsConcurrencyToken();
+
+        builder.HasOne(j => j.Job)
+            .WithOne()
+            .HasForeignKey<JobOffer>(j => j.JobId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -37,6 +37,9 @@ public sealed class JobApplicationResponse
     /// </summary>
     public required decimal OfferedCost { get; set; }
 
+    /// <summary>Gets or sets the job ID when this application has been accepted.</summary>
+    public string? JobId { get; set; }
+
     /// <summary>
     ///     Gets or sets the date and time when the application was submitted.
     /// </summary>

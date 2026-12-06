@@ -40,6 +40,7 @@ public static class JobApplicationQueries
             ApplicantId = j.ApplicantId,
             JobPostingId = j.JobPostingId,
             OfferedCost = j.OfferedCost,
+            JobId = j.JobId,
             AppliedAt = j.CreatedAt!.Value,
             CoverLetter = j.CoverLetter
         };

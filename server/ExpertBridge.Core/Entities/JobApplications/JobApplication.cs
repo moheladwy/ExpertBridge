@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using ExpertBridge.Core.Entities.JobPostings;
+using ExpertBridge.Core.Entities.Jobs;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Interfaces;
 
@@ -37,6 +38,9 @@ public sealed class JobApplication : BaseModel, ISoftDeletable
     /// </summary>
     public required decimal OfferedCost { get; set; }
 
+    /// <summary>Gets or sets the job created when this application is accepted.</summary>
+    public string? JobId { get; set; }
+
     /// <summary>
     ///     Gets or sets the profile of the applicant.
     /// </summary>
@@ -46,6 +50,9 @@ public sealed class JobApplication : BaseModel, ISoftDeletable
     ///     Gets or sets the job posting this application is for.
     /// </summary>
     public JobPosting JobPosting { get; set; }
+
+    /// <summary>Gets or sets the job created from this application.</summary>
+    public Job? Job { get; set; }
 
     /// <summary>
     ///     Gets or sets a value indicating whether the application is marked as deleted.

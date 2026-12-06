@@ -35,6 +35,30 @@ public sealed class NotificationFacadeTests
         notification.RecipientId.ShouldBe("worker");
         notification.SenderId.ShouldBe("hirer");
         notification.ActionUrl.ShouldBe("/my-jobs/job-42");
+        notification.Message.ShouldBe("Alex accepted your application for: Website redesign");
+    }
+
+    [Fact]
+    public async Task NotifyJobAcceptedAsync_DescribesWorkerAcceptingTheOffer()
+    {
+        var publishEndpoint = DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>();
+        var publishProxy = (PublishEndpointProxy)(object)publishEndpoint;
+        var facade = new NotificationFacade(publishEndpoint);
+        var author = new Profile { Id = "hirer", FirstName = "Alex", Email = "hirer@example.test", Username = "hirer" };
+        var worker = new Profile { Id = "worker", FirstName = "Sam", Email = "worker@example.test", Username = "worker" };
+        var job = new Job
+        {
+            Id = "job-42", Title = "Website redesign", Description = "Redesign the site", AuthorId = author.Id,
+            Author = author, WorkerId = worker.Id, Worker = worker
+        };
+
+        await facade.NotifyJobAcceptedAsync(job, worker, author);
+
+        var notification = publishProxy.PublishedMessage.ShouldBeOfType<SendNotificationsRequestMessage>()
+            .Notifications.Single();
+        notification.RecipientId.ShouldBe(author.Id);
+        notification.SenderId.ShouldBe(worker.Id);
+        notification.Message.ShouldBe("Sam accepted your offer: Website redesign");
     }
 
     [Fact]

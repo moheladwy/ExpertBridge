@@ -395,6 +395,23 @@ public sealed class NotificationFacade
         });
     }
 
+    /// <summary>Notifies the hirer when the invited worker declines a direct offer.</summary>
+    public async Task NotifyJobOfferDeclinedAsync(JobOffer offer, Profile worker)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+        ArgumentNullException.ThrowIfNull(worker);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = offer.AuthorId,
+            SenderId = worker.Id,
+            Message = $"{worker.FirstName} declined your job offer: {offer.Title}",
+            ActionUrl = "/offers",
+            IconUrl = worker.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{worker.Id}"
+        });
+    }
+
     /// <summary>Notifies the other party when an offer or application becomes an active job.</summary>
     public async Task NotifyJobAcceptedAsync(Job job, Profile sender, Profile recipient)
     {
@@ -406,10 +423,46 @@ public sealed class NotificationFacade
         {
             RecipientId = recipient.Id,
             SenderId = sender.Id,
-            Message = $"{sender.FirstName} accepted your job: {job.Title}",
+            Message = sender.Id == job.AuthorId
+                ? $"{sender.FirstName} accepted your application for: {job.Title}"
+                : $"{sender.FirstName} accepted your offer: {job.Title}",
             ActionUrl = $"/my-jobs/{job.Id}",
             IconUrl = sender.ProfilePictureUrl,
             IconActionUrl = $"/profile/{sender.Id}"
+        });
+    }
+
+    /// <summary>Notifies the hirer that the worker submitted completed work for approval.</summary>
+    public async Task NotifyJobPendingApprovalAsync(Job job, Profile worker)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(worker);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = job.AuthorId,
+            SenderId = worker.Id,
+            Message = $"{worker.FirstName} submitted your job for approval: {job.Title}",
+            ActionUrl = $"/my-jobs/{job.Id}",
+            IconUrl = worker.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{worker.Id}"
+        });
+    }
+
+    /// <summary>Notifies the worker after the hirer marks the job as completed.</summary>
+    public async Task NotifyJobCompletedAsync(Job job, Profile hirer)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(hirer);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = job.WorkerId,
+            SenderId = hirer.Id,
+            Message = $"{hirer.FirstName} marked your job as completed: {job.Title}",
+            ActionUrl = $"/my-jobs/{job.Id}",
+            IconUrl = hirer.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{hirer.Id}"
         });
     }
 
