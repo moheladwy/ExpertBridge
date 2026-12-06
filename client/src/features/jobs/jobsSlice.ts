@@ -1,6 +1,24 @@
 import { apiSlice } from "../api/apiSlice";
 import { JobResponse } from "./types";
 
+export type JobLifecycleStatus = "InProgress" | "PendingClientApproval" | "Completed";
+
+export function getJobLifecycleAction(status: string, isWorker: boolean): {
+	status: JobLifecycleStatus;
+	label: string;
+} | null {
+	if (isWorker && status === "Accepted") {
+		return { status: "InProgress", label: "Start job" };
+	}
+	if (isWorker && status === "InProgress") {
+		return { status: "PendingClientApproval", label: "Submit for hirer review" };
+	}
+	if (!isWorker && status === "PendingClientApproval") {
+		return { status: "Completed", label: "Approve completion" };
+	}
+	return null;
+}
+
 export const jobsApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
 		getMyJobs: builder.query<JobResponse[], void>({
@@ -16,6 +34,18 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 			providesTags: (result, error, id) => [{ type: "Job", id }],
 		}),
 
+		updateJobStatus: builder.mutation<JobResponse, { jobId: string; status: JobLifecycleStatus }>({
+			query: ({ jobId, status }) => ({
+				url: `/jobs/${jobId}/status`,
+				method: "PATCH",
+				body: { status },
+			}),
+			invalidatesTags: (result, error, { jobId }) => [
+				{ type: "Job", id: jobId },
+				{ type: "Job", id: "LIST" },
+			],
+		}),
+
 		acceptApplication: builder.mutation<JobResponse, string>({
 			query: (applicationId) => ({ url: `/jobs/applications/${applicationId}/accept`, method: "PATCH" }),
 			invalidatesTags: [{ type: "Job", id: "LIST" }, "JobPosting"],
@@ -26,5 +56,6 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 export const {
 	useGetMyJobsQuery,
 	useGetJobByIdQuery,
+	useUpdateJobStatusMutation,
 	useAcceptApplicationMutation,
 } = jobsApiSlice;
