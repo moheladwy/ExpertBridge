@@ -6,6 +6,7 @@ using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
+using ExpertBridge.Notifications.Messaging;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 
@@ -114,7 +115,8 @@ public sealed class MessagingService
 {
     private readonly IValidator<CreateMessageRequest> _createMessageValidator;
     private readonly ExpertBridgeDbContext _dbContext;
-    private readonly RecipientRealtimePublisher _realtimePublisher;
+    private readonly LegacyMessageRealtimePublisher _legacyMessageRealtimePublisher;
+    private readonly MessageRealtimePublisher _messageRealtimePublisher;
     private readonly ILogger<MessagingService> _logger;
     private readonly NotificationFacade _notifications;
 
@@ -128,13 +130,15 @@ public sealed class MessagingService
     /// <param name="createMessageValidator">The validator for message creation requests.</param>
     public MessagingService(
         ExpertBridgeDbContext dbContext,
-        RecipientRealtimePublisher realtimePublisher,
+        LegacyMessageRealtimePublisher legacyMessageRealtimePublisher,
+        MessageRealtimePublisher messageRealtimePublisher,
         NotificationFacade notifications,
         ILogger<MessagingService> logger,
         IValidator<CreateMessageRequest> createMessageValidator)
     {
         _dbContext = dbContext;
-        _realtimePublisher = realtimePublisher;
+        _legacyMessageRealtimePublisher = legacyMessageRealtimePublisher;
+        _messageRealtimePublisher = messageRealtimePublisher;
         _notifications = notifications;
         _logger = logger;
         _createMessageValidator = createMessageValidator;
@@ -257,8 +261,7 @@ public sealed class MessagingService
         // notify the other chat participant
         await _notifications.NotifyNewMessageReceivedAsync(message, receiverId, chat.Job.Id);
 
-        // send the message through SignalR
-        await _realtimePublisher.SendMessageAsync(receiverId, new Notifications.Models.Message
+        var realtimeMessage = new Notifications.Models.Message
         {
             ChatId = chat.Id,
             ReceiverId = receiverId,
@@ -266,7 +269,12 @@ public sealed class MessagingService
             IsConfirmationMessage = message.IsConfirmationMessage,
             Content = message.Content,
             CreatedAt = message.CreatedAt.Value
-        });
+        };
+
+        // Dedicated endpoint for updated clients. Keep the existing authenticated notifications
+        // endpoint receiving the same event while older clients still connect there.
+        await _messageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage);
+        await _legacyMessageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage);
 
         return message.SelectMessageResponseFromFullMessage();
     }

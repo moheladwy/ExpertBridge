@@ -88,8 +88,10 @@ internal static class Firebase
                     OnMessageReceived = context =>
                     {
                         var accessToken = context.Request.Query["access_token"];
+                        var path = context.Request.Path;
                         if (!string.IsNullOrEmpty(accessToken)
-                            && context.HttpContext.Request.Path.StartsWithSegments("/api/notificationsHub"))
+                            && (path.StartsWithSegments("/api/notificationsHub")
+                                || path.StartsWithSegments("/api/messagingHub")))
                         {
                             context.Token = accessToken;
                         }

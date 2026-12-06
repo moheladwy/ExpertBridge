@@ -4,6 +4,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using ExpertBridge.Notifications.Messaging;
 using StackExchange.Redis;
 
 namespace ExpertBridge.Notifications.Extensions;
@@ -13,6 +14,17 @@ namespace ExpertBridge.Notifications.Extensions;
 /// </summary>
 public static class ServicesExtensions
 {
+    /// <summary>
+    /// Registers the messaging publisher. The API calls this after <see cref="AddNotifications{TBuilder}"/>,
+    /// which owns SignalR and the shared Redis backplane also used by the notification worker.
+    /// </summary>
+    public static TBuilder AddMessaging<TBuilder>(this TBuilder builder)
+        where TBuilder : IHostApplicationBuilder
+    {
+        builder.Services.AddScoped<MessageRealtimePublisher>();
+        return builder;
+    }
+
     /// <summary>
     ///     Registers all notification-related services including SignalR, background workers, facades, and the notification
     ///     channel pipeline.
@@ -61,6 +73,7 @@ public static class ServicesExtensions
         // Services
         builder.Services.AddScoped<NotificationFacade>();
         builder.Services.AddScoped<RecipientRealtimePublisher>();
+        builder.Services.AddScoped<LegacyMessageRealtimePublisher>();
 
         return builder;
     }

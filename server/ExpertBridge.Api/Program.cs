@@ -8,6 +8,7 @@ using ExpertBridge.Extensions.HealthChecks;
 using ExpertBridge.Extensions.MessageBroker;
 using ExpertBridge.Notifications;
 using ExpertBridge.Notifications.Extensions;
+using ExpertBridge.Notifications.Messaging;
 using HealthChecks.UI.Client;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc;
@@ -35,6 +36,7 @@ builder.Services.ConfigureHttpClientDefaults(http =>
 
 builder.AddExpertBridgeServices();
 builder.AddNotifications();
+builder.AddMessaging();
 
 builder.AddCors();
 
@@ -139,7 +141,7 @@ app.Use(async (context, next) =>
 
 app.MapControllers();
 app.MapHub<NotificationsHub>("/api/notificationsHub");
-//app.MapHub<ChatHub>("/chatHub");
+app.MapHub<MessagingHub>("/api/messagingHub");
 app.MapPrometheusScrapingEndpoint();
 app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse });
 // Only health checks tagged with the "live" tag must pass for app to be considered alive

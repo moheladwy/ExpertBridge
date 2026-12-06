@@ -31,15 +31,4 @@ public sealed class RecipientRealtimePublisher
 
         return _hubContext.Clients.Group(recipientProfileId).ReceiveNotification(notification);
     }
-
-    /// <summary>
-    /// Sends a chat message to the receiver profile's connections.
-    /// </summary>
-    public Task SendMessageAsync(string recipientProfileId, Message message)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(recipientProfileId);
-        ArgumentNullException.ThrowIfNull(message);
-
-        return _hubContext.Clients.Group(recipientProfileId).ReceiveMessage(message);
-    }
 }

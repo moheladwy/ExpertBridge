@@ -43,7 +43,7 @@ registerHooks({
       'test:config': 'export default {VITE_SERVER_URL: "https://synthetic.invalid/api"}',
       'test:token': 'export const tokenManager = {getToken: async () => null, clearCache() {}}',
       'test:hooks': 'export const useAppSelector = () => {throw new Error("Unexpected React hook in mutation")}',
-      'test:signalr': 'export class HubConnectionBuilder { withUrl() { return this } withAutomaticReconnect() { return this } build() { return { start: async () => {}, on(event, handler) { if (event === "ReceiveNotification") globalThis.__notificationHub?.setHandler(handler); }, stop: async () => { globalThis.__notificationHub?.onStop?.(); } } } }',
+      'test:signalr': 'export class HubConnectionBuilder { withUrl(url, options) { globalThis.__notificationHub?.onUrl?.(url, options); return this } withAutomaticReconnect() { return this } build() { return { start: async () => {}, on(event, handler) { if (event === "ReceiveNotification") globalThis.__notificationHub?.setHandler(handler); }, stop: async () => { globalThis.__notificationHub?.onStop?.(); } } } }',
     };
     if (url in mocks) return { format: 'module', source: mocks[url], shortCircuit: true };
     if (url.endsWith('.svg')) return { format: 'module', source: 'export default "synthetic.svg"', shortCircuit: true };

@@ -34,7 +34,7 @@ public sealed class RecipientRealtimePublisherTests
     [Fact]
     public async Task SendMessageAsync_UsesOnlyTheReceiverProfileGroup()
     {
-        var (publisher, hubClientsProxy, clientProxy) = CreatePublisher();
+        var (publisher, hubClientsProxy, clientProxy) = CreateLegacyMessagePublisher();
         var message = new RealtimeMessage
         {
             SenderId = "sender-profile",
@@ -49,6 +49,21 @@ public sealed class RecipientRealtimePublisherTests
         hubClientsProxy.GroupName.ShouldBe("recipient-profile");
         hubClientsProxy.BroadcastRequested.ShouldBeFalse();
         clientProxy.Message.ShouldBe(message);
+    }
+
+    private static (LegacyMessageRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)
+        CreateLegacyMessagePublisher()
+    {
+        var client = DispatchProxy.Create<INotificationClient, NotificationClientProxy>();
+        var clientProxy = (NotificationClientProxy)(object)client;
+        var clients = DispatchProxy.Create<IHubClients<INotificationClient>, HubClientsProxy>();
+        var hubClientsProxy = (HubClientsProxy)(object)clients;
+        hubClientsProxy.Client = client;
+        var hubContext = DispatchProxy.Create<
+            IHubContext<NotificationsHub, INotificationClient>, HubContextProxy>();
+        ((HubContextProxy)(object)hubContext).Clients = clients;
+
+        return (new LegacyMessageRealtimePublisher(hubContext), hubClientsProxy, clientProxy);
     }
 
     private static (RecipientRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)

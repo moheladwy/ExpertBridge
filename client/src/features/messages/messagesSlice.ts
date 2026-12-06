@@ -16,7 +16,7 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 
 			onCacheEntryAdded: async (chatId, lifecycleApi) => {
 				const connection = new signalR.HubConnectionBuilder()
-					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`, {
+					.withUrl(`${config.VITE_SERVER_URL}/messagingHub`, {
 						accessTokenFactory: async () =>
 							(await tokenManager.getToken()) ?? "",
 					})
@@ -26,7 +26,7 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				try {
 					await connection.start();
 					console.log(
-						"Connected to Notifications Hub for messaging."
+						"Connected to Messaging Hub."
 					);
 
 					connection.on(
