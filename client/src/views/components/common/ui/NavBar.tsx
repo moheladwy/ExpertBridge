@@ -49,15 +49,11 @@ const NavBar = () => {
 	const [isLoggedIn, _loginLoading, _loginError, _authUser, userProfile] =
 		useIsUserLoggedIn();
 
-	// ✅ UPDATED: Use currentProfile or userProfile, skip if not authenticated
-	const { data: notifications } = useGetNotificationsQuery(
-		currentProfile?.id ?? userProfile?.id ?? "",
-		{
-			skip: !isAuthenticated, // ✅ NEW: Skip if not authenticated
-		}
-	);
-
-	// TODO: Refactor to the same model as the one used by RTK Query standard.
+	const notificationProfileId = currentProfile?.id ?? userProfile?.id ?? "";
+	const { currentData: notifications } = useGetNotificationsQuery(notificationProfileId, {
+		skip: !isAuthenticated || !notificationProfileId,
+		refetchOnFocus: true,
+	});
 	const unreadNotificationCount =
 		notifications?.filter((notification) => !notification.isRead).length ?? 0;
 

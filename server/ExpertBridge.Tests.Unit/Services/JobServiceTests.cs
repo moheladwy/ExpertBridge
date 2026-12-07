@@ -55,6 +55,8 @@ public sealed class JobServiceTests
 
         firstResult.ActualCost.ShouldBe((decimal)offeredCost);
         retryResult.ActualCost.ShouldBe((decimal)offeredCost);
+        firstResult.StartedAt.ShouldBeNull();
+        retryResult.StartedAt.ShouldBeNull();
         db.ChangeTracker.Clear();
         db.Jobs.Single().ActualCost.ShouldBe((decimal)offeredCost);
         retryResult.Id.ShouldBe(firstResult.Id);
@@ -86,6 +88,7 @@ public sealed class JobServiceTests
 
         firstResult.Id.ShouldBe(retryResult.Id);
         firstResult.Status.ShouldBe(JobStatusEnum.Accepted);
+        firstResult.StartedAt.ShouldBeNull();
         var offerResponse = await service.UpdateJobOfferStatusAsync(
             offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" });
         offerResponse.IsAccepted.ShouldBeTrue();
@@ -94,6 +97,118 @@ public sealed class JobServiceTests
         offer.IsDeclined.ShouldBeFalse();
         db.Jobs.Count().ShouldBe(1);
         ((PublishEndpointProxy)(object)publisher).PublishedMessages.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AcceptOfferAsync_RejectsLegacyAcceptedOfferWithoutLinkInsteadOfCreatingAnotherJob()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var hirer = CreateProfile("legacy-accepted-hirer");
+        var worker = CreateProfile("legacy-accepted-worker");
+        var offer = await SeedOfferAsync(db, hirer, worker);
+        offer.IsAccepted = true;
+        await db.SaveChangesAsync();
+        var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
+
+        var error = await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(
+            () => service.AcceptOfferAsync(worker, offer.Id));
+
+        error.Message.ShouldContain("already marked accepted");
+        db.Jobs.Count().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task UpdateJobOfferStatusAsync_DoesNotClearLegacyAcceptedFlagWhenDeclined()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var hirer = CreateProfile("legacy-decline-hirer");
+        var worker = CreateProfile("legacy-decline-worker");
+        var offer = await SeedOfferAsync(db, hirer, worker);
+        offer.IsAccepted = true;
+        await db.SaveChangesAsync();
+        var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
+
+        await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(() =>
+            service.UpdateJobOfferStatusAsync(offer.Id, worker, new UpdateJobStatusRequest { Status = "declined" }));
+
+        db.ChangeTracker.Clear();
+        var persisted = await db.JobOffers.SingleAsync(o => o.Id == offer.Id);
+        persisted.IsAccepted.ShouldBeTrue();
+        persisted.IsDeclined.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task UpdateJobOfferStatusAsync_LegacyAcceptedStatusRetryDoesNotCreateAnotherJob()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var hirer = CreateProfile("legacy-status-hirer");
+        var worker = CreateProfile("legacy-status-worker");
+        var offer = await SeedOfferAsync(db, hirer, worker);
+        offer.IsAccepted = true;
+        var legacyJob = new Job
+        {
+            Id = "legacy-job", Title = offer.Title, Description = offer.Description, Area = offer.Area,
+            ActualCost = offer.Budget, AuthorId = hirer.Id, Author = hirer, WorkerId = worker.Id, Worker = worker,
+            Status = JobStatusEnum.Offered
+        };
+        var chat = new Chat { HirerId = hirer.Id, Hirer = hirer, WorkerId = worker.Id, Worker = worker, Job = legacyJob };
+        legacyJob.Chat = chat;
+        db.Chats.Add(chat);
+        db.Jobs.Add(legacyJob);
+        await db.SaveChangesAsync();
+        var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
+
+        var error = await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(() =>
+            service.UpdateJobOfferStatusAsync(offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" }));
+
+        error.Message.ShouldContain("legacy offer");
+        db.Jobs.Count().ShouldBe(1);
+        db.JobOffers.Single().JobId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task UpdateJobOfferStatusAsync_DoesNotDuplicateJobIfOldAcceptDidNotMarkOfferAccepted()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var hirer = CreateProfile("rollover-hirer");
+        var worker = CreateProfile("rollover-worker");
+        var offer = await SeedOfferAsync(db, hirer, worker);
+        var legacyJob = new Job
+        {
+            Title = offer.Title, Description = offer.Description, Area = offer.Area,
+            ActualCost = offer.Budget, AuthorId = hirer.Id, Author = hirer, WorkerId = worker.Id, Worker = worker,
+            Status = JobStatusEnum.Accepted, StartedAt = DateTime.UtcNow
+        };
+        legacyJob.Chat = new Chat { HirerId = hirer.Id, WorkerId = worker.Id };
+        db.Jobs.Add(legacyJob);
+        await db.SaveChangesAsync();
+        var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
+
+        await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(() =>
+            service.UpdateJobOfferStatusAsync(offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" }));
+
+        db.ChangeTracker.Clear();
+        db.Jobs.Single().Id.ShouldBe(legacyJob.Id);
+        db.JobOffers.Single().JobId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AcceptApplicationAsync_RejectsUnrepresentableOfferedCostWithoutRoundingIt()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var (hirer, applicant, posting, application) = CreateApplication();
+        application.OfferedCost = 123.456m;
+        db.Profiles.AddRange(hirer, applicant);
+        db.JobPostings.Add(posting);
+        db.JobApplications.Add(application);
+        await db.SaveChangesAsync();
+        var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
+
+        await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(
+            () => service.AcceptApplicationAsync(hirer, application.Id));
+
+        db.Jobs.Count().ShouldBe(0);
+        (await db.JobApplications.SingleAsync(a => a.Id == application.Id)).OfferedCost.ShouldBe(123.456m);
     }
 
     [Fact]
@@ -153,15 +268,47 @@ public sealed class JobServiceTests
             hirer, job.Id, new UpdateJobStatusRequest { Status = "Completed" });
 
         inProgress.Status.ShouldBe(JobStatusEnum.InProgress);
+        inProgress.StartedAt.ShouldNotBeNull();
         pendingApproval.Status.ShouldBe(JobStatusEnum.PendingClientApproval);
         completed.Status.ShouldBe(JobStatusEnum.Completed);
         completed.IsCompleted.ShouldBeTrue();
         completed.EndedAt.ShouldNotBeNull();
         completed.IsPaid.ShouldBeFalse();
         retry.Id.ShouldBe(completed.Id);
-        proxy.PublishedMessages.Count.ShouldBe(2);
-        proxy.PublishedMessages.Last().ShouldBeOfType<SendNotificationsRequestMessage>()
+        (await db.Notifications.SingleAsync()).RecipientId.ShouldBe(hirer.Id);
+        proxy.PublishedMessages.Single().ShouldBeOfType<SendNotificationsRequestMessage>()
             .Notifications.Single().RecipientId.ShouldBe(worker.Id);
+    }
+
+    [Fact]
+    public async Task SubmitForApproval_PersistsOneInAppNotificationEvenWhenBrokerFails()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var hirer = CreateProfile("durable-hirer");
+        var worker = CreateProfile("durable-worker");
+        var job = new Job
+        {
+            Title = "Build a site", Description = "Description", Area = "Remote", ActualCost = 675m,
+            AuthorId = hirer.Id, Author = hirer, WorkerId = worker.Id, Worker = worker,
+            Status = JobStatusEnum.InProgress, StartedAt = DateTime.UtcNow
+        };
+        job.Chat = new Chat { HirerId = hirer.Id, WorkerId = worker.Id };
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync();
+        var publisher = DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>();
+        ((PublishEndpointProxy)(object)publisher).ThrowOnPublish = true;
+        var service = CreateService(db, publisher);
+        var request = new UpdateJobStatusRequest { Status = "PendingClientApproval" };
+
+        await service.UpdateJobLifecycleStatusAsync(worker, job.Id, request);
+        await service.UpdateJobLifecycleStatusAsync(worker, job.Id, request);
+
+        db.ChangeTracker.Clear();
+        (await db.Jobs.SingleAsync()).Status.ShouldBe(JobStatusEnum.PendingClientApproval);
+        var notification = await db.Notifications.SingleAsync();
+        notification.RecipientId.ShouldBe(hirer.Id);
+        notification.ActionUrl.ShouldBe($"/my-jobs/{job.Id}");
+        notification.IsRead.ShouldBeFalse();
     }
 
     public class PublishEndpointProxy : DispatchProxy

@@ -29,7 +29,7 @@ test('job and offer endpoints stay available under their existing endpoint names
   assert.equal(typeof jobOffersApiSlice.useGetMyJobOffersQuery, 'function');
 });
 
-test('accepting an offer removes it optimistically and restores it on failure', async () => {
+test('accepting an offer removes it optimistically and refetches server state on failure', async () => {
   let rejectAccept;
   setup(async (request) => {
     if (request.method === 'PATCH') {
@@ -51,6 +51,7 @@ test('accepting an offer removes it optimistically and restores it on failure', 
   await new Promise((resolve) => setImmediate(resolve));
   rejectAccept();
   await assert.rejects(mutation.unwrap());
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(selectSent().map(({ id }) => id), ['offer-1', 'offer-2']);
   assert.deepEqual(selectReceived().map(({ id }) => id), ['offer-1', 'offer-2']);
   store.dispatch(apiSlice.util.resetApiState());

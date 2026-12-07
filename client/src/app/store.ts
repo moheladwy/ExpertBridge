@@ -1,4 +1,5 @@
 import { Action, configureStore, ThunkAction } from "@reduxjs/toolkit";
+import { setupListeners } from "@reduxjs/toolkit/query";
 import { listenerMiddleware } from "./listenerMiddleware";
 import { apiSlice } from "@/features/api/apiSlice";
 import authReducer from "@/features/auth/authSlice";
@@ -15,6 +16,8 @@ export const store = configureStore({
 			// Here goes the api slice's middleware in the back
 			.concat(apiSlice.middleware),
 });
+
+setupListeners(store.dispatch);
 
 export type AppStore = typeof store;
 export type AppDispatch = typeof store.dispatch;

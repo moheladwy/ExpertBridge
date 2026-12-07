@@ -3,12 +3,14 @@ using ExpertBridge.Api.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Contract.Requests.CreateJobOffer;
 using ExpertBridge.Contract.Requests.UpdateJobStatus;
+using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.Chats;
 using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.JobStatuses;
 using ExpertBridge.Core.Entities.Jobs;
+using ExpertBridge.Core.Entities.Notifications;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
 using ExpertBridge.Core.Exceptions;
@@ -31,10 +33,11 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     public async Task AcceptApplicationAsync_ConcurrentRequestsCreateOneJobAndReturnTheSameJob()
     {
         var fixture = await SeedApplicationAsync(database);
+        var barrier = new AsyncSaveBarrier(2);
 
         var results = await Task.WhenAll(
-            AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId),
-            AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId));
+            AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId, barrier),
+            AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId, barrier));
 
         results[0].Id.ShouldBe(results[1].Id);
         await using var verify = database.CreateContext();
@@ -47,10 +50,11 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     public async Task AcceptOfferAsync_ConcurrentRequestsCreateOneJobAndReturnTheSameJob()
     {
         var fixture = await SeedOfferAsync(database);
+        var barrier = new AsyncSaveBarrier(2);
 
         var results = await Task.WhenAll(
-            AcceptOfferAsync(database, fixture.Worker, fixture.OfferId),
-            AcceptOfferAsync(database, fixture.Worker, fixture.OfferId));
+            AcceptOfferAsync(database, fixture.Worker, fixture.OfferId, barrier),
+            AcceptOfferAsync(database, fixture.Worker, fixture.OfferId, barrier));
 
         results[0].Id.ShouldBe(results[1].Id);
         await using var verify = database.CreateContext();
@@ -59,6 +63,187 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
         offer.JobId.ShouldBe(results[0].Id);
         offer.IsAccepted.ShouldBeTrue();
         offer.IsDeclined.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AcceptApplicationAsync_RetryAfterPostingSoftDeleteReturnsLinkedJob()
+    {
+        var fixture = await SeedApplicationAsync(database);
+        var accepted = await AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId);
+        await using (var db = database.CreateContext())
+        {
+            var posting = await db.JobPostings.SingleAsync(p => p.Id == fixture.PostingId);
+            posting.IsDeleted = true;
+            posting.DeletedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var retry = await AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId);
+
+        retry.Id.ShouldBe(accepted.Id);
+        await using var verify = database.CreateContext();
+        (await verify.Jobs.CountAsync(j => j.JobPostingId == fixture.PostingId)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AcceptApplicationAsync_DifferentApplicantsCanCreateDistinctJobsForOnePosting()
+    {
+        var first = await SeedApplicationAsync(database);
+        var (applicant, applicantUser) = CreateProfile($"applicant-{Guid.NewGuid():N}");
+        var secondApplication = new JobApplication
+        {
+            JobPostingId = first.PostingId, ApplicantId = applicant.Id, Applicant = applicant, OfferedCost = 700m
+        };
+        await using (var db = database.CreateContext())
+        {
+            db.Users.Add(applicantUser);
+            db.Profiles.Add(applicant);
+            db.JobApplications.Add(secondApplication);
+            await db.SaveChangesAsync();
+        }
+
+        var firstJob = await AcceptApplicationAsync(database, first.Hirer, first.ApplicationId);
+        var secondJob = await AcceptApplicationAsync(database, first.Hirer, secondApplication.Id);
+
+        firstJob.Id.ShouldNotBe(secondJob.Id);
+        firstJob.ActualCost.ShouldBe(675m);
+        secondJob.ActualCost.ShouldBe(700m);
+        await using var verify = database.CreateContext();
+        (await verify.Jobs.CountAsync(j => j.JobPostingId == first.PostingId)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AcceptOfferAsync_ConcurrentWithdrawalReturnsMeaningfulConflict()
+    {
+        var fixture = await SeedOfferAsync(database);
+        await using var hirerDb = database.CreateContext();
+        var hirer = await hirerDb.Profiles.SingleAsync(p => p.Id == fixture.HirerId);
+        await using var acceptDb = CreateContextWithSaveAction(async () =>
+        {
+            await CreateService(hirerDb).WithdrawOfferAsync(hirer, fixture.OfferId);
+        });
+
+        var error = await Record.ExceptionAsync(() =>
+            CreateService(acceptDb).AcceptOfferAsync(fixture.Worker, fixture.OfferId));
+
+        error.ShouldBeOfType<BadHttpRequestException>().Message.ShouldContain("offer changed");
+        await using var verify = database.CreateContext();
+        (await verify.Jobs.CountAsync(j => j.AuthorId == fixture.HirerId)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AcceptOfferAsync_LegacyAcceptedFlagDoesNotCreateAnotherJob()
+    {
+        var fixture = await SeedOfferAsync(database);
+        await using (var db = database.CreateContext())
+        {
+            var offer = await db.JobOffers.SingleAsync(o => o.Id == fixture.OfferId);
+            offer.IsAccepted = true;
+            await db.SaveChangesAsync();
+        }
+
+        var error = await Record.ExceptionAsync(() => AcceptOfferAsync(database, fixture.Worker, fixture.OfferId));
+
+        error.ShouldBeOfType<BadHttpRequestException>().Message.ShouldContain("already marked accepted");
+        await using var verify = database.CreateContext();
+        (await verify.Jobs.CountAsync(j => j.AuthorId == fixture.HirerId)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task UpdateJobOfferStatusAsync_DeclineAfterAcceptanceReturnsMeaningfulConflict()
+    {
+        var fixture = await SeedOfferAsync(database);
+        await using var acceptDb = database.CreateContext();
+        var acceptService = CreateService(acceptDb);
+        await using var declineDb = CreateContextWithSaveAction(async () =>
+        {
+            await acceptService.AcceptOfferAsync(fixture.Worker, fixture.OfferId);
+        });
+
+        var error = await Record.ExceptionAsync(() => CreateService(declineDb).UpdateJobOfferStatusAsync(
+            fixture.OfferId, fixture.Worker, new UpdateJobStatusRequest { Status = "declined" }));
+
+        error.ShouldBeOfType<BadHttpRequestException>().Message.ShouldContain("changed");
+        await using var verify = database.CreateContext();
+        (await verify.Jobs.CountAsync(j => j.AuthorId == fixture.HirerId)).ShouldBe(1);
+        (await verify.JobOffers.SingleAsync(o => o.Id == fixture.OfferId)).IsAccepted.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task UpdateJobLifecycleStatusAsync_SetsStartTimeWhenWorkBeginsAndKeepsItOnRetry()
+    {
+        var fixture = await SeedOfferAsync(database);
+        var accepted = await AcceptOfferAsync(database, fixture.Worker, fixture.OfferId);
+        accepted.StartedAt.ShouldBeNull();
+        await using var db = database.CreateContext();
+        var service = CreateService(db);
+
+        var started = await service.UpdateJobLifecycleStatusAsync(
+            fixture.Worker, accepted.Id, new UpdateJobStatusRequest { Status = "InProgress" });
+        var retried = await service.UpdateJobLifecycleStatusAsync(
+            fixture.Worker, accepted.Id, new UpdateJobStatusRequest { Status = "InProgress" });
+
+        started.StartedAt.ShouldNotBeNull();
+        retried.StartedAt.ShouldBe(started.StartedAt);
+        await using var verify = database.CreateContext();
+        var stored = (await verify.Jobs.SingleAsync(j => j.Id == accepted.Id)).StartedAt;
+        stored.ShouldNotBeNull();
+        // PostgreSQL timestamps have microsecond precision, while DateTime has 100ns ticks.
+        (stored.Value - started.StartedAt.Value).Duration().ShouldBeLessThan(TimeSpan.FromTicks(10));
+    }
+
+    [Fact]
+    public async Task SubmitForApproval_MaximumLengthTitlePersistsStatusAndUnreadNotice()
+    {
+        var title = new string('x', GlobalEntitiesConstraints.MaxTitleLength - 2) + "🚀";
+        var fixture = await SeedOfferAsync(database, title);
+        var accepted = await AcceptOfferAsync(database, fixture.Worker, fixture.OfferId);
+        await using var db = database.CreateContext();
+        var service = CreateService(db);
+        await service.UpdateJobLifecycleStatusAsync(fixture.Worker, accepted.Id,
+            new UpdateJobStatusRequest { Status = "InProgress" });
+        await service.UpdateJobLifecycleStatusAsync(fixture.Worker, accepted.Id,
+            new UpdateJobStatusRequest { Status = "PendingClientApproval" });
+
+        await using var verify = database.CreateContext();
+        var job = await verify.Jobs.SingleAsync(j => j.Id == accepted.Id);
+        job.Status.ShouldBe(JobStatusEnum.PendingClientApproval);
+        job.Title.ShouldBe(title);
+        var notice = await verify.Notifications.SingleAsync(n => n.RecipientId == fixture.HirerId
+            && n.ActionUrl == $"/my-jobs/{job.Id}");
+        notice.IsRead.ShouldBeFalse();
+        notice.Message.ShouldContain("submitted your job for approval");
+        notice.Message.Length.ShouldBeLessThanOrEqualTo(Notification.MaxMessageLength);
+        notice.Message.ShouldEndWith("…");
+    }
+
+    [Fact]
+    public async Task IncompleteSaveBarrier_FailsInsteadOfWaitingIndefinitely()
+    {
+        var barrier = new AsyncSaveBarrier(2, TimeSpan.FromMilliseconds(50));
+        var wait = barrier.SignalAndWaitAsync();
+        await Should.ThrowAsync<TimeoutException>(() => wait.WaitAsync(TimeSpan.FromSeconds(2)));
+        wait.IsFaulted.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AcceptApplicationAsync_DoesNotRoundPersistedLegacyOfferedCost()
+    {
+        var fixture = await SeedApplicationAsync(database);
+        await using (var db = database.CreateContext())
+        {
+            var application = await db.JobApplications.SingleAsync(a => a.Id == fixture.ApplicationId);
+            application.OfferedCost = 123.456m;
+            await db.SaveChangesAsync();
+        }
+
+        var error = await Record.ExceptionAsync(() =>
+            AcceptApplicationAsync(database, fixture.Hirer, fixture.ApplicationId));
+
+        error.ShouldBeOfType<BadHttpRequestException>().Message.ShouldContain("without changing");
+        await using var verify = database.CreateContext();
+        (await verify.JobApplications.SingleAsync(a => a.Id == fixture.ApplicationId)).OfferedCost.ShouldBe(123.456m);
+        (await verify.Jobs.CountAsync(j => j.JobPostingId == fixture.PostingId)).ShouldBe(0);
     }
 
     [Fact]
@@ -190,14 +375,14 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     }
 
     private static async Task<(Profile Worker, string HirerId, string OfferId)> SeedOfferAsync(
-        PostgresFixture database)
+        PostgresFixture database, string title = "Build a site")
     {
         var suffix = Guid.NewGuid().ToString("N");
         var (hirer, hirerUser) = CreateProfile($"hirer-{suffix}");
         var (worker, workerUser) = CreateProfile($"worker-{suffix}");
         var offer = new JobOffer
         {
-            Title = "Build a site", Description = "Description", Budget = 900m, Area = "Remote",
+            Title = title, Description = "Description", Budget = 900m, Area = "Remote",
             AuthorId = hirer.Id, Author = hirer, WorkerId = worker.Id, Worker = worker
         };
 
@@ -210,17 +395,30 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     }
 
     private static async Task<JobResponse> AcceptApplicationAsync(
-        PostgresFixture database, Profile hirer, string applicationId)
+        PostgresFixture database, Profile hirer, string applicationId, AsyncSaveBarrier? barrier = null)
     {
-        await using var db = database.CreateContext();
+        await using var db = barrier is null
+            ? database.CreateContext()
+            : CreateContextWithSaveBarrier(database, barrier);
         return await CreateService(db).AcceptApplicationAsync(hirer, applicationId);
     }
 
     private static async Task<JobResponse> AcceptOfferAsync(
-        PostgresFixture database, Profile worker, string offerId)
+        PostgresFixture database, Profile worker, string offerId, AsyncSaveBarrier? barrier = null)
     {
-        await using var db = database.CreateContext();
+        await using var db = barrier is null
+            ? database.CreateContext()
+            : CreateContextWithSaveBarrier(database, barrier);
         return await CreateService(db).AcceptOfferAsync(worker, offerId);
+    }
+
+    private static ExpertBridgeDbContext CreateContextWithSaveBarrier(PostgresFixture database, AsyncSaveBarrier barrier)
+    {
+        var options = new DbContextOptionsBuilder<ExpertBridgeDbContext>()
+            .UseNpgsql(database.ConnectionString, o => o.UseVector())
+            .AddInterceptors(new SoftDeleteInterceptor(), new BeforeSaveInterceptor(barrier.SignalAndWaitAsync))
+            .Options;
+        return new ExpertBridgeDbContext(options);
     }
 
     private static JobService CreateService(ExpertBridgeDbContext db)
@@ -243,6 +441,22 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
             FirstName = id, LastName = "Test"
         };
         return (profile, user);
+    }
+
+    private sealed class AsyncSaveBarrier(int participants, TimeSpan? waitTimeout = null)
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrivals;
+
+        public async Task SignalAndWaitAsync()
+        {
+            if (Interlocked.Increment(ref _arrivals) == participants)
+            {
+                _released.TrySetResult();
+            }
+
+            await _released.Task.WaitAsync(waitTimeout ?? TimeSpan.FromSeconds(15));
+        }
     }
 
     public class PublishEndpointProxy : DispatchProxy

@@ -6,6 +6,7 @@ using ExpertBridge.Core.Entities.Chats;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.Jobs;
 using ExpertBridge.Core.Entities.JobStatuses;
+using ExpertBridge.Core.Entities.Notifications;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
@@ -101,6 +102,7 @@ public sealed class JobService
     private readonly ExpertBridgeDbContext _dbContext;
     private readonly ILogger<JobService> _logger;
     private readonly NotificationFacade _notifications;
+    private readonly RecipientRealtimePublisher? _realtimeNotifications;
     private readonly IValidator<UpdateJobStatusRequest> _updateJobStatusValidator;
 
     /// <summary>
@@ -111,15 +113,18 @@ public sealed class JobService
     /// <param name="logger">The logger for diagnostic information.</param>
     /// <param name="createJobOfferValidator">The validator for job offer creation requests.</param>
     /// <param name="updateJobStatusValidator">The validator for job status update requests.</param>
+    /// <param name="realtimeNotifications">The publisher for notifications already persisted by the API.</param>
     public JobService(
         ExpertBridgeDbContext dbContext,
         NotificationFacade notifications,
         ILogger<JobService> logger,
         IValidator<CreateJobOfferRequest> createJobOfferValidator,
-        IValidator<UpdateJobStatusRequest> updateJobStatusValidator)
+        IValidator<UpdateJobStatusRequest> updateJobStatusValidator,
+        RecipientRealtimePublisher? realtimeNotifications = null)
     {
         _dbContext = dbContext;
         _notifications = notifications;
+        _realtimeNotifications = realtimeNotifications;
         _logger = logger;
         _createJobOfferValidator = createJobOfferValidator;
         _updateJobStatusValidator = updateJobStatusValidator;
@@ -417,7 +422,7 @@ public sealed class JobService
         }
         else
         {
-            if (offer.JobId != null)
+            if (offer.JobId != null || offer.IsAccepted)
             {
                 throw new BadHttpRequestException("An accepted job offer cannot be declined.");
             }
@@ -425,7 +430,15 @@ public sealed class JobService
             var wasAlreadyDeclined = offer.IsDeclined;
             offer.IsAccepted = false;
             offer.IsDeclined = true;
-            await _dbContext.SaveChangesAsync();
+            try
+            {
+                await _dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new BadHttpRequestException(
+                    "The job offer changed before it could be declined. Refresh and retry.");
+            }
 
             if (!wasAlreadyDeclined)
             {
@@ -523,6 +536,26 @@ public sealed class JobService
             return await GetJobResponseByIdAsync(offer.JobId);
         }
 
+        if (offer.IsAccepted)
+        {
+            throw new BadHttpRequestException(
+                "This legacy offer is already marked accepted but has no linked job. Contact support before retrying.");
+        }
+
+        // Older versions created the job before the separate offer-status request, without a source link.
+        // A matching unlinked contract is ambiguous; ask for reconciliation instead of guessing or creating a duplicate.
+        var possibleLegacyJob = await _dbContext.Jobs.IgnoreQueryFilters().AnyAsync(j =>
+            j.JobPostingId == null && j.AuthorId == offer.AuthorId && j.WorkerId == offer.WorkerId
+            && j.Title == offer.Title && j.Description == offer.Description && j.Area == offer.Area
+            && j.ActualCost == offer.Budget && j.StartedAt != null && j.CreatedAt >= offer.CreatedAt
+            && !_dbContext.JobOffers.IgnoreQueryFilters().Any(source => source.JobId == j.Id)
+            && !_dbContext.JobApplications.IgnoreQueryFilters().Any(source => source.JobId == j.Id));
+        if (possibleLegacyJob)
+        {
+            throw new BadHttpRequestException(
+                "A matching legacy job already exists. Contact support to reconcile the offer before retrying.");
+        }
+
         var job = new Job
         {
             Area = offer.Area,
@@ -533,7 +566,6 @@ public sealed class JobService
             WorkerId = offer.WorkerId,
             Title = offer.Title,
             ActualCost = offer.Budget,
-            StartedAt = DateTime.UtcNow,
             Status = JobStatusEnum.Accepted
         };
         offer.Job = job;
@@ -553,7 +585,8 @@ public sealed class JobService
                 _dbContext.JobOffers.AsNoTracking().Where(o => o.Id == offerId).Select(o => o.JobId));
             if (existing == null)
             {
-                throw;
+                throw new BadHttpRequestException(
+                    "The job offer changed before it could be accepted. Refresh and retry.");
             }
 
             return existing;
@@ -605,6 +638,28 @@ public sealed class JobService
     {
         ArgumentNullException.ThrowIfNull(hirerProfile);
 
+        var linkedJobId = await _dbContext.JobApplications
+            .IgnoreQueryFilters()
+            .Where(a => a.Id == applicationId)
+            .Select(a => a.JobId)
+            .FirstOrDefaultAsync();
+
+        if (linkedJobId is not null)
+        {
+            var linkedJob = await _dbContext.Jobs
+                .Include(j => j.Worker)
+                .Include(j => j.Author)
+                .FirstOrDefaultAsync(j => j.Id == linkedJobId && j.AuthorId == hirerProfile.Id);
+
+            if (linkedJob is null)
+            {
+                throw new JobApplicationNotFoundException(
+                    $"Job application id={applicationId} not found or you are not the hirer.");
+            }
+
+            return linkedJob.SelectJobResponseFromFullJob();
+        }
+
         var application = await _dbContext.JobApplications
             .Include(a => a.JobPosting)
             .ThenInclude(posting => posting.Author)
@@ -622,6 +677,12 @@ public sealed class JobService
             return await GetJobResponseByIdAsync(application.JobId);
         }
 
+        if (decimal.Round(application.OfferedCost, 2) != application.OfferedCost)
+        {
+            throw new BadHttpRequestException(
+                "The application has an offered cost with more than two decimal places and cannot be accepted without changing the agreed amount.");
+        }
+
         var job = new Job
         {
             Area = application.JobPosting.Area,
@@ -632,7 +693,6 @@ public sealed class JobService
             Author = application.JobPosting.Author,
             Title = application.JobPosting.Title,
             ActualCost = application.OfferedCost,
-            StartedAt = DateTime.UtcNow,
             JobPostingId = application.JobPostingId,
             Status = JobStatusEnum.Accepted
         };
@@ -651,7 +711,8 @@ public sealed class JobService
                 _dbContext.JobApplications.AsNoTracking().Where(a => a.Id == applicationId).Select(a => a.JobId));
             if (existing == null)
             {
-                throw;
+                throw new BadHttpRequestException(
+                    "The job application changed before it could be accepted. Refresh and retry.");
             }
 
             return existing;
@@ -736,10 +797,22 @@ public sealed class JobService
 
         job.Status = requestedStatus;
         job.UpdatedAt = DateTime.UtcNow;
+        if (requestedStatus == JobStatusEnum.InProgress)
+        {
+            job.StartedAt = job.UpdatedAt;
+        }
         if (requestedStatus == JobStatusEnum.Completed)
         {
             job.IsCompleted = true;
             job.EndedAt = job.UpdatedAt;
+        }
+
+        Notification? approvalNotice = null;
+        if (requestedStatus == JobStatusEnum.PendingClientApproval)
+        {
+            // Commit the notification with the transition; delivery failures cannot lose the approval request.
+            approvalNotice = NotificationFacade.CreateJobPendingApprovalNotification(job, job.Worker);
+            _dbContext.Notifications.Add(approvalNotice);
         }
 
         try
@@ -748,6 +821,11 @@ public sealed class JobService
         }
         catch (DbUpdateConcurrencyException)
         {
+            if (approvalNotice is not null)
+            {
+                _dbContext.Entry(approvalNotice).State = EntityState.Detached;
+            }
+
             var entry = _dbContext.Entry(job);
             await entry.ReloadAsync();
             if (entry.State != EntityState.Detached && !job.IsDeleted && job.Status == requestedStatus)
@@ -760,9 +838,20 @@ public sealed class JobService
 
         try
         {
-            if (requestedStatus == JobStatusEnum.PendingClientApproval)
+            if (approvalNotice is not null && _realtimeNotifications is not null)
             {
-                await _notifications.NotifyJobPendingApprovalAsync(job, job.Worker);
+                await _realtimeNotifications.SendNotificationAsync(approvalNotice.RecipientId,
+                    new global::ExpertBridge.Notifications.Models.NotificationResponse
+                    {
+                        Id = approvalNotice.Id,
+                        RecipientId = approvalNotice.RecipientId,
+                        Message = approvalNotice.Message,
+                        CreatedAt = approvalNotice.CreatedAt ?? DateTime.UtcNow,
+                        ActionUrl = approvalNotice.ActionUrl,
+                        IconUrl = approvalNotice.IconUrl,
+                        IconActionUrl = approvalNotice.IconActionUrl,
+                        IsRead = approvalNotice.IsRead
+                    });
             }
             else if (requestedStatus == JobStatusEnum.Completed)
             {

@@ -9,6 +9,15 @@ export const newMessageReceived = createAction<MessageResponse>(
 	"messages/newMessageReceived"
 );
 
+const messageKey = (message: MessageResponse) =>
+	`${message.chatId}:${message.senderId}:${message.createdAt}:${message.content}`;
+
+const appendMessage = (draft: MessageResponse[], message: MessageResponse) => {
+	if (draft.some((item) => messageKey(item) === messageKey(message))) return;
+	draft.push(message);
+	draft.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+};
+
 export const messagingApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
 		getMessagesByChatId: builder.query<MessageResponse[], string>({
@@ -36,12 +45,7 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 							if (message.chatId !== chatId) return;
 
 							lifecycleApi.updateCachedData((draft) => {
-								draft.push(message);
-								draft.sort(
-									(a, b) =>
-										new Date(a.createdAt).getTime() -
-										new Date(b.createdAt).getTime()
-								);
+								appendMessage(draft, message);
 							});
 
 							lifecycleApi.dispatch(newMessageReceived(message));
@@ -72,6 +76,18 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				method: "POST",
 				body: message,
 			}),
+			onQueryStarted: async ({ chatId }, lifecycleApi) => {
+				try {
+					const { data } = await lifecycleApi.queryFulfilled;
+					lifecycleApi.dispatch(messagingApiSlice.util.updateQueryData(
+						"getMessagesByChatId", chatId, (draft) => {
+							appendMessage(draft, data);
+						}
+					));
+				} catch {
+					// Failed sends do not alter the chat cache.
+				}
+			},
 		}),
 	}),
 });

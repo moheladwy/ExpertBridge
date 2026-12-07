@@ -52,6 +52,26 @@ public sealed class ApplyToJobPostingRequestValidatorTests
     }
 
     [Fact]
+    public async Task Should_Reject_OfferedCost_With_More_Than_Two_Decimal_Places()
+    {
+        var request = new ApplyToJobPostingRequest { JobPostingId = "job123", OfferedCost = 123.456m };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        result.ShouldHaveValidationErrorFor(x => x.OfferedCost);
+    }
+
+    [Fact]
+    public async Task Should_Accept_OfferedCost_With_Only_Zeroes_Beyond_Currency_Precision()
+    {
+        var request = new ApplyToJobPostingRequest { JobPostingId = "job123", OfferedCost = 123.4500m };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        result.ShouldNotHaveValidationErrorFor(x => x.OfferedCost);
+    }
+
+    [Fact]
     public async Task Should_Pass_With_Valid_Request_With_CoverLetter()
     {
         // Arrange

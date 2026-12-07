@@ -14,6 +14,9 @@ namespace ExpertBridge.Core.Entities.Notifications;
 /// </remarks>
 public sealed class Notification : BaseModel
 {
+    /// <summary>The maximum length of the persisted notification message.</summary>
+    public const int MaxMessageLength = 500;
+
     /// <summary>
     ///     Gets or sets the unique identifier of the notification recipient.
     /// </summary>

@@ -4,10 +4,17 @@ import { NotificationResponse } from "./types";
 import * as signalR from "@microsoft/signalr";
 import { tokenManager } from "@/lib/services/TokenManager";
 
-const pendingReadsByUser = new Map<string, Map<string, { requests: Set<string>; succeeded: boolean; shouldRollback: boolean }>>();
+interface PendingReadState {
+	requests: Set<string>;
+	succeeded: boolean;
+	shouldRollback: boolean;
+}
+
+const pendingReadsByUser = new Map<string, Map<string, PendingReadState>>();
+const hubArrivalsByUser = new Map<string, Set<string>>();
 
 const beginReadOperation = (userId: string, requestId: string, ids: string[], rollbackEligibleIds: string[] = ids) => {
-	const userReads = pendingReadsByUser.get(userId) ?? new Map();
+	const userReads = pendingReadsByUser.get(userId) ?? new Map<string, PendingReadState>();
 	ids.forEach((id) => {
 		const read = userReads.get(id) ?? { requests: new Set<string>(), succeeded: false, shouldRollback: false };
 		read.shouldRollback ||= rollbackEligibleIds.includes(id);
@@ -53,19 +60,25 @@ export const notificationsApiSlice = notificationsApi.injectEndpoints({
 					// A failed fetch has no authoritative read status to reconcile.
 				}
 			},
-			merge: (currentCache, serverNotifications) => {
+			merge: (currentCache, serverNotifications, { arg: userId }) => {
 				const currentById = new Map(currentCache.map((item) => [item.id, item]));
 				const mergedServerNotifications = serverNotifications.map((item) => {
 					const current = currentById.get(item.id);
 					return current?.isRead ? { ...item, isRead: true } : item;
 				});
 				const serverIds = new Set(serverNotifications.map((item) => item.id));
-				const hubOnlyNotifications = currentCache.filter((item) => !serverIds.has(item.id));
+				const hubArrivals = hubArrivalsByUser.get(userId);
+				serverIds.forEach((id) => hubArrivals?.delete(id));
+				const hubOnlyNotifications = currentCache.filter((item) =>
+					!serverIds.has(item.id) && hubArrivals?.has(item.id)
+				);
 				return [...mergedServerNotifications, ...hubOnlyNotifications].sort(
 					(a, b) => b.createdAt.localeCompare(a.createdAt)
 				);
 			},
 			onCacheEntryAdded: async (currentUserId, lifecycleApi) => {
+				const entryArrivals = new Set<string>();
+				hubArrivalsByUser.set(currentUserId, entryArrivals);
 				const connection = new signalR.HubConnectionBuilder()
 					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`, {
 						accessTokenFactory: async () =>
@@ -75,10 +88,12 @@ export const notificationsApiSlice = notificationsApi.injectEndpoints({
 					.build();
 
 				const insertNotifications = (notifications: NotificationResponse[]) => {
+					if (hubArrivalsByUser.get(currentUserId) !== entryArrivals) return;
 					lifecycleApi.updateCachedData((draft) => {
 						const existingIds = new Set(draft.map((item) => item.id));
 						for (const item of notifications) {
 							if (existingIds.has(item.id)) continue;
+							entryArrivals.add(item.id);
 							draft.push(item);
 							existingIds.add(item.id);
 						}
@@ -107,6 +122,10 @@ export const notificationsApiSlice = notificationsApi.injectEndpoints({
 				}
 
 				await lifecycleApi.cacheEntryRemoved;
+				entryArrivals.clear();
+				if (hubArrivalsByUser.get(currentUserId) === entryArrivals) {
+					hubArrivalsByUser.delete(currentUserId);
+				}
 				try {
 					await connection.stop();
 				} catch (error) {
