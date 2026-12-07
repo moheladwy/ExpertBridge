@@ -77,6 +77,8 @@ export const notificationsApiSlice = notificationsApi.injectEndpoints({
 				);
 			},
 			onCacheEntryAdded: async (currentUserId, lifecycleApi) => {
+				const entryArrivals = new Set<string>();
+				hubArrivalsByUser.set(currentUserId, entryArrivals);
 				const connection = new signalR.HubConnectionBuilder()
 					.withUrl(`${config.VITE_SERVER_URL}/notificationsHub`, {
 						accessTokenFactory: async () =>
@@ -86,13 +88,12 @@ export const notificationsApiSlice = notificationsApi.injectEndpoints({
 					.build();
 
 				const insertNotifications = (notifications: NotificationResponse[]) => {
+					if (hubArrivalsByUser.get(currentUserId) !== entryArrivals) return;
 					lifecycleApi.updateCachedData((draft) => {
 						const existingIds = new Set(draft.map((item) => item.id));
 						for (const item of notifications) {
 							if (existingIds.has(item.id)) continue;
-							const arrivals = hubArrivalsByUser.get(currentUserId) ?? new Set<string>();
-							arrivals.add(item.id);
-							hubArrivalsByUser.set(currentUserId, arrivals);
+							entryArrivals.add(item.id);
 							draft.push(item);
 							existingIds.add(item.id);
 						}
@@ -121,7 +122,10 @@ export const notificationsApiSlice = notificationsApi.injectEndpoints({
 				}
 
 				await lifecycleApi.cacheEntryRemoved;
-				hubArrivalsByUser.delete(currentUserId);
+				entryArrivals.clear();
+				if (hubArrivalsByUser.get(currentUserId) === entryArrivals) {
+					hubArrivalsByUser.delete(currentUserId);
+				}
 				try {
 					await connection.stop();
 				} catch (error) {

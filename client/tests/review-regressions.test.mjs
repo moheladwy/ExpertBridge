@@ -59,6 +59,56 @@ test('a late failed acceptance never restores an offer whose concurrent acceptan
   assert.deepEqual(lists.map(getIds), [['offer-1'], ['offer-1']]);
 });
 
+test('a failed acceptance with failed reconciliation restores only its offer', async () => {
+  let listReads = 0;
+  let finishMutation;
+  setup(async (request) => {
+    if (request.method === 'GET') {
+      if (++listReads <= 2) return Response.json([offer('failed'), offer('unrelated')]);
+      return Response.json([], { status: 500 });
+    }
+    return new Promise((resolve) => { finishMutation = resolve; });
+  });
+  const mine = jobOffersApiSlice.endpoints.getMyJobOffers;
+  const received = jobOffersApiSlice.endpoints.getReceivedJobOffers;
+  await Promise.all([store.dispatch(mine.initiate()), store.dispatch(received.initiate())]);
+  const mutation = store.dispatch(jobOffersApiSlice.endpoints.acceptOffer.initiate('failed'));
+  await new Promise((resolve) => setImmediate(resolve));
+  finishMutation(Response.json({}, { status: 500 }));
+  await assert.rejects(mutation.unwrap());
+  await new Promise((resolve) => setImmediate(resolve));
+  const running = store.dispatch(apiSlice.util.getRunningQueriesThunk());
+  await Promise.all(running);
+  assert.deepEqual([mine, received].map((endpoint) => endpoint.select()(store.getState()).data.map(({ id }) => id)),
+    [['failed', 'unrelated'], ['failed', 'unrelated']]);
+});
+
+test('a failed overlapping acceptance does not restore an offer accepted by its peer', async () => {
+  let listReads = 0;
+  const finishMutations = [];
+  setup(async (request) => {
+    if (request.method === 'GET') {
+      if (++listReads <= 2) return Response.json([offer('same'), offer('unrelated')]);
+      return Response.json([], { status: 500 });
+    }
+    return new Promise((resolve) => finishMutations.push(resolve));
+  });
+  const mine = jobOffersApiSlice.endpoints.getMyJobOffers;
+  const received = jobOffersApiSlice.endpoints.getReceivedJobOffers;
+  await Promise.all([store.dispatch(mine.initiate()), store.dispatch(received.initiate())]);
+  const failed = store.dispatch(jobOffersApiSlice.endpoints.acceptOffer.initiate('same'));
+  const succeeded = store.dispatch(jobOffersApiSlice.endpoints.acceptOffer.initiate('same'));
+  await new Promise((resolve) => setImmediate(resolve));
+  finishMutations[1](Response.json({ id: 'created' }));
+  await succeeded.unwrap();
+  finishMutations[0](Response.json({}, { status: 500 }));
+  await assert.rejects(failed.unwrap());
+  await new Promise((resolve) => setImmediate(resolve));
+  await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
+  assert.deepEqual([mine, received].map((endpoint) => endpoint.select()(store.getState()).data.map(({ id }) => id)),
+    [['unrelated'], ['unrelated']]);
+});
+
 test('status and delete invalidate cached offer detail by ID', async () => {
   let current = offer('offer-1');
   let detailReads = 0;
@@ -124,4 +174,29 @@ test('a duplicate hub event does not keep a deleted server notification alive', 
   current = [];
   await query.refetch().unwrap();
   assert.deepEqual(endpoint.select('user-1')(store.getState()).data, []);
+});
+
+test('stale notification entry cleanup preserves replacement hub arrivals', async () => {
+  const starts = [];
+  const handlers = [];
+  globalThis.__notificationHub = {
+    setHandler: (handler) => handlers.push(handler),
+    onStart: () => new Promise((resolve) => starts.push(resolve)),
+  };
+  setup(async () => Response.json([]));
+  const endpoint = notificationsApiSlice.endpoints.getNotifications;
+  const first = store.dispatch(endpoint.initiate('user-1'));
+  await first.unwrap();
+  await new Promise((resolve) => setImmediate(resolve));
+  store.dispatch(apiSlice.util.resetApiState());
+  const replacement = store.dispatch(endpoint.initiate('user-1'));
+  await replacement.unwrap();
+  await new Promise((resolve) => setImmediate(resolve));
+  handlers.at(-1)(notification('replacement-arrival'));
+  handlers[0](notification('stale-arrival'));
+  assert.deepEqual(endpoint.select('user-1')(store.getState()).data.map(({ id }) => id), ['replacement-arrival']);
+  starts[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  await replacement.refetch().unwrap();
+  assert.deepEqual(endpoint.select('user-1')(store.getState()).data.map(({ id }) => id), ['replacement-arrival']);
 });
