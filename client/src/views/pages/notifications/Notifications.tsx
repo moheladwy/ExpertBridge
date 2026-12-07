@@ -10,9 +10,9 @@ import { NotificationCard } from "@/views/components/common/notifications/Notifi
 function Notifications() {
 	const { data: userProfile } = useGetCurrentUserProfileQuery();
 	const userId = userProfile?.id ?? "";
-	const { data: notifications = [], isFetching } = useGetNotificationsQuery(
+	const { currentData: notifications = [], isLoading } = useGetNotificationsQuery(
 		userId,
-		{ skip: !userId }
+		{ skip: !userId, refetchOnFocus: true }
 	);
 	const [markAllRead, { isLoading: isMarkingAllRead }] =
 		useMarkAllNotificationsReadMutation();
@@ -38,7 +38,7 @@ function Notifications() {
 					</button>
 				)}
 			</div>
-			{isFetching ? (
+			{isLoading ? (
 				<div className="flex flex-col items-center justify-center py-16 bg-card rounded-xl border border-border">
 					<div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
 					<p className="mt-4 text-muted-foreground font-medium">
