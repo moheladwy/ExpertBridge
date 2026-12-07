@@ -438,11 +438,23 @@ public sealed class NotificationFacade
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(worker);
 
+        var message = $"{worker.FirstName} submitted your job for approval: {job.Title}";
+        if (message.Length > Notification.MaxMessageLength)
+        {
+            var end = Notification.MaxMessageLength - 1;
+            if (char.IsHighSurrogate(message[end - 1]))
+            {
+                end--;
+            }
+
+            message = string.Concat(message.AsSpan(0, end), "…");
+        }
+
         return new Notification
         {
             RecipientId = job.AuthorId,
             SenderId = worker.Id,
-            Message = $"{worker.FirstName} submitted your job for approval: {job.Title}",
+            Message = message,
             ActionUrl = $"/my-jobs/{job.Id}",
             IconUrl = worker.ProfilePictureUrl,
             IconActionUrl = $"/profile/{worker.Id}"

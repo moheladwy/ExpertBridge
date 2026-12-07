@@ -3,12 +3,14 @@ using ExpertBridge.Api.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Contract.Requests.CreateJobOffer;
 using ExpertBridge.Contract.Requests.UpdateJobStatus;
+using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.Chats;
 using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.JobStatuses;
 using ExpertBridge.Core.Entities.Jobs;
+using ExpertBridge.Core.Entities.Notifications;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
 using ExpertBridge.Core.Exceptions;
@@ -191,6 +193,40 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task SubmitForApproval_MaximumLengthTitlePersistsStatusAndUnreadNotice()
+    {
+        var title = new string('x', GlobalEntitiesConstraints.MaxTitleLength - 2) + "🚀";
+        var fixture = await SeedOfferAsync(database, title);
+        var accepted = await AcceptOfferAsync(database, fixture.Worker, fixture.OfferId);
+        await using var db = database.CreateContext();
+        var service = CreateService(db);
+        await service.UpdateJobLifecycleStatusAsync(fixture.Worker, accepted.Id,
+            new UpdateJobStatusRequest { Status = "InProgress" });
+        await service.UpdateJobLifecycleStatusAsync(fixture.Worker, accepted.Id,
+            new UpdateJobStatusRequest { Status = "PendingClientApproval" });
+
+        await using var verify = database.CreateContext();
+        var job = await verify.Jobs.SingleAsync(j => j.Id == accepted.Id);
+        job.Status.ShouldBe(JobStatusEnum.PendingClientApproval);
+        job.Title.ShouldBe(title);
+        var notice = await verify.Notifications.SingleAsync(n => n.RecipientId == fixture.HirerId
+            && n.ActionUrl == $"/my-jobs/{job.Id}");
+        notice.IsRead.ShouldBeFalse();
+        notice.Message.ShouldContain("submitted your job for approval");
+        notice.Message.Length.ShouldBeLessThanOrEqualTo(Notification.MaxMessageLength);
+        notice.Message.ShouldEndWith("…");
+    }
+
+    [Fact]
+    public async Task IncompleteSaveBarrier_FailsInsteadOfWaitingIndefinitely()
+    {
+        var barrier = new AsyncSaveBarrier(2, TimeSpan.FromMilliseconds(50));
+        var wait = barrier.SignalAndWaitAsync();
+        await Should.ThrowAsync<TimeoutException>(() => wait.WaitAsync(TimeSpan.FromSeconds(2)));
+        wait.IsFaulted.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task AcceptApplicationAsync_DoesNotRoundPersistedLegacyOfferedCost()
     {
         var fixture = await SeedApplicationAsync(database);
@@ -339,14 +375,14 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     }
 
     private static async Task<(Profile Worker, string HirerId, string OfferId)> SeedOfferAsync(
-        PostgresFixture database)
+        PostgresFixture database, string title = "Build a site")
     {
         var suffix = Guid.NewGuid().ToString("N");
         var (hirer, hirerUser) = CreateProfile($"hirer-{suffix}");
         var (worker, workerUser) = CreateProfile($"worker-{suffix}");
         var offer = new JobOffer
         {
-            Title = "Build a site", Description = "Description", Budget = 900m, Area = "Remote",
+            Title = title, Description = "Description", Budget = 900m, Area = "Remote",
             AuthorId = hirer.Id, Author = hirer, WorkerId = worker.Id, Worker = worker
         };
 
@@ -407,7 +443,7 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
         return (profile, user);
     }
 
-    private sealed class AsyncSaveBarrier(int participants)
+    private sealed class AsyncSaveBarrier(int participants, TimeSpan? waitTimeout = null)
     {
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _arrivals;
@@ -419,7 +455,7 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
                 _released.TrySetResult();
             }
 
-            await _released.Task;
+            await _released.Task.WaitAsync(waitTimeout ?? TimeSpan.FromSeconds(15));
         }
     }
 

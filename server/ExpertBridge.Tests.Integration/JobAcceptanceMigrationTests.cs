@@ -53,7 +53,7 @@ public sealed class JobAcceptanceMigrationTests
     private static ExpertBridgeDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<ExpertBridgeDbContext>()
-            .UseNpgsql("Host=localhost;Database=unused;Username=unused;Password=unused", provider => provider.UseVector())
+            .UseNpgsql("Host=localhost;Database=unused;Username=unused", provider => provider.UseVector())
             .Options;
         return new ExpertBridgeDbContext(options);
     }

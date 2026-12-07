@@ -25,7 +25,7 @@ public class NotificationEntityConfiguration : IEntityTypeConfiguration<Notifica
 
         builder.Property(n => n.Message)
             .IsRequired()
-            .HasMaxLength(500);
+            .HasMaxLength(Notification.MaxMessageLength);
 
         builder.HasIndex(x => x.IsRead);
         builder.HasIndex(x => x.RecipientId);
