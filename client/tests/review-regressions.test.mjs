@@ -109,6 +109,36 @@ test('a failed overlapping acceptance does not restore an offer accepted by its 
     [['unrelated'], ['unrelated']]);
 });
 
+test('a later successful reconciliation prevents a queued restore only for that list', async () => {
+  const mutations = [];
+  const readsByUrl = new Map();
+  setup(async (request) => {
+    if (request.method === 'PATCH') return new Promise((resolve) => mutations.push(resolve));
+    const reads = (readsByUrl.get(request.url) ?? 0) + 1;
+    readsByUrl.set(request.url, reads);
+    if (reads === 1) return Response.json([offer('withdrawn'), offer('unrelated')]);
+    if (reads >= 3 && request.url.endsWith('/received')) return Response.json([offer('unrelated')]);
+    return Response.json([], { status: 500 });
+  });
+  const { getMyJobOffers: mine, getReceivedJobOffers: received, acceptOffer } = jobOffersApiSlice.endpoints;
+  await Promise.all([store.dispatch(mine.initiate()), store.dispatch(received.initiate())]);
+  const first = store.dispatch(acceptOffer.initiate('withdrawn'));
+  const second = store.dispatch(acceptOffer.initiate('withdrawn'));
+  await new Promise((resolve) => setImmediate(resolve));
+  mutations[0](Response.json({}, { status: 500 }));
+  await assert.rejects(first.unwrap());
+  await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([...readsByUrl.values()], [2, 2]);
+  mutations[1](Response.json({}, { status: 500 }));
+  await assert.rejects(second.unwrap());
+  await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
+  await new Promise((resolve) => setImmediate(resolve));
+  const ids = (endpoint) => endpoint.select()(store.getState()).data.map(({ id }) => id);
+  assert.deepEqual(ids(received), ['unrelated']);
+  assert.deepEqual(ids(mine), ['withdrawn', 'unrelated']);
+});
+
 test('status and delete invalidate cached offer detail by ID', async () => {
   let current = offer('offer-1');
   let detailReads = 0;

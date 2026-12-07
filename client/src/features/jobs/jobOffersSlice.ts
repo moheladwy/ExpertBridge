@@ -11,30 +11,38 @@ interface OfferMutationGroup {
 	pending: number;
 	succeeded: boolean;
 	recoveries: Array<() => void>;
+	listRevisions: Map<OfferListEndpoint, number>;
 }
 
 const offerMutations = new Map<string, OfferMutationGroup>();
 
 const beginOfferMutation = (offerId: string) => {
-	const group: OfferMutationGroup = offerMutations.get(offerId) ?? { pending: 0, succeeded: false, recoveries: [] };
+	const group: OfferMutationGroup = offerMutations.get(offerId) ?? {
+		pending: 0, succeeded: false, recoveries: [], listRevisions: new Map(),
+	};
 	group.pending += 1;
 	offerMutations.set(offerId, group);
 	return group;
 };
 
-const finishOfferMutation = (offerId: string, group: OfferMutationGroup, succeeded: boolean, recover?: () => void) => {
+const finishOfferMutation = (offerId: string, group: OfferMutationGroup, succeeded: boolean) => {
 	group.succeeded ||= succeeded;
-	if (recover) group.recoveries.push(recover);
 	group.pending -= 1;
 	if (group.pending !== 0) return;
-	if (!group.succeeded) group.recoveries.forEach((restore) => restore());
+	if (!group.succeeded) {
+		for (const restore of group.recoveries) restore();
+	}
 	offerMutations.delete(offerId);
 };
 
+const listQuery = (endpoint: OfferListEndpoint) => endpoint === "getMyJobOffers"
+	? jobOffersApiSlice.endpoints.getMyJobOffers
+	: jobOffersApiSlice.endpoints.getReceivedJobOffers;
+
 const removeOffer = (lifecycleApi: OfferCacheApi, endpoint: OfferListEndpoint, offerId: string): (() => void) => {
-	const offers = jobOffersApiSlice.endpoints[endpoint].select(undefined)(lifecycleApi.getState()).data;
+	const offers = listQuery(endpoint).select(undefined)(lifecycleApi.getState()).data;
 	const originalIndex = offers?.findIndex((offer) => offer.id === offerId) ?? -1;
-	const removed = originalIndex === -1 ? undefined : offers?.[originalIndex];
+	const removed = offers?.find((offer) => offer.id === offerId);
 	lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData(endpoint, undefined, (offers) => {
 		const index = offers.findIndex((offer) => offer.id === offerId);
 		if (index !== -1) offers.splice(index, 1);
@@ -52,13 +60,18 @@ const recoverFailedOffer = async (
 	endpoint: OfferListEndpoint,
 	restore: () => void,
 	lifecycleApi: Pick<OfferCacheApi, "dispatch">,
-): Promise<(() => void) | undefined> => {
-	const result = lifecycleApi.dispatch(jobOffersApiSlice.endpoints[endpoint].initiate(undefined, { subscribe: false, forceRefetch: true }));
+	group: OfferMutationGroup,
+	removalRevision: number,
+): Promise<void> => {
+	const result = lifecycleApi.dispatch(listQuery(endpoint).initiate(undefined, { subscribe: false, forceRefetch: true }));
 	try {
 		await result.unwrap();
-		return undefined;
+		group.listRevisions.set(endpoint, (group.listRevisions.get(endpoint) ?? 0) + 1);
 	} catch {
-		return restore;
+		group.recoveries.push(() => {
+			// Check when the group settles: a peer may reconcile this list after this request fails.
+			if ((group.listRevisions.get(endpoint) ?? 0) === removalRevision) restore();
+		});
 	}
 };
 
@@ -68,19 +81,21 @@ const runOfferRemoval = async (
 	endpoints: OfferListEndpoint[],
 ): Promise<void> => {
 	const group = beginOfferMutation(offerId);
-	const restores = endpoints.map((endpoint) => removeOffer(lifecycleApi, endpoint, offerId));
+	const removals = endpoints.map((endpoint) => ({
+		endpoint,
+		restore: removeOffer(lifecycleApi, endpoint, offerId),
+		revision: group.listRevisions.get(endpoint) ?? 0,
+	}));
 	let succeeded = false;
-	let recovery: Array<() => void> = [];
 	try {
 		await lifecycleApi.queryFulfilled;
 		succeeded = true;
 	} catch {
-		const failedRestorations = await Promise.all(endpoints.map((endpoint, index) =>
-			recoverFailedOffer(endpoint, restores[index], lifecycleApi)
+		await Promise.all(removals.map(({ endpoint, restore, revision }) =>
+			recoverFailedOffer(endpoint, restore, lifecycleApi, group, revision)
 		));
-		recovery = failedRestorations.filter((restore) => restore !== undefined);
 	} finally {
-		finishOfferMutation(offerId, group, succeeded, recovery.length ? () => recovery.forEach((restore) => restore()) : undefined);
+		finishOfferMutation(offerId, group, succeeded);
 	}
 };
 
@@ -89,7 +104,7 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 		acceptOffer: builder.mutation<JobResponse, string>({
 			query: (offerId) => ({ url: `/jobs/offers/${offerId}/accept`, method: "PATCH" }),
 			invalidatesTags: ["Job", "JobOffer", "JobPosting"],
-				onQueryStarted: (offerId, lifecycleApi) => runOfferRemoval(offerId, lifecycleApi, ["getMyJobOffers", "getReceivedJobOffers"]),
+			onQueryStarted: (offerId, lifecycleApi) => runOfferRemoval(offerId, lifecycleApi, ["getMyJobOffers", "getReceivedJobOffers"]),
 		}),
 
 		getMyJobOffers: builder.query<JobOfferResponse[], undefined>({

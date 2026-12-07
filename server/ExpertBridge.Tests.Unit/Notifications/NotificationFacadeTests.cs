@@ -61,6 +61,29 @@ public sealed class NotificationFacadeTests
         notification.Message.ShouldBe("Sam accepted your offer: Website redesign");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PendingApprovalMessage_TruncatesAtACompleteUnicodeCharacter(bool pairCrossesCutoff)
+    {
+        const string prefix = "Sam submitted your job for approval: ";
+        const string emoji = "🚀";
+        var cutoff = Notification.MaxMessageLength - 1;
+        var emojiOffset = cutoff - (pairCrossesCutoff ? 1 : emoji.Length);
+        var leadingTitle = new string('x', emojiOffset - prefix.Length);
+        var worker = new Profile { Id = "worker", FirstName = "Sam", Email = "worker@example.test", Username = "worker" };
+        var job = new Job
+        {
+            Id = "job-42", AuthorId = "hirer", WorkerId = worker.Id, Description = "Prepare the deliverable",
+            Title = leadingTitle + emoji + new string('y', 10)
+        };
+
+        var notification = NotificationFacade.CreateJobPendingApprovalNotification(job, worker);
+
+        var expectedEmoji = pairCrossesCutoff ? string.Empty : emoji;
+        notification.Message.ShouldBe(prefix + leadingTitle + expectedEmoji + "…");
+    }
+
     [Fact]
     public async Task NotifyJobOfferCreatedAsync_IncludesFormattedBudgetInNotification()
     {
