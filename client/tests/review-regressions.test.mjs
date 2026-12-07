@@ -1,0 +1,127 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { configureStore } from '@reduxjs/toolkit';
+import { apiSlice } from '../src/features/api/apiSlice.ts';
+import { jobOffersApiSlice } from '../src/features/jobs/jobOffersSlice.ts';
+import { messagingApiSlice } from '../src/features/messages/messagesSlice.ts';
+import { notificationsApiSlice } from '../src/features/notifications/notificationsSlice.ts';
+
+let store;
+afterEach(() => {
+  store?.dispatch(apiSlice.util.resetApiState());
+  delete globalThis.__notificationHub;
+});
+
+function setup(fetchImpl) {
+  store = configureStore({ reducer: { api: apiSlice.reducer },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(apiSlice.middleware) });
+  globalThis.fetch = fetchImpl;
+  return store;
+}
+
+const author = { id: 'author-1', firstName: 'Ada', lastName: 'Lovelace' };
+const offer = (id) => ({ id, title: id, description: 'description', budget: 10, area: 'Remote',
+  createdAt: '2026-01-01T00:00:00.000Z', author });
+const notification = (id) => ({ id, createdAt: '2026-01-01T00:00:00.000Z', recipientId: 'user-1',
+  message: id, isRead: false });
+const message = (content) => ({ senderId: 'user-1', chatId: 'chat-1', content,
+  isConfirmationMessage: false, createdAt: '2026-01-01T00:00:00.000Z' });
+
+test('a late failed acceptance never restores an offer whose concurrent acceptance succeeded', async () => {
+  const pending = [];
+  const pendingLists = [];
+  let listRequests = 0;
+  setup(async (request) => {
+    if (request.method === 'PATCH') return new Promise((resolve) => pending.push(resolve));
+    if (++listRequests <= 2) return Response.json([offer('offer-1'), offer('offer-2')]);
+    return new Promise((resolve) => pendingLists.push(resolve));
+  });
+  await Promise.all([
+    store.dispatch(jobOffersApiSlice.endpoints.getMyJobOffers.initiate()),
+    store.dispatch(jobOffersApiSlice.endpoints.getReceivedJobOffers.initiate()),
+  ]);
+  const first = store.dispatch(jobOffersApiSlice.endpoints.acceptOffer.initiate('offer-1'));
+  const second = store.dispatch(jobOffersApiSlice.endpoints.acceptOffer.initiate('offer-2'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pending.length, 2);
+  pending[1](Response.json({ id: 'created-job' }));
+  await second.unwrap();
+  pending[0](Response.json({}, { status: 500 }));
+  await assert.rejects(first.unwrap());
+  await new Promise((resolve) => setImmediate(resolve));
+  const getIds = (endpoint) => endpoint.select()(store.getState()).data.map(({ id }) => id);
+  const lists = [jobOffersApiSlice.endpoints.getMyJobOffers, jobOffersApiSlice.endpoints.getReceivedJobOffers];
+  const idsBeforeRefresh = lists.map(getIds);
+  const queries = store.dispatch(apiSlice.util.getRunningQueriesThunk());
+  for (const resolve of pendingLists) resolve(Response.json([offer('offer-1')]));
+  await Promise.all(queries);
+  assert(idsBeforeRefresh.every((ids) => !ids.includes('offer-2')));
+  assert.deepEqual(lists.map(getIds), [['offer-1'], ['offer-1']]);
+});
+
+test('status and delete invalidate cached offer detail by ID', async () => {
+  let current = offer('offer-1');
+  let detailReads = 0;
+  let deleted = false;
+  setup(async (request) => {
+    const url = request.url ?? String(request);
+    if (url.endsWith('/jobs/offers/offer-1') && request.method === 'GET') {
+      detailReads += 1;
+      if (deleted) return Response.json({}, { status: 404 });
+      return Response.json(current);
+    }
+    if (url.endsWith('/status')) { current = { ...current, status: 'declined' }; return Response.json(current); }
+    if (url.endsWith('/jobs/offers/offer-1') && request.method === 'DELETE') { deleted = true; return Response.json(null); }
+    return Response.json([]);
+  });
+  await store.dispatch(jobOffersApiSlice.endpoints.getJobOfferById.initiate('offer-1'));
+  await store.dispatch(jobOffersApiSlice.endpoints.updateJobOfferStatus.initiate({ id: 'offer-1', status: 'declined' })).unwrap();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(detailReads, 2);
+  await store.dispatch(jobOffersApiSlice.endpoints.deleteJobOffer.initiate('offer-1')).unwrap();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(detailReads, 3);
+});
+
+test('successful send populates sender cache and duplicate hub delivery is deduplicated', async () => {
+  let receiveMessage;
+  globalThis.__notificationHub = { setHandler: (handler, event) => { if (event === 'ReceiveMessage') receiveMessage = handler; } };
+  setup(async (request) => request.method === 'POST'
+    ? Response.json(message('hello')) : Response.json([]));
+  await store.dispatch(messagingApiSlice.endpoints.getMessagesByChatId.initiate('chat-1'));
+  await store.dispatch(messagingApiSlice.endpoints.sendMessage.initiate({ chatId: 'chat-1', content: 'hello' })).unwrap();
+  const messages = () => messagingApiSlice.endpoints.getMessagesByChatId.select('chat-1')(store.getState()).data;
+  assert.deepEqual(messages().map(({ content }) => content), ['hello']);
+  receiveMessage(message('hello'));
+  assert.deepEqual(messages().map(({ content }) => content), ['hello']);
+});
+
+test('authoritative notification response removes deleted server entries and retains hub arrivals', async () => {
+  let resolveList;
+  globalThis.__notificationHub = { setHandler: (handler) => { globalThis.receiveNotification = handler; } };
+  setup(() => new Promise((resolve) => { resolveList = resolve; }));
+  const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('user-1'));
+  await new Promise((resolve) => setImmediate(resolve));
+  resolveList(Response.json([notification('old') ]));
+  await query.unwrap();
+  const refresh = query.refetch();
+  await new Promise((resolve) => setImmediate(resolve));
+  globalThis.receiveNotification(notification('live'));
+  resolveList(Response.json([]));
+  await refresh.unwrap();
+  assert.deepEqual(notificationsApiSlice.endpoints.getNotifications.select('user-1')(store.getState()).data.map(({ id }) => id), ['live']);
+});
+
+test('a duplicate hub event does not keep a deleted server notification alive', async () => {
+  let receiveNotification;
+  let current = [notification('old')];
+  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
+  setup(async () => Response.json(current));
+  const endpoint = notificationsApiSlice.endpoints.getNotifications;
+  const query = store.dispatch(endpoint.initiate('user-1'));
+  await query.unwrap();
+  receiveNotification(notification('old'));
+  current = [];
+  await query.refetch().unwrap();
+  assert.deepEqual(endpoint.select('user-1')(store.getState()).data, []);
+});

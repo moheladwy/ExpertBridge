@@ -9,14 +9,12 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 			query: (offerId) => ({ url: `/jobs/offers/${offerId}/accept`, method: "PATCH" }),
 			invalidatesTags: ["Job", "JobOffer", "JobPosting"],
 			onQueryStarted: async (offerId, lifecycleApi) => {
-				const patches = [
-					lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getMyJobOffers", undefined, (offers) => offers.filter((offer) => offer.id !== offerId))),
-					lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getReceivedJobOffers", undefined, (offers) => offers.filter((offer) => offer.id !== offerId))),
-				];
+				lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getMyJobOffers", undefined, (offers) => offers.filter((offer) => offer.id !== offerId)));
+				lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getReceivedJobOffers", undefined, (offers) => offers.filter((offer) => offer.id !== offerId)));
 				try {
 					await lifecycleApi.queryFulfilled;
 				} catch {
-					patches.forEach((patch) => patch.undo());
+					lifecycleApi.dispatch(jobOffersApiSlice.util.invalidateTags([offerListTag]));
 				}
 			},
 		}),
@@ -43,32 +41,32 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 
 		updateJobOfferStatus: builder.mutation<JobOfferResponse, { id: string; status: "accepted" | "declined" }>({
 			query: ({ id, status }) => ({ url: `/jobs/offers/${id}/status`, method: "PATCH", body: { status } }),
-			invalidatesTags: [offerListTag, "Job", "JobPosting"],
+			invalidatesTags: (_result, _error, { id }) => [offerListTag, { type: "JobOffer", id }, "Job", "JobPosting"],
 			onQueryStarted: async ({ id }, lifecycleApi) => {
-				const patch = lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getReceivedJobOffers", undefined, (offers) => {
+				lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getReceivedJobOffers", undefined, (offers) => {
 					const index = offers.findIndex((offer) => offer.id === id);
 					if (index !== -1) offers.splice(index, 1);
 				}));
 				try {
 					await lifecycleApi.queryFulfilled;
 				} catch {
-					patch.undo();
+					lifecycleApi.dispatch(jobOffersApiSlice.util.invalidateTags([offerListTag]));
 				}
 			},
 		}),
 
 		deleteJobOffer: builder.mutation<null, string>({
 			query: (id) => ({ url: `/jobs/offers/${id}`, method: "DELETE" }),
-			invalidatesTags: [offerListTag, { type: "JobOffer", id: "LIST" }, "Job", "JobPosting"],
+			invalidatesTags: (_result, _error, id) => [offerListTag, { type: "JobOffer", id: "LIST" }, { type: "JobOffer", id }, "Job", "JobPosting"],
 			onQueryStarted: async (id, lifecycleApi) => {
-				const patch = lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getMyJobOffers", undefined, (offers) => {
+				lifecycleApi.dispatch(jobOffersApiSlice.util.updateQueryData("getMyJobOffers", undefined, (offers) => {
 					const index = offers.findIndex((offer) => offer.id === id);
 					if (index !== -1) offers.splice(index, 1);
 				}));
 				try {
 					await lifecycleApi.queryFulfilled;
 				} catch {
-					patch.undo();
+					lifecycleApi.dispatch(jobOffersApiSlice.util.invalidateTags([offerListTag]));
 				}
 			},
 		}),
