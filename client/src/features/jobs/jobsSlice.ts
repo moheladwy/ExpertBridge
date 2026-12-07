@@ -1,71 +1,54 @@
 import { apiSlice } from "../api/apiSlice";
-import { CreateJobOfferRequest, JobOfferResponse, JobResponse } from "./types";
+import { JobResponse } from "./types";
+
+export type JobLifecycleStatus = "InProgress" | "PendingClientApproval" | "Completed";
+
+export function getJobLifecycleAction(status: string, isWorker: boolean): {
+	status: JobLifecycleStatus;
+	label: string;
+} | null {
+	if (isWorker && status === "Accepted") {
+		return { status: "InProgress", label: "Start job" };
+	}
+	if (isWorker && status === "InProgress") {
+		return { status: "PendingClientApproval", label: "Submit for hirer review" };
+	}
+	if (!isWorker && status === "PendingClientApproval") {
+		return { status: "Completed", label: "Approve completion" };
+	}
+	return null;
+}
 
 export const jobsApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
 		getMyJobs: builder.query<JobResponse[], void>({
 			query: () => "/jobs",
-			providesTags: ["Job"],
+			providesTags: (result) => [
+				{ type: "Job", id: "LIST" },
+				...(result ?? []).map(({ id }) => ({ type: "Job" as const, id })),
+			],
 		}),
 
 		getJobById: builder.query<JobResponse, string>({
 			query: (jobId) => `/jobs/${jobId}`,
-			providesTags: ["Job"],
+			providesTags: (result, error, id) => [{ type: "Job", id }],
 		}),
 
-		// Get my job offers (offers I've sent)
-		getMyJobOffers: builder.query<JobOfferResponse[], void>({
-			query: () => "/jobs/offers",
-			providesTags: ["JobOffer"],
-		}),
-
-		// Create a new job offer - This should be a mutation, not a query
-		createJobOffer: builder.mutation<
-			JobOfferResponse,
-			CreateJobOfferRequest
-		>({
-			query: (request) => ({
-				url: `/jobs/offers`,
-				method: "POST",
-				body: request,
-			}),
-			invalidatesTags: ["JobOffer"],
-		}),
-
-		// Get job offers received by the current user
-		getReceivedJobOffers: builder.query<JobOfferResponse[], void>({
-			query: () => "/jobs/offers/received",
-			providesTags: ["JobOffer"],
-		}),
-
-		// Get a specific job offer by ID
-		getJobOfferById: builder.query<JobOfferResponse, string>({
-			query: (id) => `/jobs/offers/${id}`,
-			providesTags: (result, error, id) => [{ type: "JobOffer", id }],
-		}),
-
-		// Update job offer status (accept/decline)
-		updateJobOfferStatus: builder.mutation<
-			JobOfferResponse,
-			{ id: string; status: "accepted" | "declined" }
-		>({
-			query: ({ id, status }) => ({
-				url: `/jobs/offers/${id}/status`,
+		updateJobStatus: builder.mutation<JobResponse, { jobId: string; status: JobLifecycleStatus }>({
+			query: ({ jobId, status }) => ({
+				url: `/jobs/${jobId}/status`,
 				method: "PATCH",
 				body: { status },
 			}),
-			invalidatesTags: (result, error, { id }) => [
-				{ type: "JobOffer", id },
+			invalidatesTags: (result, error, { jobId }) => [
+				{ type: "Job", id: jobId },
+				{ type: "Job", id: "LIST" },
 			],
 		}),
 
-		// Delete a job offer
-		deleteJobOffer: builder.mutation<void, string>({
-			query: (id) => ({
-				url: `/jobs/offers/${id}`,
-				method: "DELETE",
-			}),
-			invalidatesTags: (result, error, id) => [{ type: "JobOffer", id }],
+		acceptApplication: builder.mutation<JobResponse, string>({
+			query: (applicationId) => ({ url: `/jobs/applications/${applicationId}/accept`, method: "PATCH" }),
+			invalidatesTags: [{ type: "Job", id: "LIST" }, "JobPosting"],
 		}),
 	}),
 });
@@ -73,10 +56,6 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 export const {
 	useGetMyJobsQuery,
 	useGetJobByIdQuery,
-	useCreateJobOfferMutation,
-	useGetMyJobOffersQuery,
-	useGetReceivedJobOffersQuery,
-	useGetJobOfferByIdQuery,
-	useUpdateJobOfferStatusMutation,
-	useDeleteJobOfferMutation,
+	useUpdateJobStatusMutation,
+	useAcceptApplicationMutation,
 } = jobsApiSlice;

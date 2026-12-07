@@ -22,10 +22,10 @@ import {
 	useGetJobPostingQuery,
 	useGetJobApplicationsQuery,
 } from "@/features/jobPostings/jobPostingsSlice";
+import { useAcceptApplicationMutation } from "@/features/jobs/jobsSlice";
 import defaultProfile from "@/assets/Profile-pic/ProfilePic.svg";
 import TimeAgo from "@/views/components/custom/TimeAgo";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
-import { acceptApplication } from "@/api/jobService";
 
 const JobApplicationsPage: React.FC = () => {
 	const { jobPostingId } = useParams<{ jobPostingId: string }>();
@@ -36,6 +36,7 @@ const JobApplicationsPage: React.FC = () => {
 	const [acceptingApplication, setAcceptingApplication] = useState<
 		string | null
 	>(null);
+	const [acceptApplication] = useAcceptApplicationMutation();
 
 	// Fetch job posting and applications
 	const {
@@ -121,7 +122,7 @@ const JobApplicationsPage: React.FC = () => {
 	const handleAcceptApplication = async (applicationId: string) => {
 		setAcceptingApplication(applicationId);
 		try {
-			const jobResponse = await acceptApplication(applicationId);
+			const jobResponse = await acceptApplication(applicationId).unwrap();
 
 			// Redirect to the job page using the returned job ID
 			navigate(`/my-jobs/${jobResponse.id}`);

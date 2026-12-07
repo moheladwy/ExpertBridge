@@ -1,4 +1,8 @@
-import { useGetJobByIdQuery } from "@/features/jobs/jobsSlice";
+import {
+	getJobLifecycleAction,
+	useGetJobByIdQuery,
+	useUpdateJobStatusMutation,
+} from "@/features/jobs/jobsSlice";
 import useIsUserLoggedIn from "@/hooks/useIsUserLoggedIn";
 import { ChatComponent } from "@/views/components/chat/ChatComponent";
 import { Button } from "@/views/components/ui/button";
@@ -23,6 +27,7 @@ const JobDetailsPage: React.FC = () => {
 		error,
 	} = useGetJobByIdQuery(jobId!, { skip: !jobId });
 	const [_, __, ___, authUser, appUser] = useIsUserLoggedIn();
+	const [updateJobStatus, { isLoading: isUpdatingStatus }] = useUpdateJobStatusMutation();
 
 	// Check if user is logged in
 	if (!authUser || !appUser) {
@@ -93,13 +98,21 @@ const JobDetailsPage: React.FC = () => {
 		});
 	};
 
-	const handleConfirmAction = () => {
-		// TODO: Implement confirmation logic
-		toast.success(
-			isWorker
-				? "Job completion confirmed!"
-				: "Payment confirmation sent!"
-		);
+	const lifecycleAction = getJobLifecycleAction(job.status, isWorker);
+	const handleLifecycleAction = async () => {
+		if (!lifecycleAction) return;
+		try {
+			await updateJobStatus({ jobId: job.id, status: lifecycleAction.status }).unwrap();
+			toast.success(
+				lifecycleAction.status === "Completed"
+					? "Job completion approved."
+					: lifecycleAction.status === "PendingClientApproval"
+						? "Job submitted for hirer review."
+						: "Job started."
+			);
+		} catch {
+			toast.error("Could not update the job status. Please try again.");
+		}
 	};
 
 	return (
@@ -125,12 +138,10 @@ const JobDetailsPage: React.FC = () => {
 									Completed
 								</Badge>
 							)}
-							{job.isPaid && (
-								<Badge className="bg-primary/10 text-primary border-0">
-									<DollarSign size={14} className="mr-1" />
-									Paid
-								</Badge>
-							)}
+							<Badge className="bg-primary/10 text-primary border-0">
+								<DollarSign size={14} className="mr-1" />
+								Payment: {job.isPaid ? "Paid" : "Not confirmed"}
+							</Badge>
 						</div>
 					</div>{" "}
 					<p className="text-muted-foreground leading-relaxed">
@@ -213,40 +224,26 @@ const JobDetailsPage: React.FC = () => {
 					/>
 				</div>
 
-				{/* Action Button */}
+				{/* Lifecycle and payment status */}
 				<div className="bg-card rounded-lg shadow-md border border-border p-6">
-					<div className="flex items-center justify-between">
+					<div className="flex items-center justify-between gap-6">
 						<div>
 							<h3 className="text-lg font-semibold text-card-foreground">
-								{isWorker
-									? "Confirm Job Completion"
-									: "Confirm Payment"}
+								Job status: {job.status.replace(/([a-z])([A-Z])/g, "$1 $2")}
 							</h3>
 							<p className="text-sm text-muted-foreground mt-1">
-								💡 <strong>Tip:</strong> Both parties should
-								confirm their respective actions - the worker
-								confirms job completion and the hirer confirms
-								payment received.
+								Payment is marked paid only after platform verification. Current status: {job.isPaid ? "paid" : "not confirmed"}.
 							</p>
 						</div>
-						<Button
-							onClick={handleConfirmAction}
-							disabled={isWorker ? job.isCompleted : job.isPaid}
-							className={`px-6 py-3 rounded-full ${
-								(isWorker && job.isCompleted) ||
-								(!isWorker && job.isPaid)
-									? "bg-muted text-muted-foreground cursor-not-allowed"
-									: "bg-primary hover:bg-primary/90 text-primary-foreground"
-							}`}
-						>
-							{isWorker
-								? job.isCompleted
-									? "Job Confirmed"
-									: "Confirm Job is Done"
-								: job.isPaid
-									? "Payment Confirmed"
-									: "Confirm Receiving Money"}
-						</Button>
+						{lifecycleAction && (
+							<Button
+								onClick={handleLifecycleAction}
+								disabled={isUpdatingStatus}
+								className="px-6 py-3 rounded-full bg-primary hover:bg-primary/90 text-primary-foreground"
+							>
+								{isUpdatingStatus ? "Updating…" : lifecycleAction.label}
+							</Button>
+						)}
 					</div>
 				</div>
 			</div>

@@ -64,4 +64,17 @@ public sealed class NotificationsService
             .Where(n => n.RecipientId == currentUser.Profile.Id && !n.IsRead)
             .ExecuteUpdateAsync(set => set.SetProperty(n => n.IsRead, true));
     }
+
+    /// <summary>Marks a notification as read only when it belongs to the specified user.</summary>
+    public async Task<bool> MarkRead(User currentUser, string notificationId)
+    {
+        var updatedCount = await _dbContext.Notifications
+            .Where(n => n.Id == notificationId && n.RecipientId == currentUser.Profile.Id && !n.IsRead)
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.IsRead, true));
+
+        if (updatedCount > 0) return true;
+
+        return await _dbContext.Notifications
+            .AnyAsync(n => n.Id == notificationId && n.RecipientId == currentUser.Profile.Id && n.IsRead);
+    }
 }

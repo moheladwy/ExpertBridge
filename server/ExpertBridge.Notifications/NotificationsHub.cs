@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using ExpertBridge.Notifications.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
 namespace ExpertBridge.Notifications;
@@ -39,27 +40,53 @@ public interface INotificationClient
 ///     **Connection Flow:**
 ///     1. Client establishes WebSocket connection to /api/notificationsHub endpoint
 ///     2. Hub assigns unique connection ID to each client
-///     3. Server broadcasts notifications to connected clients via INotificationClient.ReceiveNotification
-///     4. Server sends chat messages to specific clients via INotificationClient.ReceiveMessage
-///     5. Client can retrieve connection ID for targeted messaging
+///     3. Server sends notifications and chat messages to the authenticated recipient's profile group
+///     4. Client can retrieve connection ID for diagnostics
 ///     **Use Cases:**
 ///     - Real-time notification delivery (comments, votes, job applications, offers)
 ///     - Live chat message delivery between users
 ///     - Connection management for presence tracking
 ///     **Security:**
 ///     Requires SignalRClients CORS policy configured in Extensions project.
-///     Authentication typically handled via JWT tokens in connection handshake.
+///     JWT authentication maps each connection to its database profile group; clients cannot choose group membership.
 ///     Hub lifecycle managed by ASP.NET Core SignalR infrastructure with automatic reconnection handling.
 /// </remarks>
+[Authorize]
 public sealed class NotificationsHub : Hub<INotificationClient>
 {
+    private readonly INotificationProfileGroupResolver _profileGroupResolver;
+
     /// <summary>
-    ///     Invoked when a client successfully establishes a SignalR connection to the hub.
-    ///     Can be overridden to implement custom connection logic (e.g., presence tracking, user mapping).
+    /// Initializes a new instance of the <see cref="NotificationsHub"/> class.
+    /// </summary>
+    public NotificationsHub(INotificationProfileGroupResolver profileGroupResolver)
+    {
+        _profileGroupResolver = profileGroupResolver;
+    }
+
+    /// <summary>
+    ///     Joins an authenticated connection to the group for its own database profile.
     /// </summary>
     /// <returns>A task representing the asynchronous connection establishment.</returns>
     public override async Task OnConnectedAsync()
     {
+        var principal = Context.User;
+        if (principal?.Identity?.IsAuthenticated != true)
+        {
+            Context.Abort();
+            return;
+        }
+
+        var profileId = await _profileGroupResolver.GetProfileIdAsync(
+            principal, Context.ConnectionAborted);
+
+        if (string.IsNullOrEmpty(profileId))
+        {
+            Context.Abort();
+            return;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, profileId, Context.ConnectionAborted);
         await base.OnConnectedAsync();
     }
 

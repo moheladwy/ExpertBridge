@@ -26,7 +26,7 @@ import {
 	Upload,
 	X,
 } from "lucide-react";
-import { useCreateJobOfferMutation } from "@/features/jobs/jobsSlice";
+import { useCreateJobOfferMutation } from "@/features/jobs/jobOffersSlice";
 import { CreateJobOfferRequest } from "@/features/jobs/types";
 import { toast } from "sonner";
 import { ProfileResponse } from "@/features/profiles/types";

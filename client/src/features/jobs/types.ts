@@ -29,6 +29,7 @@ export interface JobResponse {
 	endedAt: string | null;
 	isPaid: boolean;
 	isCompleted: boolean;
+	status: string;
 	updatedAt: string | null;
 
 	authorId: string;

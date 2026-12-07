@@ -81,4 +81,18 @@ public sealed class NotificationsController : ControllerBase
 
         await _notificationsService.MarkAllRead(user);
     }
+
+    /// <summary>Marks one notification belonging to the current user as read.</summary>
+    [HttpPatch("{notificationId}/read")]
+    public async Task<IActionResult> MarkRead(string notificationId)
+    {
+        var user = await _authHelper.GetCurrentUserAsync();
+        if (user?.Profile == null)
+        {
+            throw new UnauthorizedException();
+        }
+
+        var updated = await _notificationsService.MarkRead(user, notificationId);
+        return updated ? NoContent() : NotFound();
+    }
 }

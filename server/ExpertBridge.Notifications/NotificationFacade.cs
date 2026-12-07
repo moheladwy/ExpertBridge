@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Globalization;
 using ExpertBridge.Contract.Messages;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.Comments;
@@ -9,6 +10,7 @@ using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.JobPostingsVotes;
+using ExpertBridge.Core.Entities.Jobs;
 using ExpertBridge.Core.Entities.Messages;
 using ExpertBridge.Core.Entities.ModerationReports;
 using ExpertBridge.Core.Entities.Notifications;
@@ -384,11 +386,83 @@ public sealed class NotificationFacade
         await NotifyInternalAsync(new Notification
         {
             RecipientId = offer.WorkerId,
-            Message = $"{offer.Author.FirstName} wants to hire you: {offer.Title}",
+            Message = $"{offer.Author.FirstName} wants to hire you: {offer.Title} " +
+                      $"({offer.Budget.ToString("C2", CultureInfo.GetCultureInfo("en-US"))})",
             ActionUrl = "/offers",
             IconUrl = offer.Author.ProfilePictureUrl,
             IconActionUrl = $"/profile/{offer.AuthorId}",
             SenderId = offer.AuthorId
+        });
+    }
+
+    /// <summary>Notifies the hirer when the invited worker declines a direct offer.</summary>
+    public async Task NotifyJobOfferDeclinedAsync(JobOffer offer, Profile worker)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+        ArgumentNullException.ThrowIfNull(worker);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = offer.AuthorId,
+            SenderId = worker.Id,
+            Message = $"{worker.FirstName} declined your job offer: {offer.Title}",
+            ActionUrl = "/offers",
+            IconUrl = worker.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{worker.Id}"
+        });
+    }
+
+    /// <summary>Notifies the other party when an offer or application becomes an active job.</summary>
+    public async Task NotifyJobAcceptedAsync(Job job, Profile sender, Profile recipient)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(sender);
+        ArgumentNullException.ThrowIfNull(recipient);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = recipient.Id,
+            SenderId = sender.Id,
+            Message = sender.Id == job.AuthorId
+                ? $"{sender.FirstName} accepted your application for: {job.Title}"
+                : $"{sender.FirstName} accepted your offer: {job.Title}",
+            ActionUrl = $"/my-jobs/{job.Id}",
+            IconUrl = sender.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{sender.Id}"
+        });
+    }
+
+    /// <summary>Notifies the hirer that the worker submitted completed work for approval.</summary>
+    public async Task NotifyJobPendingApprovalAsync(Job job, Profile worker)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(worker);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = job.AuthorId,
+            SenderId = worker.Id,
+            Message = $"{worker.FirstName} submitted your job for approval: {job.Title}",
+            ActionUrl = $"/my-jobs/{job.Id}",
+            IconUrl = worker.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{worker.Id}"
+        });
+    }
+
+    /// <summary>Notifies the worker after the hirer marks the job as completed.</summary>
+    public async Task NotifyJobCompletedAsync(Job job, Profile hirer)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(hirer);
+
+        await NotifyInternalAsync(new Notification
+        {
+            RecipientId = job.WorkerId,
+            SenderId = hirer.Id,
+            Message = $"{hirer.FirstName} marked your job as completed: {job.Title}",
+            ActionUrl = $"/my-jobs/{job.Id}",
+            IconUrl = hirer.ProfilePictureUrl,
+            IconActionUrl = $"/profile/{hirer.Id}"
         });
     }
 

@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using ExpertBridge.Core.Entities.Profiles;
+using ExpertBridge.Core.Entities.Jobs;
 using ExpertBridge.Core.Interfaces;
 
 namespace ExpertBridge.Core.Entities.JobOffers;
@@ -48,6 +49,9 @@ public sealed class JobOffer : BaseModel, ISoftDeletable
     /// </summary>
     public bool IsDeclined { get; set; }
 
+    /// <summary>Gets or sets the job created when this offer is accepted.</summary>
+    public string? JobId { get; set; }
+
     /// <summary>
     ///     Gets or sets the unique identifier of the job offer author (hirer).
     /// </summary>
@@ -67,6 +71,9 @@ public sealed class JobOffer : BaseModel, ISoftDeletable
     ///     Gets or sets the profile of the worker receiving the offer.
     /// </summary>
     public Profile Worker { get; set; }
+
+    /// <summary>Gets or sets the job created from this offer.</summary>
+    public Job? Job { get; set; }
 
     /// <summary>
     ///     Gets or sets a value indicating whether the offer is marked as deleted.

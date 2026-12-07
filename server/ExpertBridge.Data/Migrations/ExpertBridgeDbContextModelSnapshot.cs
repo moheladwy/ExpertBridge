@@ -245,6 +245,11 @@ namespace ExpertBridge.Data.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("JobId")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
                     b.Property<string>("JobPostingId")
                         .IsRequired()
                         .HasColumnType("character varying(450)");
@@ -260,6 +265,9 @@ namespace ExpertBridge.Data.Migrations
                     b.HasIndex("ApplicantId");
 
                     b.HasIndex("JobPostingId");
+
+                    b.HasIndex("JobId")
+                        .IsUnique();
 
                     b.ToTable("JobApplications");
                 });
@@ -326,7 +334,13 @@ namespace ExpertBridge.Data.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeleted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
+
+                    b.Property<string>("JobId")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
 
                     b.Property<DateTime?>("LastModified")
                         .HasColumnType("timestamp with time zone");
@@ -344,6 +358,9 @@ namespace ExpertBridge.Data.Migrations
                     b.HasIndex("AuthorId");
 
                     b.HasIndex("WorkerId");
+
+                    b.HasIndex("JobId")
+                        .IsUnique();
 
                     b.ToTable("JobOffers");
                 });
@@ -579,6 +596,7 @@ namespace ExpertBridge.Data.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
+                        .IsConcurrencyToken()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
@@ -1678,6 +1696,11 @@ namespace ExpertBridge.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ExpertBridge.Core.Entities.Jobs.Job", "Job")
+                        .WithOne()
+                        .HasForeignKey("ExpertBridge.Core.Entities.JobApplications.JobApplication", "JobId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ExpertBridge.Core.Entities.JobPostings.JobPosting", "JobPosting")
                         .WithMany("JobApplications")
                         .HasForeignKey("JobPostingId")
@@ -1685,6 +1708,8 @@ namespace ExpertBridge.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Applicant");
+
+                    b.Navigation("Job");
 
                     b.Navigation("JobPosting");
                 });
@@ -1703,7 +1728,14 @@ namespace ExpertBridge.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ExpertBridge.Core.Entities.Jobs.Job", "Job")
+                        .WithOne()
+                        .HasForeignKey("ExpertBridge.Core.Entities.JobOffers.JobOffer", "JobId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Author");
+
+                    b.Navigation("Job");
 
                     b.Navigation("Worker");
                 });

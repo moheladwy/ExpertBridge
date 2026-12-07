@@ -37,6 +37,12 @@ public sealed class JobOfferResponse
     /// </summary>
     public required string Area { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether the offer has been accepted.</summary>
+    public bool IsAccepted { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the offer has been declined.</summary>
+    public bool IsDeclined { get; set; }
+
     /// <summary>
     ///     Gets or sets the date and time when the job offer was created.
     /// </summary>

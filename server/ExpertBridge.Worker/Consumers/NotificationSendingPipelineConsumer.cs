@@ -7,19 +7,18 @@ using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
 using ExpertBridge.Notifications.Models;
 using MassTransit;
-using Microsoft.AspNetCore.SignalR;
 
 namespace ExpertBridge.Worker.Consumers;
 
 /// <summary>
 ///     Consumes <see cref="SendNotificationsRequestMessage" /> messages from the message bus
-///     and forwards the notifications to connected clients via SignalR while persisting them
+///     and sends each notification to its intended profile group while persisting them
 ///     to the database.
 /// </summary>
 public sealed class NotificationSendingPipelineConsumer : IConsumer<SendNotificationsRequestMessage>
 {
     private readonly ExpertBridgeDbContext _dbContext;
-    private readonly IHubContext<NotificationsHub, INotificationClient> _hubContext;
+    private readonly RecipientRealtimePublisher _realtimePublisher;
     private readonly ILogger<NotificationSendingPipelineConsumer> _logger;
 
     /// <summary>
@@ -27,21 +26,20 @@ public sealed class NotificationSendingPipelineConsumer : IConsumer<SendNotifica
     /// </summary>
     /// <param name="logger">The logger instance used for diagnostics and tracking notification processing.</param>
     /// <param name="dbContext">The database context for persisting notifications to the database.</param>
-    /// <param name="hubContext">The SignalR hub context used to broadcast notifications to connected clients.</param>
+    /// <param name="realtimePublisher">The recipient-scoped SignalR publisher.</param>
     public NotificationSendingPipelineConsumer(
         ILogger<NotificationSendingPipelineConsumer> logger,
-        ExpertBridgeDbContext dbContext, IHubContext<NotificationsHub,
-            INotificationClient> hubContext)
+        ExpertBridgeDbContext dbContext,
+        RecipientRealtimePublisher realtimePublisher)
     {
         _logger = logger;
         _dbContext = dbContext;
-        _hubContext = hubContext;
+        _realtimePublisher = realtimePublisher;
     }
 
     /// <summary>
     ///     Handles the consumption of a <see cref="SendNotificationsRequestMessage" /> message.
-    ///     The method persists the notifications to the database and broadcasts them to all
-    ///     connected SignalR clients.
+    ///     The method persists each notification and sends it to the recipient profile group.
     /// </summary>
     /// <param name="context">The consume context containing the message and cancellation token.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
@@ -55,7 +53,7 @@ public sealed class NotificationSendingPipelineConsumer : IConsumer<SendNotifica
     ///             <description>Persists all notifications to the database.</description>
     ///         </item>
     ///         <item>
-    ///             <description>Broadcasts each notification to all connected SignalR clients.</description>
+    ///             <description>Sends each notification to the recipient profile's SignalR group.</description>
     ///         </item>
     ///     </list>
     ///     Any exceptions that occur during processing are caught and logged, but do not propagate.
@@ -83,20 +81,19 @@ public sealed class NotificationSendingPipelineConsumer : IConsumer<SendNotifica
 
             foreach (var notification in notifications)
             {
-                // Send the notification to the client
-                // We can use the notification ID as a unique identifier
-                // for the notification in the client-side application.
-                await _hubContext.Clients.All.ReceiveNotification(new NotificationResponse
-                {
-                    Id = notification.Id,
-                    ActionUrl = notification.ActionUrl,
-                    CreatedAt = notification.CreatedAt ?? DateTime.UtcNow,
-                    IconActionUrl = notification.IconActionUrl,
-                    IconUrl = notification.IconUrl,
-                    IsRead = notification.IsRead,
-                    Message = notification.Message,
-                    RecipientId = notification.RecipientId
-                });
+                await _realtimePublisher.SendNotificationAsync(
+                    notification.RecipientId,
+                    new NotificationResponse
+                    {
+                        Id = notification.Id,
+                        ActionUrl = notification.ActionUrl,
+                        CreatedAt = notification.CreatedAt ?? DateTime.UtcNow,
+                        IconActionUrl = notification.IconActionUrl,
+                        IconUrl = notification.IconUrl,
+                        IsRead = notification.IsRead,
+                        Message = notification.Message,
+                        RecipientId = notification.RecipientId
+                    });
             }
 
             _logger.LogInformation("Notifications sent to clients.");

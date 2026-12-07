@@ -23,8 +23,10 @@
 
   <ItemGroup>
     <ProjectReference Include="../ExpertBridge.Core/ExpertBridge.Core.csproj"/>
+    <ProjectReference Include="..\ExpertBridge.Api\ExpertBridge.Api.csproj"/>
     <ProjectReference Include="..\ExpertBridge.Contract\ExpertBridge.Contract.csproj"/>
     <ProjectReference Include="..\ExpertBridge.Data\ExpertBridge.Data.csproj"/>
+    <ProjectReference Include="..\ExpertBridge.Notifications\ExpertBridge.Notifications.csproj"/>
   </ItemGroup>
 
 </Project>

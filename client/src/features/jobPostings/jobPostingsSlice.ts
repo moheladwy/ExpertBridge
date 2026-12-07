@@ -5,7 +5,6 @@ import {
 } from "@reduxjs/toolkit";
 import { apiSlice } from "../api/apiSlice";
 import { RootState } from "@/app/store";
-import { useAppSelector } from "@/app/hooks";
 import {
 	ApplyToJobPostingRequest,
 	CreateJobPostingRequest,
@@ -70,6 +69,10 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 					body: pageParam,
 				};
 			},
+			providesTags: (result) => [
+				{ type: "JobPosting", id: "LIST" },
+				...(result?.pages.flatMap((page) => page.jobPostings.map(({ id }) => ({ type: "JobPosting" as const, id }))) ?? []),
+			],
 			infiniteQueryOptions: {
 				initialPageParam: { pageSize: 10, page: 1 },
 				getNextPageParam: (
@@ -324,20 +327,23 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 				method: "PATCH",
 				body: updateData,
 			}),
+			invalidatesTags: (result, error, request) => [{ type: "JobPosting", id: request.postingId }],
 			onQueryStarted: async (request, lifecycleApi) => {
 				const getPostsPatchResult = lifecycleApi.dispatch(
 					jobPostingsApiSlice.util.updateQueryData(
 						"getJobsCursor",
 						undefined,
 						(draft) => {
-							const updateCandidate = useAppSelector((state) =>
-								selectJobPostingById(state, request.postingId)
+							const updateCandidate = transformPagesToFlatPosts(draft.pages).find(
+								(posting) => posting.id === request.postingId
 							);
 							if (updateCandidate) {
 								updateCandidate.title =
 									request.title ?? updateCandidate.title;
 								updateCandidate.content =
 									request.content ?? updateCandidate.content;
+								updateCandidate.budget = request.budget ?? updateCandidate.budget;
+								updateCandidate.area = request.area ?? updateCandidate.area;
 							}
 						}
 					)
@@ -353,6 +359,8 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 								draft.title = request.title ?? draft.title;
 								draft.content =
 									request.content ?? draft.content;
+								draft.budget = request.budget ?? draft.budget;
+								draft.area = request.area ?? draft.area;
 							}
 						}
 					)
@@ -422,10 +430,15 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 				method: "POST",
 				body: request,
 			}),
+			invalidatesTags: (result, error, request) => [
+				{ type: "JobPosting", id: request.jobPostingId },
+				"JobPosting",
+			],
 		}),
 
 		getJobApplications: builder.query<JobApplicationResponse[], string>({
 			query: (postingId) => `/jobPostings/${postingId}/applications`,
+			providesTags: ["JobPosting"],
 		}),
 	}),
 });

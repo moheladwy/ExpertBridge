@@ -58,8 +58,8 @@ const NavBar = () => {
 	);
 
 	// TODO: Refactor to the same model as the one used by RTK Query standard.
-	const hasNewNotifications =
-		notifications?.filter((n) => n.isRead === false).length ?? 0 > 0;
+	const unreadNotificationCount =
+		notifications?.filter((notification) => !notification.isRead).length ?? 0;
 
 	useEffect(() => {
 		// ✅ UPDATED: Use currentProfile for onboarding check
@@ -178,8 +178,13 @@ const NavBar = () => {
 										className="text-primary-foreground hover:text-primary-foreground/90 transition-colors relative hidden sm:block"
 									>
 										<Bell className="w-6 h-6" />
-										{hasNewNotifications ? (
-											<span className="absolute -top-1 -right-1 w-3 h-3 bg-destructive rounded-full" />
+						{unreadNotificationCount > 0 ? (
+							<span
+								className="absolute -top-2 -right-2 min-w-5 h-5 px-1 flex items-center justify-center bg-destructive text-destructive-foreground text-xs font-bold rounded-full"
+								aria-label={`${unreadNotificationCount} unread notifications`}
+							>
+								{unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+							</span>
 										) : null}
 									</Link>
 
@@ -319,8 +324,13 @@ const NavBar = () => {
 										className="relative hidden sm:block text-muted-foreground px-2 py-2 gap-2"
 									>
 										<Bell className="w-6 h-6" />
-										{hasNewNotifications ? (
-											<span className="absolute -top-1 -right-1 w-3 h-3 bg-destructive rounded-full" />
+						{unreadNotificationCount > 0 ? (
+							<span
+								className="absolute -top-2 -right-2 min-w-5 h-5 px-1 flex items-center justify-center bg-destructive text-destructive-foreground text-xs font-bold rounded-full"
+								aria-label={`${unreadNotificationCount} unread notifications`}
+							>
+								{unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+							</span>
 										) : null}
 									</Link>
 									{/* Theme Toggle */}

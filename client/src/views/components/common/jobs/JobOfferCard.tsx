@@ -17,7 +17,7 @@ import {
 	XCircle,
 } from "lucide-react";
 import { Button } from "@/views/components/ui/button";
-import { acceptOffer } from "@/api/jobService";
+import { useAcceptOfferMutation } from "@/features/jobs/jobOffersSlice";
 
 const JobOfferCard = ({
 	offer,
@@ -32,6 +32,7 @@ const JobOfferCard = ({
 }) => {
 	const navigate = useNavigate();
 	const [isAccepting, setIsAccepting] = useState(false);
+	const [acceptOffer] = useAcceptOfferMutation();
 
 	const formatCurrency = (amount: number) => {
 		return new Intl.NumberFormat("en-US", {
@@ -51,12 +52,7 @@ const JobOfferCard = ({
 	const handleAcceptOffer = async () => {
 		setIsAccepting(true);
 		try {
-			const jobResponse = await acceptOffer(offer.id);
-
-			// Call the original onStatusUpdate callback if provided
-			if (onStatusUpdate) {
-				onStatusUpdate(offer.id, "accepted");
-			}
+			const jobResponse = await acceptOffer(offer.id).unwrap();
 
 			// Redirect to the job page using the returned job ID
 			navigate(`/my-jobs/${jobResponse.id}`);

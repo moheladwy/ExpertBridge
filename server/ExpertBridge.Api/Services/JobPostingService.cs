@@ -756,7 +756,14 @@ public sealed class JobPostingService
         {
             vote.JobPosting =
                 jobPosting; // Just to make sure whatever conditional path we take, the rich post is always attached to the vote for notifications purposes.
-            await _notificationFacade.NotifyJobPostingVotedAsync(vote);
+            try
+            {
+                await _notificationFacade.NotifyJobPostingVotedAsync(vote);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Could not deliver job posting vote notification for {VoteId}", vote.Id);
+            }
         }
 
         // No second SaveChanges needed if NotifyPostVotedAsync only writes to channel
@@ -822,7 +829,14 @@ public sealed class JobPostingService
         );
 
         // Notify the job posting author about the new application
-        await _notificationFacade.NotifyJobApplicationSubmittedAsync(jobApplication);
+        try
+        {
+            await _notificationFacade.NotifyJobApplicationSubmittedAsync(jobApplication);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Could not deliver job application notification for {ApplicationId}", jobApplication.Id);
+        }
 
         return jobApplication.SelectJobApplicationResponseFromEntity();
     }
