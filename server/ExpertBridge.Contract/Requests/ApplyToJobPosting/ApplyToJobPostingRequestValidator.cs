@@ -32,7 +32,9 @@ public partial class ApplyToJobPostingRequestValidator : AbstractValidator<Apply
             .GreaterThanOrEqualTo(0)
             .WithMessage("OfferedCost must be greater than or equal to 0")
             .LessThanOrEqualTo(1000000m)
-            .WithMessage("OfferedCost cannot exceed $1,000,000");
+            .WithMessage("OfferedCost cannot exceed $1,000,000")
+            .Must(cost => decimal.Round(cost, 2) == cost)
+            .WithMessage("OfferedCost cannot have more than two decimal places");
 
         When(x => x.CoverLetter != null, () =>
         {

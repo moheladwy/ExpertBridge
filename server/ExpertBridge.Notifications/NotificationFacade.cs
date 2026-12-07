@@ -432,13 +432,13 @@ public sealed class NotificationFacade
         });
     }
 
-    /// <summary>Notifies the hirer that the worker submitted completed work for approval.</summary>
-    public async Task NotifyJobPendingApprovalAsync(Job job, Profile worker)
+    /// <summary>Builds the hirer approval notice for the same database transaction as the job transition.</summary>
+    public static Notification CreateJobPendingApprovalNotification(Job job, Profile worker)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(worker);
 
-        await NotifyInternalAsync(new Notification
+        return new Notification
         {
             RecipientId = job.AuthorId,
             SenderId = worker.Id,
@@ -446,7 +446,7 @@ public sealed class NotificationFacade
             ActionUrl = $"/my-jobs/{job.Id}",
             IconUrl = worker.ProfilePictureUrl,
             IconActionUrl = $"/profile/{worker.Id}"
-        });
+        };
     }
 
     /// <summary>Notifies the worker after the hirer marks the job as completed.</summary>

@@ -80,7 +80,9 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				try {
 					const { data } = await lifecycleApi.queryFulfilled;
 					lifecycleApi.dispatch(messagingApiSlice.util.updateQueryData(
-						"getMessagesByChatId", chatId, (draft) => appendMessage(draft, data)
+						"getMessagesByChatId", chatId, (draft) => {
+							appendMessage(draft, data);
+						}
 					));
 				} catch {
 					// Failed sends do not alter the chat cache.

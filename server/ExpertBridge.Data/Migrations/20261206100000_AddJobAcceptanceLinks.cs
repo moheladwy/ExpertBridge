@@ -13,8 +13,8 @@ public sealed class AddJobAcceptanceLinks : Migration
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
 
-        // The previous acceptance paths set StartedAt but left the status at its default, Offered.
-        // Normalize these contracts without guessing a source offer/application or changing payment state.
+        // Keep the legacy backfill in its own autocommit command. It can touch many Jobs rows and must not
+        // share a transaction with the schema changes below.
         migrationBuilder.Sql("""
             UPDATE "Jobs"
             SET "Status" = 'Accepted'
@@ -23,49 +23,65 @@ public sealed class AddJobAcceptanceLinks : Migration
                 AND "EndedAt" IS NULL
                 AND NOT "IsCompleted"
                 AND NOT "IsDeleted";
-            """);
+            """, suppressTransaction: true);
 
-        migrationBuilder.AddColumn<string>(
-            name: "JobId",
-            table: "JobApplications",
-            type: "character varying(450)",
-            maxLength: 450,
-            nullable: true);
+        // IF NOT EXISTS makes a retry safe if an earlier autocommit command completed but the migration
+        // history row was not written. Adding nullable columns is a short metadata-only schema change.
+        migrationBuilder.Sql("""
+            ALTER TABLE "JobApplications" ADD COLUMN IF NOT EXISTS "JobId" character varying(450);
+            ALTER TABLE "JobOffers" ADD COLUMN IF NOT EXISTS "JobId" character varying(450);
+            """, suppressTransaction: true);
 
-        migrationBuilder.AddColumn<string>(
-            name: "JobId",
-            table: "JobOffers",
-            type: "character varying(450)",
-            maxLength: 450,
-            nullable: true);
+        // PostgreSQL forbids concurrent index builds inside a transaction. Keep successful indexes on retry.
+        migrationBuilder.Sql(
+            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS \"IX_JobApplications_JobId\" ON \"JobApplications\" (\"JobId\");",
+            suppressTransaction: true);
+        migrationBuilder.Sql(
+            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS \"IX_JobOffers_JobId\" ON \"JobOffers\" (\"JobId\");",
+            suppressTransaction: true);
+        migrationBuilder.Sql("""
+            DO $$ BEGIN
+                IF (SELECT count(*) FROM pg_index
+                    WHERE indexrelid IN ('"IX_JobApplications_JobId"'::regclass, '"IX_JobOffers_JobId"'::regclass)
+                        AND indisvalid AND indisunique) <> 2 THEN
+                    RAISE EXCEPTION 'A job acceptance index is invalid; see JobAcceptanceLinksRollout.md before retrying';
+                END IF;
+            END $$;
+            """, suppressTransaction: true);
 
-        migrationBuilder.CreateIndex(
-            name: "IX_JobApplications_JobId",
-            table: "JobApplications",
-            column: "JobId",
-            unique: true);
+        // Add constraints without scanning existing rows while taking the stronger validation lock.
+        migrationBuilder.Sql("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '"JobApplications"'::regclass AND conname = 'FK_JobApplications_Jobs_JobId') THEN
+                    ALTER TABLE "JobApplications" ADD CONSTRAINT "FK_JobApplications_Jobs_JobId"
+                        FOREIGN KEY ("JobId") REFERENCES "Jobs" ("Id") ON DELETE RESTRICT NOT VALID;
+                END IF;
+            END $$;
+            """, suppressTransaction: true);
+        migrationBuilder.Sql("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '"JobOffers"'::regclass AND conname = 'FK_JobOffers_Jobs_JobId') THEN
+                    ALTER TABLE "JobOffers" ADD CONSTRAINT "FK_JobOffers_Jobs_JobId"
+                        FOREIGN KEY ("JobId") REFERENCES "Jobs" ("Id") ON DELETE RESTRICT NOT VALID;
+                END IF;
+            END $$;
+            """, suppressTransaction: true);
 
-        migrationBuilder.CreateIndex(
-            name: "IX_JobOffers_JobId",
-            table: "JobOffers",
-            column: "JobId",
-            unique: true);
-
-        migrationBuilder.AddForeignKey(
-            name: "FK_JobApplications_Jobs_JobId",
-            table: "JobApplications",
-            column: "JobId",
-            principalTable: "Jobs",
-            principalColumn: "Id",
-            onDelete: ReferentialAction.Restrict);
-
-        migrationBuilder.AddForeignKey(
-            name: "FK_JobOffers_Jobs_JobId",
-            table: "JobOffers",
-            column: "JobId",
-            principalTable: "Jobs",
-            principalColumn: "Id",
-            onDelete: ReferentialAction.Restrict);
+        // Validate independently after the concurrent index builds and NOT VALID constraint additions.
+        migrationBuilder.Sql("""
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '"JobApplications"'::regclass AND conname = 'FK_JobApplications_Jobs_JobId' AND NOT convalidated) THEN
+                    ALTER TABLE "JobApplications" VALIDATE CONSTRAINT "FK_JobApplications_Jobs_JobId";
+                END IF;
+            END $$;
+            """, suppressTransaction: true);
+        migrationBuilder.Sql("""
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '"JobOffers"'::regclass AND conname = 'FK_JobOffers_Jobs_JobId' AND NOT convalidated) THEN
+                    ALTER TABLE "JobOffers" VALIDATE CONSTRAINT "FK_JobOffers_Jobs_JobId";
+                END IF;
+            END $$;
+            """, suppressTransaction: true);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
