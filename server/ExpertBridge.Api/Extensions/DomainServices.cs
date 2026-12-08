@@ -5,6 +5,7 @@ using ExpertBridge.Application.Services;
 using ExpertBridge.Contract.Requests.RegisterUser;
 using ExpertBridge.Notifications;
 using FluentValidation;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ExpertBridge.Api.Extensions;
 
@@ -28,12 +29,17 @@ internal static class DomainServices
             ;
 
         services.AddSingleton<IEmbeddingService, OllamaEmbeddingService>();
+        // Audited deletion timestamps come from the host clock; tests may register a fixed provider first.
+        services.TryAddSingleton(TimeProvider.System);
+        // Bound from the host configuration ("OwnerDelete" section); the class default applies when the section is absent.
+        services.AddOptions<OwnerDeleteOptions>().BindConfiguration(OwnerDeleteOptions.Section);
         services
             .AddScoped<CommentService>()
             .AddScoped<MediaAttachmentService>()
             .AddScoped<TaggingService>()
             .AddScoped<UserService>()
-            .AddScoped<AuthorizationHelper>()
+            .AddScoped<OwnerDeleteContentEndpoint>()
+            .AddScoped<OwnerDeleteContentCommand>()
             .AddScoped<PostService>()
             .AddScoped<JobPostingService>()
             .AddScoped<ProfileService>()

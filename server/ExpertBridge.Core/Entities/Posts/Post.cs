@@ -8,6 +8,7 @@ using ExpertBridge.Core.Entities.ManyToManyRelationships.PostTags;
 using ExpertBridge.Core.Entities.Media.PostMedia;
 using ExpertBridge.Core.Entities.PostVotes;
 using ExpertBridge.Core.Entities.Profiles;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Interfaces;
 using Pgvector;
 
@@ -22,7 +23,7 @@ namespace ExpertBridge.Core.Entities.Posts;
 ///     embeddings,
 ///     and are indexed for similarity-based recommendations.
 /// </remarks>
-public sealed class Post : BaseModel, ISoftDeletable, IRecommendableContent, ISafeContent
+public sealed class Post : BaseModel, IContentWithDeletionAudit, IRecommendableContent, ISafeContent
 {
     /// <summary>
     ///     Gets or sets the date and time when the author last updated the post content.
@@ -120,4 +121,19 @@ public sealed class Post : BaseModel, ISoftDeletable, IRecommendableContent, ISa
     ///     Gets or sets the date and time when the post was marked as deleted.
     /// </summary>
     public DateTime? DeletedAt { get; set; }
+
+    /// <inheritdoc />
+    public ContentDeletionActorType? DeletedBy { get; set; }
+
+    /// <inheritdoc />
+    public string? DeletedByActorId { get; set; }
+
+    /// <inheritdoc />
+    public string? DeletionReason { get; set; }
+
+    /// <inheritdoc />
+    public Guid? CurrentDeletionEventId { get; set; }
+
+    /// <inheritdoc />
+    public long ModerationGeneration { get; private set; }
 }

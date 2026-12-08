@@ -103,10 +103,6 @@ namespace ExpertBridge.Api.Services;
 ///         - Skip/Take pattern
 ///         - Simpler client implementation
 ///         - May have consistency issues on updates
-///         **3. No Pagination (GetAllPostsAsync):**
-///         - Returns entire dataset
-///         - For admin dashboards, analytics
-///         - Performance concern for large datasets
 ///         **Voting System with Tag Inheritance:**
 ///         <code>
 /// User upvotes post about "C#" and "Azure"
@@ -302,10 +298,9 @@ public sealed class PostService
         // Send to post processing pipeline
         await _publishEndpoint.Publish(new PostProcessingPipelineMessage
         {
-            AuthorId = post.AuthorId, // Use post.AuthorId from the saved entity
-            Content = post.Content,
-            PostId = post.Id, // Use post.Id from the saved entity
-            Title = post.Title,
+            PostId = post.Id,
+            ModerationGeneration = post.ModerationGeneration, // PostgreSQL RETURNING from this save, not a reload.
+            ModerationExpiresAt = DateTimeOffset.UtcNow + AuditedModerationWork.Lifetime,
             IsJobPosting = false,
             IsSafeContent = false
         });
@@ -345,9 +340,9 @@ public sealed class PostService
     {
         ArgumentException.ThrowIfNullOrEmpty(postId);
 
-        var postEntity = await _dbContext.Posts
-            .FullyPopulatedPostQuery(p => p.Id == postId)
-            .SelectPostResponseFromFullPost(currentMaybeUserProfileId) // This does the mapping
+        var postEntity = await _dbContext.PublicPosts()
+            .Where(p => p.Id == postId)
+            .SelectPublicPostResponse(currentMaybeUserProfileId, _dbContext.PublicComments())
             .FirstOrDefaultAsync();
 
         return postEntity; // Null if not found, controller handles 404
@@ -361,7 +356,7 @@ public sealed class PostService
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>List of similar posts with relevance scores, ordered by cosine distance.</returns>
     /// <remarks>
-    ///     **Caching:** HybridCache key `SimilarPosts_{postId}_{limit}` with 30-minute TTL.
+    ///     **Caching:** HybridCache stores ranked IDs and scores; returned content and visibility are queried fresh.
     ///     **Algorithm:** Compares post.Embedding vectors using pgvector cosine distance.
     ///     **Exclusion:** Source post excluded from results.
     ///     **Use Case:** "Related articles" section, content discovery.
@@ -372,45 +367,22 @@ public sealed class PostService
         int? limit = 5,
         CancellationToken cancellationToken = default)
     {
-        var cacheKey = $"SimilarPosts_{postId}_{limit}";
-
-        var similarPosts = await _cache.GetOrCreateAsync<List<SimilarPostsResponse>>(
-            cacheKey,
-            async entry =>
+        var cacheKey = $"SimilarPostRanks_v1_{postId}_{limit}";
+        var ranking = await _cache.GetOrCreateAsync<List<PostRank>>(
+            cacheKey, async ct =>
             {
-                var currentPostEmbeddings = await _dbContext.Posts
+                var embedding = await _dbContext.PublicPosts()
                     .Where(p => p.Id == postId && p.Embedding != null)
-                    .Select(p => p.Embedding)
-                    .FirstOrDefaultAsync(entry);
+                    .Select(p => p.Embedding).FirstOrDefaultAsync(ct);
+                return embedding is null ? [] : await RankPostsAsync(
+                    _dbContext.PublicPosts().Where(p => p.Id != postId), embedding, limit ?? 5, ct);
+            }, cancellationToken: cancellationToken);
 
-                if (currentPostEmbeddings == null)
-                {
-                    _logger.LogWarning("No embeddings found for post {PostId} when fetching similar posts.", postId);
-                    return []; // Return empty list if no embeddings found
-                }
-
-                var similarPostsQuery = await _dbContext.Posts
-                    .AsNoTracking()
-                    .Where(p => p.Id != postId && p.Embedding != null)
-                    .OrderBy(p => p.Embedding.CosineDistance(currentPostEmbeddings))
-                    .Take(limit ?? 5) // Limit to the specified number of similar posts or default to 5
-                    .Include(p => p.Author) // Include author for response mapping
-                    .Select(p => new SimilarPostsResponse
-                    {
-                        PostId = p.Id,
-                        Title = p.Title,
-                        Content = p.Content,
-                        AuthorName = $"{p.Author.FirstName} {p.Author.LastName}",
-                        CreatedAt = p.CreatedAt,
-                        RelevanceScore = p.Embedding.CosineDistance(currentPostEmbeddings)
-                    })
-                    .ToListAsync(entry);
-
-                return similarPostsQuery;
-            },
-            cancellationToken: cancellationToken);
-
-        return similarPosts;
+        // A warm ranking is never proof that the source or a candidate is still public.
+        var visible = _dbContext.PublicPosts();
+        return await ProjectVisibleRanksAsync(ranking,
+            visible.Where(_ => visible.Any(source => source.Id == postId && source.Embedding != null)),
+            cancellationToken);
     }
 
     /// <summary>
@@ -421,7 +393,7 @@ public sealed class PostService
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>List of suggested posts with relevance scores, ordered by match quality.</returns>
     /// <remarks>
-    ///     **Caching:** HybridCache key `SuggestedPosts_{profileId}_{limit}` with 30-minute TTL.
+    ///     **Caching:** HybridCache stores ranked IDs and scores; returned content and visibility are queried fresh.
     ///     **Personalization:** Compares user_interest_embedding against post.Embedding vectors.
     ///     **Anonymous Users:** Random 1024-dim vector for exploration (different each session).
     ///     **Exclusion:** User's own posts excluded.
@@ -432,63 +404,49 @@ public sealed class PostService
         int limit,
         CancellationToken cancellationToken = default)
     {
-        var cacheKey = $"SuggestedPosts_{userProfile?.Id ?? "Anonymous"}_{limit}";
-
-        var similarPosts = await _cache.GetOrCreateAsync<List<SimilarPostsResponse>>(
-            cacheKey,
-            async entry =>
-            {
-                var query = _dbContext.Posts
-                    .AsNoTracking()
-                    .AsQueryable();
-
-                var userEmbedding = userProfile?.UserInterestEmbedding ?? Generator.GenerateRandomVector(1024);
-
-                if (userProfile != null)
-                {
-                    query = query.Where(p => p.AuthorId != userProfile.Id); // Exclude posts by the current user
-                }
-
-                var similarPostsQuery = await query
-                    .Where(p => p.Embedding != null)
-                    .OrderBy(p => p.Embedding.CosineDistance(userEmbedding))
-                    .Take(limit) // Limit to the specified number of similar posts or default to 5
-                    .Include(p => p.Author) // Include author for response mapping
-                    .Select(p => new SimilarPostsResponse
-                    {
-                        PostId = p.Id,
-                        Title = p.Title,
-                        Content = p.Content,
-                        AuthorName = $"{p.Author.FirstName} {p.Author.LastName}",
-                        CreatedAt = p.CreatedAt,
-                        RelevanceScore = p.Embedding.CosineDistance(userEmbedding)
-                    })
-                    .ToListAsync(entry);
-
-                return similarPostsQuery;
-            },
+        var cacheKey = $"SuggestedPostRanks_v1_{userProfile?.Id ?? "Anonymous"}_{limit}";
+        var ranking = await _cache.GetOrCreateAsync<List<PostRank>>(
+            cacheKey, ct => new ValueTask<List<PostRank>>(RankPostsAsync(
+                _dbContext.PublicPosts().Where(p => userProfile == null || p.AuthorId != userProfile.Id),
+                userProfile?.UserInterestEmbedding ?? Generator.GenerateRandomVector(1024), limit, ct)),
             cancellationToken: cancellationToken);
 
-        return similarPosts;
+        return await ProjectVisibleRanksAsync(ranking, _dbContext.PublicPosts(), cancellationToken);
     }
 
-    /// <summary>
-    ///     Retrieves all posts with full metadata (no pagination).
-    /// </summary>
-    /// <param name="currentMaybeUserProfileId">Optional profile ID for vote status.</param>
-    /// <returns>Complete list of all posts ordered by creation date.</returns>
-    /// <remarks>
-    ///     **Warning:** Performance concern for large datasets. Use pagination methods for production.
-    ///     **Use Cases:** Admin dashboards, analytics, data exports.
-    ///     Includes full eager loading of all navigation properties.
-    /// </remarks>
-    public async Task<List<PostResponse>> GetAllPostsAsync(string? currentMaybeUserProfileId)
+    private static Task<List<PostRank>> RankPostsAsync(IQueryable<Post> visible, Vector embedding,
+        int limit, CancellationToken cancellationToken) => visible.Where(p => p.Embedding != null)
+        .OrderBy(p => p.Embedding.CosineDistance(embedding))
+        .Take(limit)
+        .Select(p => new PostRank(p.Id, p.Embedding.CosineDistance(embedding)))
+        .ToListAsync(cancellationToken);
+
+    private static async Task<List<SimilarPostsResponse>> ProjectVisibleRanksAsync(List<PostRank> ranking,
+        IQueryable<Post> visible, CancellationToken cancellationToken)
     {
-        return await _dbContext.Posts
-            .FullyPopulatedPostQuery()
-            .SelectPostResponseFromFullPost(currentMaybeUserProfileId)
-            .ToListAsync();
+        if (ranking.Count == 0) return [];
+
+        var ids = ranking.Select(rank => rank.PostId).ToArray();
+        var current = await visible.Where(p => ids.Contains(p.Id) && p.Embedding != null)
+            .Select(p => new SimilarPostsResponse
+            {
+                PostId = p.Id,
+                Title = p.Title,
+                Content = p.Content,
+                AuthorName = $"{p.Author.FirstName} {p.Author.LastName}",
+                CreatedAt = p.CreatedAt
+            }).ToDictionaryAsync(p => p.PostId, cancellationToken);
+        var results = new List<SimilarPostsResponse>(current.Count);
+        foreach (var rank in ranking)
+        {
+            if (!current.TryGetValue(rank.PostId, out var post)) continue;
+            post.RelevanceScore = rank.Score;
+            results.Add(post);
+        }
+        return results;
     }
+
+    private sealed record PostRank(string PostId, double Score);
 
     /// <summary>
     ///     Retrieves AI-recommended posts using cursor-based pagination (stateless, scalable).
@@ -538,9 +496,7 @@ public sealed class PostService
         }
 
         // 2. Build the query for posts
-        var query = _dbContext.Posts
-            .AsNoTracking()
-            .AsQueryable();
+        var query = _dbContext.PublicPosts();
 
         // Apply cursor pagination predicate if not the first page
         if (request.After.HasValue)
@@ -591,16 +547,14 @@ public sealed class PostService
 
         // 4. Map to DTOs
         var currentPagePostIds = currentPagePosts.Select(p => p.PostId);
-        var postDtos = await _dbContext.Posts
-            .FullyPopulatedPostQuery(p => currentPagePostIds.Contains(p.Id))
-            .SelectPostResponseFromFullPost(userProfile?.Id)
-            .ToListAsync(cancellationToken);
-
-        //.Select(pd => pd.Post.SelectPostResponseFromFullPost(userProfile?.Id)).ToList();
+        var postDtos = await _dbContext.PublicPosts()
+            .Where(p => currentPagePostIds.Contains(p.Id))
+            .SelectPublicPostResponse(userProfile?.Id, _dbContext.PublicComments())
+            .ToDictionaryAsync(p => p.Id, cancellationToken);
 
         return new PostsCursorPaginatedResponse
         {
-            Posts = postDtos,
+            Posts = currentPagePosts.Where(p => postDtos.ContainsKey(p.PostId)).Select(p => postDtos[p.PostId]).ToList(),
             PageInfo = new PageInfoResponse
             {
                 EndCursor = nextDistance, NextIdCursor = nextPostId, HasNextPage = hasNextPage
@@ -646,43 +600,20 @@ public sealed class PostService
             }
         }
 
-        // 2. Build the query for posts
-        var query = _dbContext.Posts
-                .AsNoTracking()
-                .FullyPopulatedPostQuery()
-                .AsQueryable()
-            ;
-
-        var postsWithDistance = await query
+        var postsWithDistance = await _dbContext.PublicPosts()
             .Where(p => p.Embedding != null)
-            .Select(p => new
-            {
-                Post =
-                    p.SelectPostResponseFromFullPost(
-                        userProfileId), // The whole post entity for now, will project to DTO later
-                Distance = p.Embedding.CosineDistance(userEmbedding)
-            })
-            .OrderBy(x => x.Distance) // Order by similarity (ascending distance)
+            .OrderBy(p => p.Embedding.CosineDistance(userEmbedding))
             .Skip((request.Page - 1) * request.PageSize)
-            .Take(request.PageSize + 1) // Fetch one extra item to determine if there's a next page
+            .Take(request.PageSize + 1)
+            .SelectPublicPostResponse(userProfileId, _dbContext.PublicComments(), userEmbedding)
             .ToListAsync(cancellationToken);
-
-        // 3. Determine if there's a next page and prepare the results
-        var hasNextPage = postsWithDistance.Count > request.PageSize;
 
         return new PostsCursorPaginatedResponse
         {
-            Posts = postsWithDistance
-                .Take(request.PageSize)
-                .Select(x =>
-                {
-                    var postResponse = x.Post;
-                    postResponse.RelevanceScore = x.Distance;
-                    return postResponse;
-                }).ToList(),
+            Posts = postsWithDistance.Take(request.PageSize).ToList(),
             PageInfo = new PageInfoResponse
             {
-                HasNextPage = hasNextPage, Embedding = randomEmbedding ?? request.Embedding
+                HasNextPage = postsWithDistance.Count > request.PageSize, Embedding = randomEmbedding ?? request.Embedding
             }
         };
     }
@@ -703,16 +634,16 @@ public sealed class PostService
     {
         ArgumentException.ThrowIfNullOrEmpty(profileId);
 
-        var profileExists = await _dbContext.Profiles.AnyAsync(p => p.Id == profileId);
+        var profileExists = await _dbContext.PublicProfiles().AnyAsync(p => p.Id == profileId);
         if (!profileExists)
         {
             throw new ProfileNotFoundException($"Profile with id={profileId} was not found for retrieving posts.");
         }
 
-        return await _dbContext.Posts
-            .FullyPopulatedPostQuery(p => p.AuthorId == profileId)
-            .SelectPostResponseFromFullPost(
-                currentMaybeUserProfileId) // Or profileId if that's the vote perspective desired
+        return await _dbContext.PublicPosts()
+            .Where(p => p.AuthorId == profileId)
+            .OrderByDescending(p => p.CreatedAt).ThenBy(p => p.Id)
+            .SelectPublicPostResponse(currentMaybeUserProfileId, _dbContext.PublicComments())
             .ToListAsync();
     }
 
@@ -746,51 +677,53 @@ public sealed class PostService
             throw new ValidationException(validationResult.Errors);
         }
 
-        var post = await _dbContext.Posts.FindAsync(postId);
-        if (post == null)
+        var notFound = $"Post with id={postId} was not found for editing.";
+        // Hold the visible post and its public author until commit, as comment edits do. A hide that commits first
+        // makes the post unavailable (404) instead of failing the tracked save on its deletion concurrency tokens.
+        var generation = await ContentVisibilityLocks.CommitAsync(_dbContext, async () =>
         {
-            throw new PostNotFoundException($"Post with id={postId} was not found for editing.");
-        }
+            if (!await _dbContext.PublicPosts().AnyAsync(p => p.Id == postId) ||
+                !await ContentVisibilityLocks.LockPublicThreadAsync(_dbContext, postId, null, exclusivePost: true))
+                throw new PostNotFoundException(notFound);
 
-        if (post.AuthorId != editorProfile.Id)
-        {
-            _logger.LogWarning("User {EditorProfileId} attempted to edit post {PostId} owned by {AuthorId}.",
-                editorProfile.Id, post.Id, post.AuthorId);
-            throw new ForbiddenAccessException($"User {editorProfile.Id} is not authorized to edit post {postId}.");
-        }
+            var post = await _dbContext.Posts.AsTracking().SingleAsync(p => p.Id == postId);
+            if (post.AuthorId != editorProfile.Id)
+            {
+                _logger.LogWarning("User {EditorProfileId} attempted to edit post {PostId} owned by {AuthorId}.",
+                    editorProfile.Id, post.Id, post.AuthorId);
+                throw new ForbiddenAccessException($"User {editorProfile.Id} is not authorized to edit post {postId}.");
+            }
 
-        var changed = false;
-        if (!string.IsNullOrWhiteSpace(request.Title) && post.Title != request.Title.Trim())
-        {
-            post.Title = request.Title.Trim();
-            changed = true;
-        }
+            var changed = false;
+            if (!string.IsNullOrWhiteSpace(request.Title) && post.Title != request.Title.Trim())
+            {
+                post.Title = request.Title.Trim();
+                changed = true;
+            }
 
-        if (!string.IsNullOrWhiteSpace(request.Content) && post.Content != request.Content.Trim())
-        {
-            post.Content = request.Content.Trim();
-            changed = true;
-        }
+            if (!string.IsNullOrWhiteSpace(request.Content) && post.Content != request.Content.Trim())
+            {
+                post.Content = request.Content.Trim();
+                changed = true;
+            }
 
-        if (changed)
-        {
+            if (!changed) return (long?)null;
             post.UpdatedAt = DateTime.UtcNow; // Update the last modified time
             await _dbContext.SaveChangesAsync();
+            return post.ModerationGeneration;
+        });
 
-            // Send to post processing pipeline if content changed
-            if (!string.IsNullOrWhiteSpace(request
-                    .Content)) // Only if content changed, title change might not need this pipeline
+        if (generation is { } revision)
+        {
+            // Both the title and body are reviewed. The worker reads text at this exact saved generation.
+            await _publishEndpoint.Publish(new PostProcessingPipelineMessage
             {
-                await _publishEndpoint.Publish(new PostProcessingPipelineMessage
-                {
-                    AuthorId = post.AuthorId,
-                    Content = post.Content,
-                    PostId = post.Id,
-                    Title = post.Title, // Send current title
-                    IsJobPosting = false,
-                    IsSafeContent = false
-                });
-            }
+                PostId = postId,
+                ModerationGeneration = revision,
+                ModerationExpiresAt = DateTimeOffset.UtcNow + AuditedModerationWork.Lifetime,
+                IsJobPosting = false,
+                IsSafeContent = false
+            });
         }
 
         // Re-fetch for full response
@@ -802,48 +735,6 @@ public sealed class PostService
         return updatedPostEntity;
     }
 
-    /// <summary>
-    ///     Deletes a post with authorization checks and cascade handling (idempotent).
-    /// </summary>
-    /// <param name="postId">The post ID to delete.</param>
-    /// <param name="deleterProfile">The user attempting deletion.</param>
-    /// <returns>True if deleted or already gone (idempotent DELETE semantics).</returns>
-    /// <exception cref="Core.Exceptions.ForbiddenAccessException">Thrown when deleter is not the author.</exception>
-    /// <remarks>
-    ///     **Authorization:** Only post author can delete their own posts.
-    ///     **Cascade Deletion:** EF Core cascade deletes PostMedia, PostVotes, Comments, PostTags.
-    ///     **Idempotency:** Returns true if post not found (HTTP 204 success state for DELETE).
-    ///     **Security:** Logs unauthorized deletion attempts.
-    ///     **Future Enhancement:** Soft delete pattern, moderator deletion, restore within time window.
-    /// </remarks>
-    public async Task<bool> DeletePostAsync(string postId, Profile deleterProfile)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(postId);
-        ArgumentNullException.ThrowIfNull(deleterProfile);
-
-        var post = await _dbContext.Posts.FirstOrDefaultAsync(p => p.Id == postId);
-
-        if (post == null)
-        {
-            return true; // Idempotency: "already deleted" is a success for DELETE
-        }
-
-        if (post.AuthorId != deleterProfile.Id)
-        {
-            // Add role checks if moderators/admins can delete
-            _logger.LogWarning("User {DeleterProfileId} attempted to delete post {PostId} owned by {AuthorId}.",
-                deleterProfile.Id, post.Id, post.AuthorId);
-            throw new ForbiddenAccessException($"User {deleterProfile.Id} is not authorized to delete post {postId}.");
-        }
-
-        _dbContext.Posts.Remove(post); // EF handles cascading for PostMedia, PostVotes, Comments if configured
-        await _dbContext.SaveChangesAsync();
-
-        // Optional: Send to a pipeline if deletion needs further processing (e.g., remove from search index)
-        // await _postDeletionChannel.Writer.WriteAsync(new PostDeletedMessage { PostId = postId });
-
-        return true;
-    }
 
     /// <summary>
     ///     Processes upvote/downvote on a post with toggle mechanics, tag inheritance, and notification delivery.
@@ -876,68 +767,49 @@ public sealed class PostService
         ArgumentException.ThrowIfNullOrEmpty(postId);
         ArgumentNullException.ThrowIfNull(voterProfile);
 
-        var post = await _dbContext.Posts
-            .Include(p => p.Author) // For notification to post author
-            .Include(p => p.PostTags)
-            .ThenInclude(t => t.Tag)
-            .FirstOrDefaultAsync(p => p.Id == postId);
-
-        if (post == null)
+        var notFound = $"Post with id={postId} was not found for voting.";
+        var (notify, inserted) = await ContentVisibilityLocks.CommitAsync(_dbContext, async () =>
         {
-            throw new PostNotFoundException($"Post with id={postId} was not found for voting.");
-        }
+            if (!await _dbContext.PublicPosts().AnyAsync(p => p.Id == postId) ||
+                !await ContentVisibilityLocks.LockPublicThreadAsync(_dbContext, postId, null, exclusivePost: true))
+                throw new PostNotFoundException(notFound);
 
-        var vote = await _dbContext.PostVotes
-            //.Include(v => v.Post)
-            //.ThenInclude(p => p.Author) // Needed for notification message creation. One hit to DB <3
-            .FirstOrDefaultAsync(v => v.PostId == postId && v.ProfileId == voterProfile.Id);
-
-        if (vote == null)
-        {
-            vote = new PostVote
+            var vote = await _dbContext.PostVotes
+                .SingleOrDefaultAsync(v => v.PostId == postId && v.ProfileId == voterProfile.Id);
+            var inserted = vote is null;
+            if (vote is null)
             {
-                ProfileId = voterProfile.Id,
-                Profile = voterProfile,
-                PostId = post.Id,
-                Post = post,
-                IsUpvote = isUpvoteIntent
-            };
-
-            await _dbContext.PostVotes.AddAsync(vote);
-            await _taggingService.AddTagsToUserProfileAsync(
-                voterProfile.Id,
-                post.PostTags.Select(pt => pt.Tag)
-            );
-        }
-        else
-        {
-            if (vote.IsUpvote == isUpvoteIntent) // Voting same way again (e.g. upvoting already upvoted)
+                _dbContext.PostVotes.Add(new PostVote
+                {
+                    ProfileId = voterProfile.Id, PostId = postId, IsUpvote = isUpvoteIntent
+                });
+            }
+            else if (vote.IsUpvote == isUpvoteIntent)
             {
                 _dbContext.PostVotes.Remove(vote);
-                vote = null;
+                await _dbContext.SaveChangesAsync();
+                return (false, false);
             }
-            else // Switching vote (e.g. from down to up)
+            else
             {
                 vote.IsUpvote = isUpvoteIntent;
             }
-        }
-
-        // Save changes for the vote first
-        await _dbContext.SaveChangesAsync();
-
-        if (vote != null)
+            await _dbContext.SaveChangesAsync();
+            return (true, inserted);
+        });
+        if (notify)
         {
-            vote.Post = post; // Just to make sure whatever conditional path we take, the rich post is always attached to the vote for notifications purposes.
-            await _notificationFacade.NotifyPostVotedAsync(vote);
+            var post = await _dbContext.PublicPosts().Include(p => p.Author)
+                .Include(p => p.PostTags).ThenInclude(pt => pt.Tag)
+                .SingleOrDefaultAsync(p => p.Id == postId) ?? throw new PostNotFoundException(notFound);
+            if (inserted)
+                await _taggingService.AddTagsToUserProfileAsync(voterProfile.Id, post.PostTags.Select(pt => pt.Tag));
+            await _notificationFacade.NotifyPostVotedAsync(new PostVote
+            {
+                PostId = postId, ProfileId = voterProfile.Id, Post = post, IsUpvote = isUpvoteIntent
+            });
         }
-
-        // No second SaveChanges needed if NotifyPostVotedAsync only writes to channel
-
-        var updatedPost = await _dbContext.Posts
-            .FullyPopulatedPostQuery(p => p.Id == postId)
-            .SelectPostResponseFromFullPost(voterProfile.Id)
-            .FirstAsync();
-
-        return updatedPost;
+        return await GetPostByIdAsync(postId, voterProfile.Id) ?? throw new PostNotFoundException(notFound);
     }
+
 }

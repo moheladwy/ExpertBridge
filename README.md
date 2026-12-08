@@ -268,12 +268,14 @@ More details: `client/README.md`
 -   Health checks: `/health` (liveness: `/alive`)
 -   Response caching with profiles
 -   Global exception middleware
--   Automatic migrations in Development
+-   Content schema readiness check at startup (outside Development/Testing it refuses to start until every content migration is applied)
 
 **ExpertBridge.Admin** (Blazor Server)
 
 -   Admin dashboard with Radzen UI
--   ASP.NET Core Identity authentication
+-   ASP.NET Core Identity authentication; every dashboard page also requires an operator-provisioned grant
+    (`AdminModeration:ApprovedAdminIds`). Self-registration is off by default and there is no email sender, so
+    operators create, confirm and grant accounts: see [docs/admin-accounts.md](docs/admin-accounts.md)
 -   Content moderation interface
 -   User management and analytics
 -   Separate admin DbContext
@@ -364,7 +366,25 @@ dotnet ef migrations remove \
   --startup-project ExpertBridge.Api
 ```
 
-**Note:** Migrations are automatically applied in Development environment on startup.
+**Content migrations are not applied by the API, Admin, Worker or the Aspire AppHost.** Apply them explicitly with
+the separate `ExpertBridge.ContentMigrator` tool, using a connection for the role that owns the content schema
+(never a runtime login):
+
+```bash
+cd server
+EXPERTBRIDGE_CONTENT_MIGRATOR_CONNECTION="Host=localhost;Port=5432;Database=ExpertBridgeDb;Username=<owner>;Password=<secret>" \
+  dotnet run --project ExpertBridge.ContentMigrator -- apply
+```
+
+For local Aspire development, start the AppHost once so PostgreSQL exists, run the command above against the
+`ExpertBridgeDb` database (the same database your `ConnectionStrings:Postgresql` user secret points to), then restart
+the services. Development and Testing skip the startup schema check, so an unmigrated local database fails on first
+use rather than at startup. Run the migrator again after pulling new migrations. Locally a single owner login is
+fine; in deployed environments, also apply `server/ExpertBridge.ContentMigrator/content-runtime-grants.sql` to each
+runtime login (`psql -X -v runtime_role=<login> -f content-runtime-grants.sql`). The Admin Identity database and the
+Worker's Quartz database still migrate themselves at startup. See the
+[merge and deploy checklist](docs/issue-367-deletion-audit-and-restore-plan.md#merge-and-deploy-checklist) for the
+production order.
 
 ### Running Individual Services
 

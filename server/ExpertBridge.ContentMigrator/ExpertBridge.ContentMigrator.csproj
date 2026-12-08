@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ExpertBridge.Data/ExpertBridge.Data.csproj" />
+    <None Update="content-runtime-grants.sql" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

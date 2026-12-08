@@ -24,6 +24,7 @@ import {
 	AlertDialogTitle,
 } from "@/views/components/ui/alert-dialog";
 import toast from "react-hot-toast";
+import { ownerDeleteErrorMessage } from "@/lib/util/ownerDeleteError";
 import { useEffect, useMemo, useState } from "react";
 import PostVoteButtons from "./PostVoteButtons";
 import defaultProfile from "../../../../assets/Profile-pic/ProfilePic.svg";
@@ -52,7 +53,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, currUserId }) => {
 			toast.success("Your post was deleted successfully.");
 		}
 		if (deleteResult.isError) {
-			toast.error("An error occurred while deleting you post.");
+			toast.error(ownerDeleteErrorMessage(deleteResult.error, "An error occurred while deleting your post."));
 			console.log(deleteResult.error);
 		}
 	}, [deleteResult.isSuccess, deleteResult.isError, deleteResult.error]);

@@ -162,31 +162,9 @@ const SignUpPage: React.FC = (): JSX.Element => {
 	 */
 	useEffect(() => {
 		if (createUserErrorMessage) {
-			const errorMessage =
-				"An error occurred while creating your account. Please try again.";
-			setSignUpError(errorMessage);
-			setShowErrorMessage(true); // Show the error box
-			console.log(createUserErrorMessage);
-
-			// Map Firebase error messages to user-friendly messages
-			let userFriendlyMessage = errorMessage;
-			if (createUserErrorMessage.includes("email-already-in-use")) {
-				userFriendlyMessage =
-					"This email is already registered. Please use a different email or try logging in.";
-			} else if (createUserErrorMessage.includes("invalid-email")) {
-				userFriendlyMessage = "Please provide a valid email address.";
-			} else if (createUserErrorMessage.includes("weak-password")) {
-				userFriendlyMessage =
-					"Your password is too weak. Please choose a stronger password.";
-			} else if (
-				createUserErrorMessage.includes("network-request-failed")
-			) {
-				userFriendlyMessage =
-					"Network error. Please check your internet connection and try again.";
-			}
-
-			setSignUpError(userFriendlyMessage);
-			toast.error(userFriendlyMessage);
+			setSignUpError(createUserErrorMessage);
+			setShowErrorMessage(true);
+			toast.error(createUserErrorMessage);
 		}
 	}, [createUserErrorMessage]);
 

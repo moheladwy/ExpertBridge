@@ -2,14 +2,17 @@ using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.Comments;
 using ExpertBridge.Core.Entities.Posts;
 using Microsoft.EntityFrameworkCore;
+using Pgvector;
+using Pgvector.EntityFrameworkCore;
 
 namespace ExpertBridge.Contract.Queries;
 
 /// <summary>SQL projections for bounded profile history; no entity graphs, embeddings or vote rows are loaded.</summary>
 public static class ProfileHistoryQueries
 {
-    /// <summary>Projects the existing post contract using SQL vote aggregates and only the required author fields.</summary>
-    public static IQueryable<PostResponse> SelectProfilePostResponse(this IQueryable<Post> query, string? viewerId)
+    /// <summary>Projects posts using SQL vote aggregates and a count of effectively public comments.</summary>
+    public static IQueryable<PostResponse> SelectPublicPostResponse(
+        this IQueryable<Post> query, string? viewerId, IQueryable<Comment> visibleComments, Vector? rankingEmbedding = null)
     {
         return query.AsNoTracking().Select(p => new PostResponse
         {
@@ -33,7 +36,8 @@ public static class ProfileHistoryQueries
             Downvotes = p.Votes.Count(v => !v.IsUpvote),
             IsUpvoted = p.Votes.Any(v => v.IsUpvote && v.ProfileId == viewerId),
             IsDownvoted = p.Votes.Any(v => !v.IsUpvote && v.ProfileId == viewerId),
-            Comments = p.Comments.Count,
+            Comments = visibleComments.Count(c => c.PostId == p.Id),
+            RelevanceScore = rankingEmbedding == null ? null : p.Embedding.CosineDistance(rankingEmbedding),
             Tags = p.PostTags.OrderBy(pt => pt.TagId).Select(pt => new TagResponse
             {
                 TagId = pt.Tag.Id,
@@ -51,8 +55,8 @@ public static class ProfileHistoryQueries
         });
     }
 
-    /// <summary>Projects flat history items without loading descendants or exposing unavailable post titles.</summary>
-    /// <remarks>Call after author/top-level filtering and Skip/Take. Global soft-delete filters remain active.</remarks>
+    /// <summary>Projects visible top-level comments to flat history items without loading descendants.</summary>
+    /// <remarks>Call after applying effective visibility, author/top-level filtering and Skip/Take.</remarks>
     public static IQueryable<ProfileCommentResponse> SelectProfileCommentResponse(this IQueryable<Comment> query, string? viewerId)
     {
         return query.AsNoTracking().Select(c => new ProfileCommentResponse

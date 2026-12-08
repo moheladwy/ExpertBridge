@@ -13,7 +13,7 @@ namespace ExpertBridge.Worker.Services;
 ///     This service provides functionality to analyze text and return NSFW detection results categorized
 ///     into various predefined metrics.
 /// </summary>
-public sealed class NsfwContentDetectionService
+public sealed class NsfwContentDetectionService : IAiContentDetection
 {
     /// <summary>
     ///     An instance of <see cref="JsonSerializerOptions" /> configured for deserializing JSON responses in a

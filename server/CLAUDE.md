@@ -14,7 +14,8 @@ dotnet run --project ExpertBridge.Host/ExpertBridge.Host.csproj --launch-profile
 dotnet watch --project ExpertBridge.Api    # API only; requires infra already running
 ```
 
-EF Core migrations (auto-applied on startup in Development):
+EF Core migrations (content migrations are never applied by a host; run `ExpertBridge.ContentMigrator apply` with
+`EXPERTBRIDGE_CONTENT_MIGRATOR_CONNECTION` set — see README "Database Migrations"):
 ```bash
 dotnet ef migrations add <Name> --project ExpertBridge.Data --startup-project ExpertBridge.Api
 dotnet ef database update      --project ExpertBridge.Data --startup-project ExpertBridge.Api

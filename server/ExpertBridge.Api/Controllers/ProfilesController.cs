@@ -55,7 +55,7 @@ public sealed class ProfilesController : ControllerBase
     }
 
     /// <summary>
-    ///     Retrieves a profile by its ID. This endpoint is cached for performance.
+    ///     Retrieves a profile by its ID with current visible contribution counts.
     /// </summary>
     /// <param name="id">The ID of the profile to retrieve.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
@@ -67,7 +67,7 @@ public sealed class ProfilesController : ControllerBase
     /// <exception cref="OperationCanceledException">Thrown when the operation is canceled via the cancellation token.</exception>
     [AllowAnonymous]
     [HttpGet("{id}")]
-    [ResponseCache(CacheProfileName = CacheProfiles.Default)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ProfileResponse> GetProfile(
         [FromRoute] string id,
         CancellationToken cancellationToken = default)

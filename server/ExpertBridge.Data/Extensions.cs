@@ -37,7 +37,8 @@ public static class Extensions
     public static IServiceCollection AddDatabase(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("Postgresql")!;
-        services.AddDbContext<ExpertBridgeDbContext>(options =>
+        // Also supplies the scoped DbContext for existing consumers. Audited operations create and dispose their own contexts.
+        services.AddDbContextFactory<ExpertBridgeDbContext>(options =>
         {
             options.UseNpgsql(connectionString, o =>
             {

@@ -59,9 +59,6 @@
 
                             <RadzenStack Gap="0.5rem">
                                 <RadzenLink Path="Account/ForgotPassword" Text="Forgot your password?"/>
-                                <RadzenLink
-                                    Path="@(NavigationManager.GetUriWithQueryParameters("Account/Register", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))"
-                                    Text="Register as a new user"/>
                                 <RadzenLink Path="Account/ResendEmailConfirmation" Text="Resend email confirmation"/>
                             </RadzenStack>
                         </RadzenStack>

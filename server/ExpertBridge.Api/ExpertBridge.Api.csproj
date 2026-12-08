@@ -54,6 +54,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ExpertBridge.Tests.Integration"/>
     <Folder Include="logs\"/>
   </ItemGroup>
 

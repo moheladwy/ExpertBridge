@@ -12,7 +12,7 @@ namespace ExpertBridge.Contract.Requests.UpdateUserRequest;
 ///     Validates UpdateUserRequest to ensure all user update fields meet constraints.
 /// </summary>
 /// <remarks>
-///     Validates ProviderId, Email (both required), and optional FirstName, LastName, and PhoneNumber
+///     Validates Email (required) and optional legacy ProviderId, FirstName, LastName, and PhoneNumber
 ///     against entity constraints when provided.
 ///     Phone number validation includes E.164 format checking.
 ///     Name validation prevents special characters and script injection.
@@ -25,10 +25,10 @@ public partial class UpdateUserRequestValidator : AbstractValidator<UpdateUserRe
     public UpdateUserRequestValidator()
     {
         RuleFor(x => x.ProviderId)
-            .NotNull().WithMessage("Provider ID cannot be null")
             .NotEmpty().WithMessage("Provider ID cannot be empty")
             .MaximumLength(GlobalEntitiesConstraints.MaxIdLength)
-            .WithMessage($"Provider ID cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters");
+            .WithMessage($"Provider ID cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters")
+            .When(x => x.ProviderId != null);
 
         RuleFor(x => x.Email)
             .NotNull().WithMessage("Email cannot be null")

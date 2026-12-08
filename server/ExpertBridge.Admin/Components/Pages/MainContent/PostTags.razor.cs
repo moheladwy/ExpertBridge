@@ -1,6 +1,9 @@
 using ExpertBridge.Admin.Components.SubModules;
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Admin.ViewModels;
 using ExpertBridge.Data.DatabaseContexts;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
@@ -17,6 +20,10 @@ public partial class PostTags
     private RadzenDataGrid<PostTagsViewModel> _grid;
     private bool _isLoading = true;
     private List<PostTagsViewModel> _postTags;
+
+    [Inject] private AdminTagManagement Tags { get; set; } = default!;
+
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
 
     public PostTags(
         ExpertBridgeDbContext dbContext,
@@ -123,48 +130,21 @@ public partial class PostTags
         {
             try
             {
-                // Find the tag with all its relations
-                var tagEntity = await _dbContext.Tags
-                    .Include(t => t.PostTags)
-                    .Include(t => t.ProfileTags)
-                    .Include(t => t.JobPostingTags)
-                    .FirstOrDefaultAsync(t => t.Id == tag.TagId);
-
-                if (tagEntity == null)
+                // A circuit keeps its principal after routing; the service rechecks the operator grant per mutation.
+                var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+                var result = await Tags.DeleteAsync(caller, tag.TagId);
+                if (result != AdminTagResult.Done)
                 {
+                    if (result == AdminTagResult.Denied) _postTags = [];
                     _notificationService.Notify(new NotificationMessage
                     {
                         Severity = NotificationSeverity.Error,
                         Summary = "Error",
-                        Detail = "Tag not found",
+                        Detail = result == AdminTagResult.Denied ? "Access denied" : "Tag not found",
                         Duration = 4000
                     });
                     return;
                 }
-
-                // Remove all PostTag relations
-                if (tagEntity.PostTags.Count > 0)
-                {
-                    _dbContext.PostTags.RemoveRange(tagEntity.PostTags);
-                }
-
-                // Remove all UserInterest (ProfileTags) relations
-                if (tagEntity.ProfileTags.Count > 0)
-                {
-                    _dbContext.UserInterests.RemoveRange(tagEntity.ProfileTags);
-                }
-
-                // Remove all JobPostingTag relations
-                if (tagEntity.JobPostingTags.Count > 0)
-                {
-                    _dbContext.JobPostingTags.RemoveRange(tagEntity.JobPostingTags);
-                }
-
-                // Now delete the tag itself
-                _dbContext.Tags.Remove(tagEntity);
-
-                // Save changes
-                await _dbContext.SaveChangesAsync();
 
                 // Refresh the data
                 await RefreshData();

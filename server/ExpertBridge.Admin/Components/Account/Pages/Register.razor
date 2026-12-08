@@ -13,12 +13,21 @@
 @inject ILogger<Register> Logger
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
+@inject IConfiguration Configuration
 
 <PageTitle>Register</PageTitle>
 
 <RadzenStack Gap="1.5rem" Style="padding: 2rem;">
     <RadzenText TextStyle="TextStyle.H3" TagName="TagName.H1">Register</RadzenText>
 
+    @if (!allowed)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter">
+            Self-service registration is disabled. Ask an operator to create your Admin account and grant access.
+        </RadzenAlert>
+    }
+    else
+    {
     <RadzenRow>
         <RadzenColumn Size="12" SizeLG="6">
             <RadzenCard>
@@ -82,10 +91,12 @@
             </RadzenCard>
         </RadzenColumn>
     </RadzenRow>
+    }
 </RadzenStack>
 
 @code {
     private IEnumerable<IdentityError>? identityErrors;
+    private bool allowed;
 
     [SupplyParameterFromForm] private InputModel Input { get; set; } = new();
 
@@ -101,8 +112,12 @@
         }
     }
 
+    protected override void OnInitialized() => allowed = AdminSelfRegistration.IsAllowed(Configuration);
+
     public async Task RegisterUser(EditContext editContext)
     {
+        // The form is not rendered when disabled; still refuse a crafted POST at the handler.
+        if (!AdminSelfRegistration.IsAllowed(Configuration)) return;
         var user = CreateUser();
 
         await UserStore.SetUserNameAsync(user, Input.Email, CancellationToken.None);

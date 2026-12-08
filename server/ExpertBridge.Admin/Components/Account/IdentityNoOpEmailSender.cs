@@ -3,7 +3,8 @@ using Microsoft.AspNetCore.Identity.UI.Services;
 
 namespace ExpertBridge.Admin.Components.Account;
 
-// Remove the "else if (EmailSender is IdentityNoOpEmailSender)" block from RegisterConfirmation.razor after updating with a real implementation.
+// Admin intentionally has no real email sender: accounts are confirmed and granted by an operator (see server/README.md).
+// RegisterConfirmation.razor must never render a self-confirmation link.
 internal sealed class IdentityNoOpEmailSender : IEmailSender<Database.Admin>
 {
     private readonly IEmailSender emailSender = new NoOpEmailSender();

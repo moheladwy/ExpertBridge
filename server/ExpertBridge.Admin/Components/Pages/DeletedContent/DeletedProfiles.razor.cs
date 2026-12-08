@@ -1,9 +1,11 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 
@@ -50,12 +52,30 @@ public sealed partial class DeletedProfiles : ComponentBase
         get { return (int)Math.Ceiling((double)displayedProfileCount / pageSize); }
     }
 
+    [Inject] private AdminModerationAccess Access { get; set; } = default!;
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
+    private bool denied;
+
+    private async Task<bool> CheckAccessAsync()
+    {
+        var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+        denied = await Access.GetAuthorizedIdAsync(caller) is null;
+        if (!denied) return true;
+        deletedProfiles = [];
+        filteredProfiles = [];
+        pagedProfiles = [];
+        filteredCount = 0;
+        return false;
+    }
+
     protected override async Task OnInitializedAsync()
     {
         try
         {
+            if (!await CheckAccessAsync()) return;
             isLoading = true;
             deletedProfiles = await GetDeletedProfiles();
+            if (!await CheckAccessAsync()) return;
             UpdatePagedProfiles();
         }
         finally
@@ -84,8 +104,9 @@ public sealed partial class DeletedProfiles : ComponentBase
         ).ToList();
     }
 
-    private void OnSearchChanged(string value)
+    private async Task OnSearchChanged(string value)
     {
+        if (!await CheckAccessAsync()) return;
         searchText = value;
         filteredProfiles = GetFilteredProfiles();
         filteredCount = filteredProfiles?.Count ?? 0;
@@ -93,10 +114,11 @@ public sealed partial class DeletedProfiles : ComponentBase
         UpdatePagedProfiles();
     }
 
-    private void ClearSearch()
+    private async Task ClearSearch()
     {
+        if (!await CheckAccessAsync()) return;
         searchText = string.Empty;
-        OnSearchChanged(string.Empty);
+        await OnSearchChanged(string.Empty);
     }
 
     private void UpdatePagedProfiles()
@@ -111,14 +133,16 @@ public sealed partial class DeletedProfiles : ComponentBase
         }
     }
 
-    private void OnPageChanged(int pageIndex)
+    private async Task OnPageChanged(int pageIndex)
     {
+        if (!await CheckAccessAsync()) return;
         currentPage = pageIndex;
         UpdatePagedProfiles();
     }
 
-    private void OnPageSizeChanged(object value)
+    private async Task OnPageSizeChanged(object value)
     {
+        if (!await CheckAccessAsync()) return;
         if (value is int newPageSize)
         {
             pageSize = newPageSize;

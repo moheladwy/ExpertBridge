@@ -3,6 +3,7 @@
 
 using ExpertBridge.Contract.Messages;
 using ExpertBridge.Data.DatabaseContexts;
+using ExpertBridge.Worker.Services;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Quartz;
@@ -10,131 +11,36 @@ using Quartz;
 namespace ExpertBridge.Worker.PeriodicJobs.PostModeration;
 
 /// <summary>
-///     Periodic worker job responsible for moderating Posts in the system.
-///     This job scans unprocessed posts and publishes messages to the appropriate processing pipelines.
+///     Retries unprocessed posts with the revision selected from the database, not legacy flags for downstream work.
+///     While audited enrichment is off, also re-requests legacy tags/embeddings for eligible posts missing them.
 /// </summary>
-/// <remarks>
-///     The worker ensures that requests to external moderation services (such as GROQ API)
-///     are rate-limited by queuing messages for downstream processing.
-/// </remarks>
-internal sealed class PostsModerationPeriodicWorker : IJob
+internal sealed class PostsModerationPeriodicWorker(ExpertBridgeDbContext db, IPublishEndpoint publisher,
+    AuditedAiModerationReadiness readiness, AuditedPostEnrichmentMode enrichment) : IJob
 {
-    /// <summary>
-    ///     Database context instance for accessing and managing posts and related entities within the system.
-    ///     Provides a connection to the database and enables querying and updating posts data.
-    /// </summary>
-    private readonly ExpertBridgeDbContext _dbContext;
-
-    /// <summary>
-    ///     Logger instance for logging job execution and errors.
-    /// </summary>
-    private readonly ILogger<PostsModerationPeriodicWorker> _logger;
-
-    /// <summary>
-    ///     Endpoint for publishing messages related to post moderation to the message broker.
-    /// </summary>
-    private readonly IPublishEndpoint _publishEndpoint;
-
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="PostsModerationPeriodicWorker" /> class.
-    /// </summary>
-    /// <param name="logger">The logger instance.</param>
-    /// <param name="dbContext">The database context for accessing posts.</param>
-    /// <param name="publishEndpoint">The publish endpoint for sending messages.</param>
-    public PostsModerationPeriodicWorker(
-        ILogger<PostsModerationPeriodicWorker> logger,
-        ExpertBridgeDbContext dbContext,
-        IPublishEndpoint publishEndpoint)
-    {
-        _logger = logger;
-        _dbContext = dbContext;
-        _publishEndpoint = publishEndpoint;
-    }
-
-    /// <summary>
-    ///     Executes the posts moderation job.
-    /// </summary>
-    /// <param name="context">The job execution context.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    /// <remarks>
-    ///     This method processes posts through three stages:
-    ///     1. Safety checking for inappropriate content
-    ///     2. Tagging with AI-generated tags
-    ///     3. Embedding generation for similarity matching
-    /// </remarks>
     public async Task Execute(IJobExecutionContext context)
     {
-        try
+        var ct = context.CancellationToken;
+        var moderationOn = readiness.Actor is not null;
+        if (moderationOn)
         {
-            _logger.LogInformation("Starting Posts moderation periodic job.");
-
-            var postsToBeSafeChecked = await _dbContext.Posts
-                .AsNoTracking()
-                .Where(p => !p.IsProcessed)
+            var expires = readiness.UtcNow + AuditedModerationWork.Lifetime;
+            // Only currently public revisions: a deleted/banned author or hidden thread would be deferred by the
+            // handler's pre-check on every period. Such revisions stay unprocessed and are selected again once public.
+            var work = await db.PublicPosts().Where(p => !p.IsProcessed)
                 .Select(p => new DetectInappropriatePostMessage
                 {
-                    PostId = p.Id,
-                    AuthorId = p.AuthorId,
-                    Content = p.Content,
-                    Title = p.Title,
-                    IsJobPosting = false
-                })
-                .ToListAsync(context.CancellationToken);
-
-            _logger.LogInformation("Found {Count} Posts to be safe-checked.", postsToBeSafeChecked.Count);
-            foreach (var post in postsToBeSafeChecked)
+                    PostId = p.Id, IsJobPosting = false, ModerationGeneration = p.ModerationGeneration,
+                    ModerationExpiresAt = expires
+                }).ToListAsync(ct);
+            foreach (var target in work)
             {
-                await _publishEndpoint.Publish(post, context.CancellationToken);
+                await publisher.Publish(target, ct);
             }
-
-            var postsToBeTagged = await _dbContext.Posts
-                .AsNoTracking()
-                .Where(p => p.IsProcessed && !p.IsTagged)
-                .Select(p => new TagPostMessage
-                {
-                    PostId = p.Id,
-                    AuthorId = p.AuthorId,
-                    Content = p.Content,
-                    Title = p.Title,
-                    IsJobPosting = false
-                })
-                .ToListAsync(context.CancellationToken);
-
-            _logger.LogInformation("Found {Count} Posts to be tagged.", postsToBeTagged.Count);
-            foreach (var post in postsToBeTagged)
-            {
-                await _publishEndpoint.Publish(post, context.CancellationToken);
-            }
-
-            var postsToBeEmbedded = await _dbContext.Posts
-                .AsNoTracking()
-                .Where(p => p.IsProcessed && p.Embedding == null)
-                .Select(p => new EmbedPostMessage
-                {
-                    PostId = p.Id, Content = p.Content, Title = p.Title, IsJobPosting = false
-                })
-                .ToListAsync(context.CancellationToken);
-
-            _logger.LogInformation("Found {Count} Posts to be embedded.", postsToBeEmbedded.Count);
-            foreach (var post in postsToBeEmbedded)
-            {
-                await _publishEndpoint.Publish(post, context.CancellationToken);
-            }
-
-            _logger.LogInformation("Published all Posts moderation messages.");
-
-            _logger.LogInformation("Updating Posts and Job Postings with inappropriate content...");
-            await _dbContext.Posts
-                .Where(p => p.IsProcessed && p.IsTagged && p.Embedding != null && !p.IsSafeContent)
-                .ExecuteUpdateAsync(setPropertyCalls =>
-                        setPropertyCalls.SetProperty(post => post.IsSafeContent, true),
-                    context.CancellationToken);
-
-            _logger.LogInformation("Posts moderation periodic job completed.");
         }
-        catch (Exception e)
+
+        if (!enrichment.IsEnabled)
         {
-            _logger.LogError(e, "An error occurred during Posts moderation periodic job execution.");
+            await LegacyPostEnrichment.RequeueMissingAsync(db, publisher, moderationOn, ct);
         }
     }
 }

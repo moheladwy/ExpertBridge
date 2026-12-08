@@ -4,7 +4,6 @@ using ExpertBridge.Core.Entities.ManyToManyRelationships.JobPostingTags;
 using ExpertBridge.Core.Entities.ManyToManyRelationships.PostTags;
 using ExpertBridge.Core.Entities.ManyToManyRelationships.UserInterests;
 using ExpertBridge.Core.Entities.Tags;
-using ExpertBridge.Core.Interfaces;
 using ExpertBridge.Data.DatabaseContexts;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
@@ -120,11 +119,11 @@ public sealed class TaggingService
 
 
     /// <summary>
-    ///     Processes AI-generated tags and associates them with a post and the author's profile.
+    ///     Processes legacy AI-generated tags for a JobPosting and the author's profile.
     /// </summary>
     /// <param name="postId">The unique identifier of the post to tag.</param>
     /// <param name="authorId">The unique identifier of the post author whose interests will be updated.</param>
-    /// <param name="isJobPosting">True if tagging a job posting; false for regular post.</param>
+    /// <param name="isJobPosting">Must be true; regular Posts require generation-bound enrichment.</param>
     /// <param name="tags">
     ///     The AI-generated categorization response containing bilingual tags, descriptions, and detected language.
     /// </param>
@@ -138,8 +137,7 @@ public sealed class TaggingService
     ///     - Creates new Tag entities for novel categories
     ///     - Saves to generate Tag IDs
     ///     **2. Post Association:**
-    ///     - Routes to AddTagsToPostInternalAsync or AddTagsToJobPostingInternalAsync
-    ///     - Creates PostTag/JobPostingTag junction records
+    ///     - Creates JobPostingTag junction records
     ///     - Avoids duplicate associations
     ///     **3. Author Interest Update:**
     ///     - Calls AddTagsToUserProfileInternalAsync
@@ -164,7 +162,7 @@ public sealed class TaggingService
     /// </code>
     ///     **Database Changes:**
     ///     - Inserts new Tags (if any)
-    ///     - Inserts PostTags/JobPostingTags
+    ///     - Inserts JobPostingTags
     ///     - Inserts UserInterests
     ///     - Updates Post metadata
     ///     - All committed atomically in single transaction
@@ -175,7 +173,7 @@ public sealed class TaggingService
     /// await taggingService.AddRawTagsToPostAsync(
     ///     post.Id,
     ///     post.AuthorId,
-    ///     isJobPosting: false,
+    ///     isJobPosting: true,
     ///     tags
     /// );
     /// </code>
@@ -195,22 +193,15 @@ public sealed class TaggingService
     {
         ArgumentNullException.ThrowIfNull(postId);
         ArgumentNullException.ThrowIfNull(tags);
+        if (!isJobPosting)
+        {
+            throw new InvalidOperationException("Regular Posts require generation-bound AI enrichment.");
+        }
 
         // This call commits changes to database (calls SaveChanges)
         var tagsToAdd = await CreateTagsInDatabaseAsync(tags, cancellationToken);
-
-        IRecommendableContent post;
-
-        if (isJobPosting)
-        {
-            post = await _dbContext.JobPostings.FirstAsync(p => p.Id == postId, cancellationToken);
-            await AddTagsToJobPostingInternalAsync(post.Id, tagsToAdd.Select(t => t.Id), cancellationToken);
-        }
-        else
-        {
-            post = await _dbContext.Posts.FirstAsync(p => p.Id == postId, cancellationToken);
-            await AddTagsToPostInternalAsync(post.Id, tagsToAdd.Select(t => t.Id), cancellationToken);
-        }
+        var post = await _dbContext.JobPostings.FirstAsync(p => p.Id == postId, cancellationToken);
+        await AddTagsToJobPostingInternalAsync(post.Id, tagsToAdd.Select(t => t.Id), cancellationToken);
 
         await AddTagsToUserProfileInternalAsync(authorId, tagsToAdd.Select(t => t.Id), cancellationToken);
 

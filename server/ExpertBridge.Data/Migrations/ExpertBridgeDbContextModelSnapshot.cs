@@ -18,7 +18,7 @@ namespace ExpertBridge.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.10")
+                .HasAnnotation("ProductVersion", "10.0.8")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "vector");
@@ -171,10 +171,26 @@ namespace ExpertBridge.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("CurrentDeletionEventId")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("DeletedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DeletedByActorId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("DeletionReason")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
                     b.Property<bool>("IsDeleted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsProcessed")
@@ -190,6 +206,11 @@ namespace ExpertBridge.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<long>("ModerationGeneration")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L);
+
                     b.Property<string>("ParentCommentId")
                         .HasColumnType("character varying(450)");
 
@@ -203,11 +224,7 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("AuthorId");
 
-                    b.HasIndex("AuthorId", "CreatedAt", "Id")
-                        .IsDescending(false, true, false);
-
-                    b.HasIndex("AuthorId", "UpdatedAt", "Id")
-                        .IsDescending(false, true, false);
+                    b.HasIndex("CurrentDeletionEventId");
 
                     b.HasIndex("IsProcessed");
 
@@ -217,7 +234,222 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("PostId");
 
-                    b.ToTable("Comments");
+                    b.HasIndex("DeletedBy", "DeletedAt")
+                        .HasFilter("\"IsDeleted\"");
+
+                    b.HasIndex("AuthorId", "CreatedAt", "Id")
+                        .IsDescending(false, true, false);
+
+                    b.HasIndex("AuthorId", "UpdatedAt", "Id")
+                        .IsDescending(false, true, false);
+
+                    b.ToTable("Comments", t =>
+                        {
+                            t.HasCheckConstraint("CK_Comments_DeletionAuditState", "(\"CurrentDeletionEventId\" IS NULL AND \"DeletedBy\" IS NULL AND \"DeletedByActorId\" IS NULL\n    AND \"DeletionReason\" IS NULL)\nOR (\"IsDeleted\" AND \"CurrentDeletionEventId\" IS NOT NULL AND \"DeletedBy\" IS NOT NULL\n    AND \"DeletedBy\" IN (1, 2, 3) AND \"DeletedByActorId\" IS NOT NULL\n    AND length(btrim(\"DeletedByActorId\")) > 0 AND \"DeletedAt\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.AiModerationDecisionRecord", b =>
+                {
+                    b.Property<int>("TargetKind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TargetId")
+                        .HasColumnType("text");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("CleanFollowUpPending")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("DeletionEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReportId")
+                        .IsRequired()
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("TargetKind", "TargetId", "Generation");
+
+                    b.HasIndex("DeletionEventId")
+                        .IsUnique();
+
+                    b.HasIndex("ReportId")
+                        .IsUnique();
+
+                    b.ToTable("AiModerationDecisions", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiModerationDecisions_Shape", "\"TargetKind\" IN (1, 2) AND \"Generation\" > 0 AND\n    (\"DeletionEventId\" IS NULL OR NOT \"CleanFollowUpPending\")");
+                        });
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Action")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ActorId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int?>("ActorType")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LinkedModerationReportId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("LinkedModerationReportRevision")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<DateTime?>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<Guid?>("RestoresDeletionEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TargetId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("TargetKind")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LinkedModerationReportId")
+                        .HasFilter("\"LinkedModerationReportId\" IS NOT NULL");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("RestoresDeletionEventId")
+                        .IsUnique()
+                        .HasFilter("\"RestoresDeletionEventId\" IS NOT NULL");
+
+                    b.HasIndex("TargetKind", "TargetId", "OccurredAt", "Id");
+
+                    b.ToTable("ContentDeletionAuditEvents", t =>
+                        {
+                            t.HasCheckConstraint("CK_ContentDeletionAuditEvents_ManualReport", "CASE WHEN \"Reason\" IS NOT DISTINCT FROM 'admin-report-delete' THEN\n    \"Action\" = 1 AND \"ActorType\" IS NOT DISTINCT FROM 3\n    AND \"LinkedModerationReportId\" IS NOT NULL AND length(btrim(\"LinkedModerationReportId\")) > 0\n    AND \"LinkedModerationReportRevision\" IS NOT NULL AND \"LinkedModerationReportRevision\" ~ '^[0-9]{1,10}$'\nELSE \"LinkedModerationReportId\" IS NULL AND \"LinkedModerationReportRevision\" IS NULL END");
+
+                            t.HasCheckConstraint("CK_ContentDeletionAuditEvents_Shape", "\"TargetKind\" IN (1, 2) AND length(btrim(\"TargetId\")) > 0 AND\n\"Id\" <> '00000000-0000-0000-0000-000000000000' AND\n\"OperationId\" <> '00000000-0000-0000-0000-000000000000' AND\n(\n    (\"Action\" = 0 AND \"ActorType\" IS NULL AND \"ActorId\" IS NULL AND \"Reason\" IS NULL\n        AND \"RestoresDeletionEventId\" IS NULL)\n    OR (\"Action\" = 1 AND \"ActorType\" IS NOT NULL AND \"ActorType\" IN (1, 2, 3)\n        AND \"ActorId\" IS NOT NULL AND length(btrim(\"ActorId\")) > 0 AND \"OccurredAt\" IS NOT NULL\n        AND \"RestoresDeletionEventId\" IS NULL)\n    OR (\"Action\" = 2 AND \"ActorType\" IS NOT NULL AND \"ActorType\" = 3 AND \"ActorId\" IS NOT NULL\n        AND length(btrim(\"ActorId\")) > 0 AND \"OccurredAt\" IS NOT NULL AND \"RestoresDeletionEventId\" IS NOT NULL)\n)");
+                        });
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionMediaManifest", b =>
+                {
+                    b.Property<Guid>("DeletionEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Attachments")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("DeletionEventId");
+
+                    b.ToTable("ContentDeletionMediaManifests", t =>
+                        {
+                            t.HasCheckConstraint("CK_ContentDeletionMediaManifests_Attachments", "jsonb_typeof(\"Attachments\") = 'array'");
+                        });
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ModerationNotificationDelivery", b =>
+                {
+                    b.Property<Guid>("AuditEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RecipientUserId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("RetryAfter")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("AuditEventId", "RecipientUserId", "Kind");
+
+                    b.ToTable("ModerationNotificationDeliveries", t =>
+                        {
+                            t.HasCheckConstraint("CK_ModerationNotificationDeliveries_Shape", "\"Kind\" IN (1, 2) AND length(btrim(\"RecipientUserId\")) > 0 AND (\n    (\"CompletedAt\" IS NULL AND \"LeaseToken\" IS NOT NULL AND \"RetryAfter\" IS NOT NULL) OR\n    (\"CompletedAt\" IS NOT NULL AND \"LeaseToken\" IS NULL AND \"RetryAfter\" IS NULL)\n)");
+                        });
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ModerationTransitionIntent", b =>
+                {
+                    b.Property<Guid>("AuditEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("ObservedGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("RecipientUserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("AuditEventId");
+
+                    b.ToTable("ModerationTransitionIntents", t =>
+                        {
+                            t.HasCheckConstraint("CK_ModerationTransitionIntents_Shape", "\"ObservedGeneration\" > 0 AND length(btrim(\"RecipientUserId\")) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.PostEnrichmentWork", b =>
+                {
+                    b.Property<string>("PostId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("AvailableAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RestoreEventId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("PostId", "Generation", "Kind");
+
+                    b.HasIndex("RestoreEventId");
+
+                    b.HasIndex("AvailableAt", "PostId", "Generation", "Kind")
+                        .HasDatabaseName("IX_PostEnrichmentWork_Pending")
+                        .HasFilter("\"CompletedAt\" IS NULL");
+
+                    b.ToTable("PostEnrichmentWork", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PostEnrichmentWork_Shape", "\"Generation\" > 0 AND \"Kind\" IN (1, 2) AND\n((\"CompletedAt\" IS NULL AND \"AvailableAt\" IS NOT NULL) OR\n (\"CompletedAt\" IS NOT NULL AND \"AvailableAt\" IS NULL AND \"LeaseToken\" IS NULL))");
+                        });
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.JobApplications.JobApplication", b =>
@@ -247,7 +479,6 @@ namespace ExpertBridge.Data.Migrations
 
                     b.Property<string>("JobId")
                         .IsConcurrencyToken()
-                        .HasMaxLength(450)
                         .HasColumnType("character varying(450)");
 
                     b.Property<string>("JobPostingId")
@@ -264,10 +495,10 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("ApplicantId");
 
-                    b.HasIndex("JobPostingId");
-
                     b.HasIndex("JobId")
                         .IsUnique();
+
+                    b.HasIndex("JobPostingId");
 
                     b.ToTable("JobApplications");
                 });
@@ -339,7 +570,6 @@ namespace ExpertBridge.Data.Migrations
 
                     b.Property<string>("JobId")
                         .IsConcurrencyToken()
-                        .HasMaxLength(450)
                         .HasColumnType("character varying(450)");
 
                     b.Property<DateTime?>("LastModified")
@@ -357,10 +587,10 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("AuthorId");
 
-                    b.HasIndex("WorkerId");
-
                     b.HasIndex("JobId")
                         .IsUnique();
+
+                    b.HasIndex("WorkerId");
 
                     b.ToTable("JobOffers");
                 });
@@ -595,8 +825,8 @@ namespace ExpertBridge.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
-                        .IsRequired()
                         .IsConcurrencyToken()
+                        .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
@@ -894,6 +1124,29 @@ namespace ExpertBridge.Data.Migrations
                     b.HasIndex("OnHold", "GrantedAt");
 
                     b.ToTable("MediaGrants");
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.Media.MediaPurgeReservation", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Bucket")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ReservedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Key");
+
+                    b.HasIndex("Bucket", "ConfirmedAt");
+
+                    b.ToTable("MediaPurgeReservations");
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.Media.PostMedia.PostMedia", b =>
@@ -1265,13 +1518,29 @@ namespace ExpertBridge.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("CurrentDeletionEventId")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("DeletedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DeletedByActorId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("DeletionReason")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
 
                     b.Property<Vector>("Embedding")
                         .HasColumnType("vector(1024)");
 
                     b.Property<bool>("IsDeleted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsProcessed")
@@ -1290,6 +1559,11 @@ namespace ExpertBridge.Data.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<long>("ModerationGeneration")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L);
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -1302,11 +1576,7 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("AuthorId");
 
-                    b.HasIndex("AuthorId", "CreatedAt", "Id")
-                        .IsDescending(false, true, false);
-
-                    b.HasIndex("AuthorId", "UpdatedAt", "Id")
-                        .IsDescending(false, true, false);
+                    b.HasIndex("CurrentDeletionEventId");
 
                     b.HasIndex("Embedding")
                         .HasAnnotation("Npgsql:StorageParameter:ef_construction", 128)
@@ -1321,7 +1591,19 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("Title");
 
-                    b.ToTable("Posts");
+                    b.HasIndex("DeletedBy", "DeletedAt")
+                        .HasFilter("\"IsDeleted\"");
+
+                    b.HasIndex("AuthorId", "CreatedAt", "Id")
+                        .IsDescending(false, true, false);
+
+                    b.HasIndex("AuthorId", "UpdatedAt", "Id")
+                        .IsDescending(false, true, false);
+
+                    b.ToTable("Posts", t =>
+                        {
+                            t.HasCheckConstraint("CK_Posts_DeletionAuditState", "(\"CurrentDeletionEventId\" IS NULL AND \"DeletedBy\" IS NULL AND \"DeletedByActorId\" IS NULL\n    AND \"DeletionReason\" IS NULL)\nOR (\"IsDeleted\" AND \"CurrentDeletionEventId\" IS NOT NULL AND \"DeletedBy\" IS NOT NULL\n    AND \"DeletedBy\" IN (1, 2, 3) AND \"DeletedByActorId\" IS NOT NULL\n    AND length(btrim(\"DeletedByActorId\")) > 0 AND \"DeletedAt\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.ProfileExperiences.ProfileExperience", b =>
@@ -1534,6 +1816,35 @@ namespace ExpertBridge.Data.Migrations
                     b.ToTable("Tags");
                 });
 
+            modelBuilder.Entity("ExpertBridge.Core.Entities.Users.FirebaseIdentityBinding", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Issuer")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .UseCollation("C");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .UseCollation("C");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("Issuer", "Subject")
+                        .IsUnique();
+
+                    b.ToTable("FirebaseIdentityBindings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_FirebaseIdentityBindings_Values", "btrim(\"Issuer\") <> '' AND btrim(\"Subject\") <> ''");
+                        });
+                });
+
             modelBuilder.Entity("ExpertBridge.Core.Entities.Users.User", b =>
                 {
                     b.Property<string>("Id")
@@ -1666,6 +1977,11 @@ namespace ExpertBridge.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithMany()
+                        .HasForeignKey("CurrentDeletionEventId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ExpertBridge.Core.Entities.JobPostings.JobPosting", "JobPosting")
                         .WithMany("Comments")
                         .HasForeignKey("JobPostingId");
@@ -1686,6 +2002,69 @@ namespace ExpertBridge.Data.Migrations
                     b.Navigation("ParentComment");
 
                     b.Navigation("Post");
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.AiModerationDecisionRecord", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithMany()
+                        .HasForeignKey("DeletionEventId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ExpertBridge.Core.Entities.ModerationReports.ModerationReport", null)
+                        .WithMany()
+                        .HasForeignKey("ReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.ModerationReports.ModerationReport", null)
+                        .WithMany()
+                        .HasForeignKey("LinkedModerationReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ContentDeletionAuditEvents_LinkedModerationReport");
+
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithMany()
+                        .HasForeignKey("RestoresDeletionEventId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionMediaManifest", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithOne()
+                        .HasForeignKey("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionMediaManifest", "DeletionEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ModerationNotificationDelivery", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ModerationTransitionIntent", null)
+                        .WithMany()
+                        .HasForeignKey("AuditEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.ModerationTransitionIntent", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithOne()
+                        .HasForeignKey("ExpertBridge.Core.Entities.ContentDeletion.ModerationTransitionIntent", "AuditEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.ContentDeletion.PostEnrichmentWork", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithMany()
+                        .HasForeignKey("RestoreEventId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.JobApplications.JobApplication", b =>
@@ -1722,16 +2101,16 @@ namespace ExpertBridge.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ExpertBridge.Core.Entities.Jobs.Job", "Job")
+                        .WithOne()
+                        .HasForeignKey("ExpertBridge.Core.Entities.JobOffers.JobOffer", "JobId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ExpertBridge.Core.Entities.Profiles.Profile", "Worker")
                         .WithMany("ReceivedJobOffers")
                         .HasForeignKey("WorkerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.HasOne("ExpertBridge.Core.Entities.Jobs.Job", "Job")
-                        .WithOne()
-                        .HasForeignKey("ExpertBridge.Core.Entities.JobOffers.JobOffer", "JobId")
-                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Author");
 
@@ -2059,6 +2438,11 @@ namespace ExpertBridge.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("ExpertBridge.Core.Entities.ContentDeletion.ContentDeletionAuditEvent", null)
+                        .WithMany()
+                        .HasForeignKey("CurrentDeletionEventId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Author");
                 });
 
@@ -2082,6 +2466,15 @@ namespace ExpertBridge.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.Users.FirebaseIdentityBinding", b =>
+                {
+                    b.HasOne("ExpertBridge.Core.Entities.Users.User", null)
+                        .WithOne("FirebaseIdentityBinding")
+                        .HasForeignKey("ExpertBridge.Core.Entities.Users.FirebaseIdentityBinding", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.Areas.Area", b =>
@@ -2214,6 +2607,8 @@ namespace ExpertBridge.Data.Migrations
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.Users.User", b =>
                 {
+                    b.Navigation("FirebaseIdentityBinding");
+
                     b.Navigation("Profile")
                         .IsRequired();
                 });

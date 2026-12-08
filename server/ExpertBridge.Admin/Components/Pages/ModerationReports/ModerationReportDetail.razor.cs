@@ -5,13 +5,12 @@ using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Queries;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities;
-using ExpertBridge.Core.Entities.Comments;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.ModerationReports;
-using ExpertBridge.Core.Entities.Posts;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
@@ -20,347 +19,234 @@ namespace ExpertBridge.Admin.Components.Pages.ModerationReports;
 
 public partial class ModerationReportDetail : ComponentBase
 {
-    private CommentResponse? _commentResponse;
-    private bool _contentNotFound;
     private bool _isLoading = true;
-    private bool _isLoadingContent = true;
+    private bool _denied;
+    private bool _updating;
+    private int _loadVersion;
     private JobPostingResponse? _jobPostingResponse;
-    private PostResponse? _postResponse;
     private ModerationReport? _report;
+    private AdminReportRestoreCandidate? _restoreCandidate;
+    private AdminReportDeleteCandidate? _deleteCandidate;
+    private AdminReportResolveCandidate? _resolveCandidate;
+    private PublicPreview? _preview;
 
     [Parameter] public required string Id { get; set; }
+    [Inject] private IDbContextFactory<ExpertBridgeDbContext> DbFactory { get; set; } = default!;
+    [Inject] private AdminModerationAccess Access { get; set; } = default!;
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
+    [Inject] private HybridCache Cache { get; set; } = default!;
+    [Inject] private DialogService DialogService { get; set; } = default!;
+    [Inject] private NotificationService NotificationService { get; set; } = default!;
+    [Inject] private NavigationManager NavigationManager { get; set; } = default!;
+    [Inject] private ILogger<ModerationReportDetail> Logger { get; set; } = default!;
+    [Inject] private NotificationFacade NotificationFacade { get; set; } = default!;
+    [Inject] private ModerationReportService ModerationReportService { get; set; } = default!;
+    [Inject] private AdminContentRestore ContentRestore { get; set; } = default!;
+    [Inject] private AdminReportedContentDelete ContentDelete { get; set; } = default!;
+    [Inject] private AdminReportResolution ReportResolution { get; set; } = default!;
 
-    [Inject] private ExpertBridgeDbContext DbContext { get; set; }
-
-    [Inject] private HybridCache Cache { get; set; }
-
-    [Inject] private DialogService DialogService { get; set; }
-
-    [Inject] private NotificationService NotificationService { get; set; }
-
-    [Inject] private NavigationManager NavigationManager { get; set; }
-
-    [Inject] private ILogger<ModerationReportDetail> Logger { get; set; }
-
-    [Inject] private NotificationFacade NotificationFacade { get; set; }
-
-    [Inject] private ModerationReportService ModerationReportService { get; set; }
-
-    protected override async Task OnInitializedAsync()
-    {
-        await LoadReportAsync();
-    }
-
-    protected override async Task OnParametersSetAsync()
-    {
-        if (!_isLoading)
-        {
-            await LoadReportAsync();
-        }
-    }
+    protected override Task OnParametersSetAsync() => LoadReportAsync();
 
     private async Task LoadReportAsync()
     {
+        var version = ++_loadVersion;
+        var id = Id;
         _isLoading = true;
-        _isLoadingContent = true;
-        _contentNotFound = false;
-
+        _report = null;
+        _jobPostingResponse = null;
+        _restoreCandidate = null;
+        _deleteCandidate = null;
+        _resolveCandidate = null;
+        _preview = null;
         try
         {
-            var key = $"admin:moderation-reports:{Id}";
-            _report = await Cache.GetOrCreateAsync<ModerationReport?>(key,
-                async cancellationToken =>
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            var restore = await ModerationReportService.ReadRestoreCandidateAsync(caller, id);
+            var delete = await ModerationReportService.ReadDeleteCandidateAsync(caller, id);
+            var resolve = await ModerationReportService.ReadResolveCandidateAsync(caller, id);
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var stamp = db.Database.SqlQuery<ReportReviewStamp>($"""
+                SELECT "Id", xmin::text AS "Revision" FROM "ModerationReports" WHERE "Id" = {id}
+                """);
+            var shown = await (from r in db.ModerationReports.AsNoTracking()
+                join s in stamp on r.Id equals s.Id
+                select new { s.Revision, Report = new ModerationReport
                 {
-                    return await DbContext.ModerationReports
-                        .AsNoTracking()
-                        .FirstOrDefaultAsync(r => r.Id == Id, cancellationToken);
+                    Id = r.Id, ContentType = r.ContentType, ContentId = r.ContentId, AuthorId = r.AuthorId,
+                    ReportedBy = r.ReportedBy, IsResolved = r.IsResolved, IsNegative = r.IsNegative,
+                    CreatedAt = r.CreatedAt, LastModified = r.LastModified,
+                    Reason = r.ContentType == ContentTypes.JobPosting ? r.Reason : string.Empty,
+                    Toxicity = r.Toxicity, SevereToxicity = r.SevereToxicity, Obscene = r.Obscene, Threat = r.Threat,
+                    Insult = r.Insult, IdentityAttack = r.IdentityAttack, SexualExplicit = r.SexualExplicit
+                }}).SingleOrDefaultAsync();
+            var report = shown?.Report;
+            JobPostingResponse? job = null;
+            if (report?.ContentType == ContentTypes.JobPosting)
+            {
+                if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+                var jobPost = await db.JobPostings.IgnoreQueryFilters().FullyPopulatedJobPostingQuery()
+                    .FirstOrDefaultAsync(j => j.Id == report.ContentId);
+                job = jobPost?.SelectJopPostingResponseFromFullJobPosting(report.AuthorId);
+            }
+            // Text is shown only while the exact reported target is effectively public (live, unbanned author,
+            // visible thread and ancestry), i.e. exactly what any visitor could read. Hidden items stay metadata-only.
+            PublicPreview? preview = report?.ContentType switch
+            {
+                ContentTypes.Post => await db.PublicPosts().Where(p => p.Id == report.ContentId && p.AuthorId == report.AuthorId)
+                    .Select(p => new PublicPreview(p.Title, p.Content)).SingleOrDefaultAsync(),
+                ContentTypes.Comment => await db.PublicComments().Where(c => c.Id == report.ContentId && c.AuthorId == report.AuthorId)
+                    .Select(c => new PublicPreview(null, c.Content)).SingleOrDefaultAsync(),
+                _ => null
+            };
+            if (version != _loadVersion) return;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (version != _loadVersion) return;
+            _denied = false;
+            _report = report;
+            _jobPostingResponse = job;
+            _preview = preview;
+            if (shown is not null)
+            {
+                // Attach only the action whose report revision matches the fields actually displayed. The
+                // handler uses that same captured review rather than loading a newer one after confirmation.
+                _restoreCandidate = restore?.Revision == shown.Revision ? restore : null;
+                _deleteCandidate = delete?.Revision == shown.Revision ? delete : null;
+                _resolveCandidate = resolve?.Revision == shown.Revision ? resolve : null;
+            }
+        }
+        finally { if (version == _loadVersion) _isLoading = false; }
+    }
+
+    private async Task DeleteReportedContentAsync(AdminReportDeleteCandidate reviewed)
+    {
+        if (_updating || reviewed.ReportId != Id || _deleteCandidate != reviewed) return;
+        _updating = true;
+        try
+        {
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (await DialogService.Confirm("Hide this reviewed item from public view, resolve this report as a violation, and notify its author?",
+                    "Confirm moderation deletion") != true || reviewed.ReportId != Id || _deleteCandidate != reviewed) return;
+
+            caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await ContentDelete.DeleteAsync(caller, reviewed);
+            if (result.StatusCode == 403) { Deny(); return; }
+            if (result.StatusCode == 204)
+                ShowNotification(NotificationSeverity.Success, "Content deleted", "The linked report was resolved.");
+            else
+                ShowNotification(NotificationSeverity.Warning, "Deletion not applied", result.Code switch
+                {
+                    "manual_delete_disabled" => "Manual deletion is disabled.",
+                    "moderation_rate_limited" => "Too many moderation attempts. Try again shortly.",
+                    _ => "The report or content is no longer eligible. Review the current state before retrying."
                 });
-
-            if (_report != null)
-            {
-                await LoadContentAsync();
-            }
+            await LoadReportAsync();
         }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Error loading moderation report {ReportId}", Id);
-            ShowNotification(NotificationSeverity.Error, "Error", "Failed to load moderation report");
-        }
-        finally
-        {
-            _isLoading = false;
-            _isLoadingContent = false;
-        }
+        finally { _updating = false; }
     }
 
-    private async Task LoadContentAsync()
+    private async Task RestoreReportedContentAsync(AdminReportRestoreCandidate expected)
     {
-        if (_report == null)
-        {
-            return;
-        }
-
+        if (_updating || expected.ReportId != Id || _restoreCandidate != expected) return;
+        _updating = true;
         try
         {
-            switch (_report.ContentType)
-            {
-                case ContentTypes.Post:
-                    await LoadPostAsync();
-                    break;
-                case ContentTypes.Comment:
-                    await LoadCommentAsync();
-                    break;
-                case ContentTypes.JobPosting:
-                    await LoadJobPostingAsync();
-                    break;
-                case ContentTypes.Profile:
-                case ContentTypes.Message:
-                case ContentTypes.Video:
-                case ContentTypes.Image:
-                case ContentTypes.File:
-                default:
-                    _contentNotFound = true;
-                    break;
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Error loading content for report {ReportId}", Id);
-            _contentNotFound = true;
-        }
-    }
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (await DialogService.Confirm("Restore this exact deletion and resolve its linked report?", "Confirm restoration") != true
+                || expected.ReportId != Id || _restoreCandidate != expected) return;
 
-    private async Task LoadPostAsync()
-    {
-        if (_report == null)
-        {
-            return;
-        }
-
-        try
-        {
-            var key = $"admin:posts:{_report.ContentId}";
-            var post = await Cache.GetOrCreateAsync<Post?>(key, async cancellationToken =>
-            {
-                return await DbContext.Posts
-                    .IgnoreQueryFilters()
-                    .FullyPopulatedPostQuery()
-                    .FirstOrDefaultAsync(p => p.Id == _report.ContentId, cancellationToken);
-            });
-
-            if (post is null)
-            {
-                _contentNotFound = true;
-            }
+            caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await ContentRestore.RestoreReportedAsync(caller, expected);
+            if (result.StatusCode == 403) { Deny(); return; }
+            if (result.StatusCode == 204)
+                ShowNotification(NotificationSeverity.Success, "Content restored", "The linked report was resolved.");
             else
-            {
-                _postResponse = post.SelectPostResponseFromFullPost(_report.AuthorId);
-            }
+                ShowNotification(NotificationSeverity.Warning, "Restore not applied", result.Code!);
+            await LoadReportAsync();
         }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Error loading post {PostId}", _report.ContentId);
-            _contentNotFound = true;
-        }
+        finally { _updating = false; }
     }
 
-    private async Task LoadCommentAsync()
+    private async Task ResolveReportAsync(AdminReportResolveCandidate reviewed)
     {
-        if (_report == null)
-        {
-            return;
-        }
-
+        if (_updating || reviewed.ReportId != Id || _resolveCandidate != reviewed) return;
+        _updating = true;
         try
         {
-            var key = $"admin:comments:{_report.ContentId}";
-            var comment = await Cache.GetOrCreateAsync<Comment?>(key, async cancellationToken =>
-            {
-                return await DbContext.Comments
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .Include(c => c.Votes)
-                    .Include(c => c.Author)
-                    .FirstOrDefaultAsync(c => c.Id == _report.ContentId, cancellationToken);
-            });
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (await DialogService.Confirm("Resolve this report without changing the content or its visibility?",
+                    "Confirm report resolution") != true || reviewed.ReportId != Id || _resolveCandidate != reviewed) return;
 
-            if (comment is null)
-            {
-                _contentNotFound = true;
-            }
+            caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await ReportResolution.ResolveAsync(caller, reviewed);
+            if (result.StatusCode == 403) { Deny(); return; }
+            if (result.StatusCode == 204)
+                ShowNotification(NotificationSeverity.Success, "Report resolved", "The content was not changed.");
             else
-            {
-                _commentResponse = comment.SelectCommentResponseFromFullComment(_report.AuthorId);
-            }
+                ShowNotification(NotificationSeverity.Warning, "Report not resolved", result.Code == "moderation_rate_limited"
+                    ? "Too many moderation attempts. Try again shortly."
+                    : "The report changed after review. Review the current state before retrying.");
+            await LoadReportAsync();
         }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Error loading comment {CommentId}", _report.ContentId);
-            _contentNotFound = true;
-        }
+        finally { _updating = false; }
     }
 
-    private async Task LoadJobPostingAsync()
+    private async Task UpdateJobReportAsync(ModerationReport expected, bool toggleFlag)
     {
-        if (_report == null)
-        {
-            return;
-        }
-
+        if (_updating || expected.Id != Id || expected.ContentType != ContentTypes.JobPosting) return;
+        _updating = true;
+        var job = _jobPostingResponse;
         try
         {
-            var key = $"admin:job-postings:{_report.ContentId}";
-            var jobPost = await Cache.GetOrCreateAsync<JobPosting?>(key, async cancellationToken =>
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (toggleFlag && await DialogService.Confirm(expected.IsNegative
+                    ? "Mark this job posting clean and restore it?" : "Flag and hide this job posting?", "Confirm") != true) return;
+            if (Id != expected.Id) return;
+            caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await ModerationReportService.UpdateJobReportAsync(caller, expected, toggleFlag);
+            if (result == JobReportChange.Denied) { Deny(); return; }
+            if (result == JobReportChange.Blocked)
             {
-                return await DbContext.JobPostings
-                    .IgnoreQueryFilters()
-                    .FullyPopulatedJobPostingQuery()
-                    .FirstOrDefaultAsync(jp => jp.Id == _report.ContentId, cancellationToken);
-            });
-
-            if (jobPost is null)
-            {
-                _contentNotFound = true;
+                ShowNotification(NotificationSeverity.Warning, "Report changed", "Reloaded the current report state.");
             }
-            else
+            else if (toggleFlag)
             {
-                _jobPostingResponse = jobPost.SelectJopPostingResponseFromFullJobPosting(_report.AuthorId);
+                if (result == JobReportChange.Restored && job is not null)
+                    await NotificationFacade.NotifyPostRestoredAsync(new JobPosting
+                    {
+                        Id = job.Id, AuthorId = expected.AuthorId, Title = job.Title, Content = job.Content
+                    }, expected);
+                await Cache.RemoveAsync("admin:job-posts:all");
+                await Cache.RemoveAsync("deleted-job-posts");
             }
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Error loading job posting {JobPostingId}", _report.ContentId);
-            _contentNotFound = true;
+            Logger.LogError(ex, "Error updating JobPosting report {ReportId}", expected.Id);
+            ShowNotification(NotificationSeverity.Error, "Error", "Failed to update the job posting report.");
         }
+        finally { _updating = false; }
+        await LoadReportAsync();
     }
 
-    private async Task ToggleResolution()
+    private void Deny()
     {
-        if (_report == null)
-        {
-            return;
-        }
-
-        try
-        {
-            await ModerationReportService.ToggleResolution(_report);
-
-            switch (_report.ContentType)
-            {
-                // Invalidate cache
-                case ContentTypes.Post:
-                    await Cache.RemoveAsync($"admin:posts:{_report.ContentId}");
-                    await Cache.RemoveAsync("admin:posts:all");
-                    break;
-                case ContentTypes.Comment:
-                    await Cache.RemoveAsync($"admin:comments:{_report.ContentId}");
-                    await Cache.RemoveAsync("admin:comments:all");
-                    break;
-                case ContentTypes.JobPosting:
-                    await Cache.RemoveAsync($"admin:job-postings:{_report.ContentId}");
-                    await Cache.RemoveAsync("admin:job-posts:all");
-                    break;
-                case ContentTypes.Profile:
-                case ContentTypes.Message:
-                case ContentTypes.Video:
-                case ContentTypes.Image:
-                case ContentTypes.File:
-                default:
-                    break;
-            }
-
-            await Cache.RemoveAsync("admin:moderation-reports:all");
-            await Cache.RemoveAsync($"admin:moderation-reports:{Id}");
-
-            _report.IsResolved = !_report.IsResolved;
-            var message = _report.IsResolved ? "Report marked as resolved" : "Report marked as unresolved";
-            ShowNotification(NotificationSeverity.Success, "Success", message);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Error toggling resolution for report {ReportId}", _report.Id);
-            ShowNotification(NotificationSeverity.Error, "Error", "Failed to update report resolution status");
-        }
+        _denied = true;
+        _report = null;
+        _jobPostingResponse = null;
+        _restoreCandidate = null;
+        _deleteCandidate = null;
+        _resolveCandidate = null;
+        _preview = null;
     }
 
-    private async Task ToggleIsNegative()
-    {
-        if (_report == null)
-        {
-            return;
-        }
-
-        var confirmationMessage = $"Are you sure you want to mark this {_report.ContentType} as {(_report.IsNegative ?
-            $"Clean and undelete the {_report.ContentType}" :
-            $"Negative and delete the {_report.ContentType}")}?";
-        var confirmed = await DialogService.Confirm(
-            confirmationMessage,
-            "Confirm",
-            new ConfirmOptions { OkButtonText = "Confirm", CancelButtonText = "Cancel" }
-        );
-
-        if (confirmed == true)
-        {
-            try
-            {
-                await Cache.RemoveAsync("admin:moderation-reports:all");
-                await ModerationReportService.ToggleNegative(_report);
-
-                if (_report.ContentType == ContentTypes.Post && _postResponse != null)
-                {
-                    await Cache.RemoveAsync($"admin:posts:{_postResponse.Id}");
-                    await Cache.RemoveAsync("admin:posts:all");
-                    await NotificationFacade.NotifyPostRestoredAsync(
-                        new Post
-                        {
-                            Id = _postResponse.Id,
-                            Title = _postResponse.Title,
-                            Content = _postResponse.Content,
-                            AuthorId = _report.AuthorId
-                        }, _report);
-                }
-                else if (_report.ContentType == ContentTypes.Comment && _commentResponse != null)
-                {
-                    await Cache.RemoveAsync($"admin:comments:{_report.ContentId}");
-                    await Cache.RemoveAsync("admin:comments:all");
-                    await NotificationFacade.NotifyCommentRestoredAsync(
-                        new Comment
-                        {
-                            Id = _commentResponse.Id,
-                            Content = _commentResponse.Content,
-                            AuthorId = _report.AuthorId
-                        }, _report);
-                }
-                else if (_report.ContentType == ContentTypes.JobPosting && _jobPostingResponse != null)
-                {
-                    await Cache.RemoveAsync($"admin:job-postings:{_report.ContentId}");
-                    await Cache.RemoveAsync("admin:job-posts:all");
-                    await NotificationFacade.NotifyPostRestoredAsync(
-                        new JobPosting
-                        {
-                            Id = _jobPostingResponse.Id,
-                            Title = _jobPostingResponse.Title,
-                            Content = _jobPostingResponse.Content,
-                            AuthorId = _report.AuthorId
-                        }, _report);
-                }
-
-                await Cache.RemoveAsync("admin:moderation-reports:all");
-                await Cache.RemoveAsync($"admin:moderation-reports:{Id}");
-
-                _report.IsNegative = !_report.IsNegative;
-                var message = _report.IsNegative
-                    ? $"{_report.ContentType} marked as negative and deleted"
-                    : $"{_report.ContentType} marked as clean and restored";
-                ShowNotification(NotificationSeverity.Success, "Success", message);
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError(ex, "Error toggling negative flag for report {ReportId}", _report.Id);
-                ShowNotification(NotificationSeverity.Error, "Error", "Failed to update report negative status");
-            }
-        }
-    }
+    private sealed record ReportReviewStamp(string Id, string Revision);
+    private sealed record PublicPreview(string? Title, string Body);
 
     private void NavigateBack()
     {

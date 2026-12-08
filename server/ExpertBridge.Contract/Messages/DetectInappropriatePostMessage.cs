@@ -12,6 +12,12 @@ namespace ExpertBridge.Contract.Messages;
 /// </remarks>
 public sealed class DetectInappropriatePostMessage
 {
+    /// <summary>The saved revision for audited Post work. Legacy JobPosting does not use it.</summary>
+    public long? ModerationGeneration { get; set; }
+
+    /// <summary>Deadline carried unchanged through the audited processing pipeline.</summary>
+    public DateTimeOffset? ModerationExpiresAt { get; set; }
+
     /// <summary>
     ///     Gets or sets the unique identifier of the post to moderate.
     /// </summary>

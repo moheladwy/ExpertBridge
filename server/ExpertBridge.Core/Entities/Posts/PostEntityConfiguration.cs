@@ -1,4 +1,5 @@
 using ExpertBridge.Core.EntityConfiguration;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -51,6 +52,7 @@ public class PostEntityConfiguration : IEntityTypeConfiguration<Post>
 
         builder.Property(x => x.IsDeleted)
             .IsRequired();
+        ContentDeletionAuditConfiguration.ConfigureTarget(builder, "Posts");
 
         // Configure one-to-many relationship
         //builder.HasOne(p => p.Author)

@@ -1,7 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Security.Claims;
+using ExpertBridge.Application.Helpers;
 using ExpertBridge.Core.Exceptions;
 
 namespace ExpertBridge.Api.Middleware;
@@ -31,7 +31,7 @@ public sealed class EmailVerifiedMiddleware
 
             if (isAuth)
             {
-                var isEmailVerified = context.User.FindFirstValue("email_verified") == "true";
+                var isEmailVerified = VerifiedFirebaseIdentity.FromPrincipal(context.User)?.IsEmailVerified == true;
                 if (!isEmailVerified)
                 {
                     throw new UnauthorizedException("Email not verified");

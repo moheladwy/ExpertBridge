@@ -8,6 +8,7 @@
     <Project Path="ExpertBridge.Admin/ExpertBridge.Admin.csproj" />
     <Project Path="ExpertBridge.Api/ExpertBridge.Api.csproj" />
     <Project Path="ExpertBridge.Application/ExpertBridge.Application.csproj" />
+    <Project Path="ExpertBridge.ContentMigrator/ExpertBridge.ContentMigrator.csproj" />
     <Project Path="ExpertBridge.Contract/ExpertBridge.Contract.csproj" />
     <Project Path="ExpertBridge.Core/ExpertBridge.Core.csproj" />
     <Project Path="ExpertBridge.Data/ExpertBridge.Data.csproj" />

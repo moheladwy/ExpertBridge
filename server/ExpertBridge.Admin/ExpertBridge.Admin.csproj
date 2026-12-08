@@ -7,6 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ExpertBridge.Tests.Integration"/>
+    <ProjectReference Include="..\ExpertBridge.Application\ExpertBridge.Application.csproj"/>
     <ProjectReference Include="..\ExpertBridge.Contract\ExpertBridge.Contract.csproj"/>
     <ProjectReference Include="..\ExpertBridge.Data\ExpertBridge.Data.csproj"/>
     <ProjectReference Include="..\ExpertBridge.Extensions\ExpertBridge.Extensions.csproj"/>

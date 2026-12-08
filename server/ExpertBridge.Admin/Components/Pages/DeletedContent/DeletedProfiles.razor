@@ -1,4 +1,5 @@
 @page "/deleted-profiles"
+@attribute [Authorize(Policy = AdminModerationAccess.Policy)]
 
 <PageTitle>Deleted Profiles</PageTitle>
 
@@ -51,7 +52,11 @@
         </RadzenCard>
     }
 
-    @if (isLoading)
+    @if (denied)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Danger">Access denied.</RadzenAlert>
+    }
+    else if (isLoading)
     {
         <RadzenCard>
             <RadzenStack AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center" Gap="1rem"
@@ -143,7 +148,7 @@
                             {
                                 <RadzenColumn Size="12" SizeMD="6" SizeLG="4" Style="display: flex;">
                                     <div style="width: 100%; display: flex;">
-                                        <ProfileCard ProfileData="@profile" LoadInterests="true"/>
+                                        <ProfileCard ProfileData="@profile" LoadInterests="false"/>
                                     </div>
                                 </RadzenColumn>
                             }

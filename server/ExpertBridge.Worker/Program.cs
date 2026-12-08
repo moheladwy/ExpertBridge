@@ -1,4 +1,5 @@
 using ExpertBridge.Application;
+using ExpertBridge.Application.Services;
 using ExpertBridge.Data;
 using ExpertBridge.Extensions.AWS;
 using ExpertBridge.Extensions.Caching;
@@ -10,6 +11,7 @@ using ExpertBridge.Extensions.Resilience;
 using ExpertBridge.Notifications.Extensions;
 using ExpertBridge.Worker;
 using ExpertBridge.Worker.Consumers;
+using ExpertBridge.Worker.PeriodicJobs;
 using ExpertBridge.Worker.QuartzDatabase;
 using ExpertBridge.Worker.Services;
 using Groq.Core.Models;
@@ -42,15 +44,21 @@ builder.Services
     .AddScoped<AiTagProcessorService>()
     .AddScoped<AiPostTaggingService>()
     .AddScoped<NsfwContentDetectionService>()
-    ;
+    .AddScoped<IAiContentDetection>(sp => sp.GetRequiredService<NsfwContentDetectionService>())
+    .AddSingleton(TimeProvider.System)
+    .AddAuditedAiModeration(builder.Configuration)
+    .AddScoped<MediaPurgeStore>();
 var section = builder.Configuration.GetSection(AwsSettings.Section);
 builder.Services.Configure<AwsSettings>(section);
 builder.AddS3ObjectService();
 builder.RegisterMessageBroker(typeof(UserInterestsUpdatedConsumer).Assembly);
 builder.Services.AddBackgroundServices(builder.Configuration);
+builder.Services.AddModerationNotificationDispatch(builder.Configuration);
+builder.Services.AddAuditedPostEnrichment(builder.Configuration);
 
 var host = builder.Build();
 
+await host.VerifyContentSchemaAtStartupAsync();
 await host.ApplyMigrationAtStartup();
 
 await host.RunAsync();

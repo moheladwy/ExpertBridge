@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using ExpertBridge.Core.Entities.ContentDeletion;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -44,6 +45,7 @@ public class CommentEntityConfiguration : IEntityTypeConfiguration<Comment>
 
         builder.Property(x => x.IsDeleted)
             .IsRequired();
+        ContentDeletionAuditConfiguration.ConfigureTarget(builder, "Comments");
 
         // Configure one-to-many relationship with Profile
         builder.HasOne(c => c.Author)

@@ -12,6 +12,12 @@ namespace ExpertBridge.Contract.Messages;
 /// </remarks>
 public sealed class DetectInappropriateCommentMessage
 {
+    /// <summary>The saved revision for audited Comment work.</summary>
+    public long? ModerationGeneration { get; set; }
+
+    /// <summary>Deadline for applying a decision based on this delivery.</summary>
+    public DateTimeOffset? ModerationExpiresAt { get; set; }
+
     /// <summary>
     ///     Gets or sets the unique identifier of the comment to moderate.
     /// </summary>

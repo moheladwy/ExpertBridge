@@ -6,6 +6,7 @@ using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.Media.CommentMedia;
 using ExpertBridge.Core.Entities.Posts;
 using ExpertBridge.Core.Entities.Profiles;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Interfaces;
 
 namespace ExpertBridge.Core.Entities.Comments;
@@ -17,7 +18,7 @@ namespace ExpertBridge.Core.Entities.Comments;
 ///     Comments support threaded discussions through parent-child relationships and include AI-powered content moderation.
 ///     They can be attached to either posts or job postings, and support nested replies.
 /// </remarks>
-public sealed class Comment : BaseModel, ISoftDeletable, ISafeContent
+public sealed class Comment : BaseModel, IContentWithDeletionAudit, ISafeContent
 {
     /// <summary>
     ///     Gets or sets the unique identifier of the comment author.
@@ -118,4 +119,19 @@ public sealed class Comment : BaseModel, ISoftDeletable, ISafeContent
     ///     Gets or sets the date and time when the comment was marked as deleted.
     /// </summary>
     public DateTime? DeletedAt { get; set; }
+
+    /// <inheritdoc />
+    public ContentDeletionActorType? DeletedBy { get; set; }
+
+    /// <inheritdoc />
+    public string? DeletedByActorId { get; set; }
+
+    /// <inheritdoc />
+    public string? DeletionReason { get; set; }
+
+    /// <inheritdoc />
+    public Guid? CurrentDeletionEventId { get; set; }
+
+    /// <inheritdoc />
+    public long ModerationGeneration { get; private set; }
 }
