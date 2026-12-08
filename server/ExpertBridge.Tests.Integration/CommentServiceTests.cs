@@ -250,6 +250,8 @@ public sealed class CommentServiceTests
                 case "cycle":
                     await write.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(set => set.SetProperty(c => c.ParentCommentId, child));
                     break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(invalidity), invalidity, "Unsupported visibility scenario.");
             }
         }
 

@@ -3,7 +3,7 @@
 
 import os
 from pathlib import Path
-import subprocess
+import subprocess  # nosec B404 - test harness runs fixed docker/psql argument lists, never a shell
 import time
 import unittest
 import uuid
@@ -18,15 +18,16 @@ class OperatorReconciliationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.container = "expertbridge-reconcile-" + uuid.uuid4().hex[:12]
-        subprocess.run([
+        subprocess.run([  # nosec B603 - fixed argument list, no shell
             "docker", "run", "--rm", "--detach", "--network", "none", "--name", cls.container,
             "-e", "POSTGRES_PASSWORD=fixture-only", "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres",
             "--health-interval", "1s", "--health-retries", "30", "pgvector/pgvector:pg18"
         ], check=True, capture_output=True)
         cls.addClassCleanup(subprocess.run, ["docker", "rm", "-f", cls.container], capture_output=True)
         for _ in range(60):
-            if subprocess.check_output(["docker", "inspect", "-f", "{{.State.Health.Status}}", cls.container],
-                                       text=True).strip() == "healthy":
+            status = subprocess.check_output(  # nosec B603 - fixed argument list, no shell
+                ["docker", "inspect", "-f", "{{.State.Health.Status}}", cls.container], text=True)
+            if status.strip() == "healthy":
                 break
             time.sleep(0.5)
         else:
@@ -58,7 +59,7 @@ class OperatorReconciliationTests(unittest.TestCase):
     def psql(cls, sql, *, user="postgres", values=None, check=True):
         env = dict(os.environ, **(values or {}))
         env_args = [arg for key in values or {} for arg in ("--env", key)]
-        return subprocess.run([
+        return subprocess.run([  # nosec B603 - fixed argument list; SQL is sent on stdin
             "docker", "exec", "-i", *env_args, cls.container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
             "-U", user, "-d", "postgres"
         ], input=sql, text=True, capture_output=True, check=check, env=env)

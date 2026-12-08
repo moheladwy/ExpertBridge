@@ -125,7 +125,9 @@ const LoginPage: React.FC = () => {
 	 */
 	useEffect(() => {
 		const signedIn = isLoggedIn || Boolean(loggedInUser || authUser);
-		void Promise.resolve().then(() => setSuccess(signedIn));
+		void Promise.resolve().then(() => {
+			setSuccess(signedIn);
+		});
 		if (signedIn) toast.success("Login successful!");
 	}, [isLoggedIn, loggedInUser, createUserSuccess, authUser]);
 
@@ -144,7 +146,9 @@ const LoginPage: React.FC = () => {
 		} else if (createError || createErrorMessage) {
 			const message = createErrorMessage ?? "Google login failed. Please try again.";
 			toast.error(message);
-			void Promise.resolve().then(() => setSignInError(message));
+			void Promise.resolve().then(() => {
+				setSignInError(message);
+			});
 		}
 	}, [error, createError, createErrorMessage, signOut]);
 

@@ -1217,7 +1217,7 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
     private static async Task<(AdminAccount Account, string Cookie)> LoginWithCookieAsync(UserManager<AdminAccount> users, HttpClient client)
     {
         var email = $"{Guid.NewGuid():N}@example.test";
-        const string password = "AdminTest.2026!";
+        var password = $"{Guid.NewGuid():N}Aa9!";
         var account = new AdminAccount { UserName = email, Email = email, EmailConfirmed = true };
         Assert.True((await users.CreateAsync(account, password)).Succeeded);
         using var get = await client.GetAsync("/Account/Login");

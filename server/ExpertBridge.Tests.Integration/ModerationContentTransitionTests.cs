@@ -94,6 +94,7 @@ public sealed partial class ModerationContentTransitionTests
         {
             case Post post: post.Title = "first edit"; break;
             case Comment comment: comment.Content = "first edit"; break;
+            default: throw new InvalidOperationException("Expected a post or comment test fixture.");
         }
         var initial = first.ModerationGeneration;
         await saved.SaveChangesAsync();
@@ -578,6 +579,8 @@ public sealed partial class ModerationContentTransitionTests
             case "unknown-manifest":
                 await db.ContentDeletionMediaManifests.Where(m => m.DeletionEventId == deletion).ExecuteDeleteAsync();
                 break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(damage), damage, "Unsupported media failure scenario.");
         }
 
         (await Command().RestoreAsync(kind, seed.Id, deletion, Admin, "reviewed", Guid.NewGuid()))

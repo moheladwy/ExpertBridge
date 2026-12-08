@@ -81,7 +81,8 @@ public static class ContentVisibilityLocks
             return false;
         }
         var visited = new HashSet<string>(StringComparer.Ordinal) { targetId };
-        for (var parentId = target.ParentCommentId; parentId is not null;)
+        var parentId = target.ParentCommentId;
+        while (parentId is not null)
         {
             if (!visited.Add(parentId))
             {
