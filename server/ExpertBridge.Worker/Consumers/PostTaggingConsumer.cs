@@ -62,6 +62,11 @@ public sealed class PostTaggingConsumer : IConsumer<TagPostMessage>
     /// </remarks>
     public async Task Consume(ConsumeContext<TagPostMessage> context)
     {
+        // The audited Post outbox has its own generation-checked path. Never promote legacy Post payloads.
+        if (!context.Message.IsJobPosting)
+        {
+            return;
+        }
         try
         {
             var post = context.Message;

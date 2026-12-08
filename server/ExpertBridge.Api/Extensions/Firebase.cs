@@ -1,11 +1,15 @@
+using System.Security.Claims;
+using ExpertBridge.Application.Helpers;
 using ExpertBridge.Application.Services;
 using ExpertBridge.Application.Settings;
+using ExpertBridge.Core.Entities.Users;
 using FirebaseAdmin;
 using FirebaseAdmin.Auth;
 using FirebaseAdmin.Messaging;
 using Google.Apis.Auth.OAuth2;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 namespace ExpertBridge.Api.Extensions;
@@ -72,19 +76,46 @@ internal static class Firebase
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
             {
-                options.IncludeErrorDetails = true;
+                options.IncludeErrorDetails = false;
                 options.Authority = authSettings.Issuer;
+                // Preserve ClaimTypes.Email for legacy callers. For bindings, read raw JWT fields after validation.
+                options.MapInboundClaims = true;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
                     ValidIssuer = authSettings.Issuer,
+                    // Do not accept another issuer advertised by metadata as a substitute for this Firebase project.
+                    IssuerValidator = (issuer, _, _) => string.Equals(issuer, authSettings.Issuer, StringComparison.Ordinal)
+                        ? issuer
+                        : throw new SecurityTokenInvalidIssuerException("Unexpected Firebase issuer."),
                     ValidateAudience = true,
                     ValidAudience = config.ProjectId,
-                    ValidateLifetime = true
+                    IgnoreTrailingSlashWhenValidatingAudience = false,
+                    ValidateLifetime = true,
+                    RequireSignedTokens = true,
+                    ValidateIssuerSigningKey = true,
+                    ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
                 };
-                options.RequireHttpsMetadata = false;
                 options.Events = new JwtBearerEvents
                 {
+                    OnTokenValidated = context =>
+                    {
+                        if (context.SecurityToken is not JsonWebToken token ||
+                            context.Principal?.Identity is not ClaimsIdentity { IsAuthenticated: true } identity ||
+                            string.IsNullOrWhiteSpace(token.Subject) ||
+                            token.Subject.Length > FirebaseIdentityBinding.MaxSubjectLength || token.Subject.Contains('\0') ||
+                            token.Issuer.Length > FirebaseIdentityBinding.MaxIssuerLength)
+                        {
+                            context.Fail("Missing or invalid Firebase identity.");
+                            return Task.CompletedTask;
+                        }
+
+                        token.TryGetPayloadValue<string>("email", out var email);
+                        token.TryGetPayloadValue<bool>("email_verified", out var emailVerified);
+                        context.Principal = new ClaimsPrincipal(new VerifiedFirebaseIdentity(identity, token.Issuer,
+                            token.Subject, email, emailVerified));
+                        return Task.CompletedTask;
+                    },
                     OnMessageReceived = context =>
                     {
                         var accessToken = context.Request.Query["access_token"];

@@ -3,9 +3,7 @@
 
 using ExpertBridge.Application.EmbeddingService;
 using ExpertBridge.Contract.Messages;
-using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Exceptions;
-using ExpertBridge.Core.Interfaces;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
 using MassTransit;
@@ -25,7 +23,7 @@ namespace ExpertBridge.Worker.Consumers;
 ///     - Database context operations are performed with <see cref="ExpertBridgeDbContext" />.
 ///     - Logging is managed using <see cref="ILogger{PostEmbeddingConsumer}" />.
 ///     - Notifications are managed using <see cref="NotificationFacade" />.
-///     This class handles both job postings and general posts.
+///     Only legacy JobPosting work is processed; regular Post enrichment is gated separately.
 /// </remarks>
 /// <exception cref="RemoteServiceCallFailedException">
 ///     Thrown when the embedding service returns a null embedding.
@@ -113,6 +111,11 @@ public sealed class PostEmbeddingConsumer : IConsumer<EmbedPostMessage>
     /// <returns>A <see cref="Task" /> representing the asynchronous operation of the message consumption.</returns>
     public async Task Consume(ConsumeContext<EmbedPostMessage> context)
     {
+        // The audited Post outbox has its own generation-checked path. Never promote legacy Post payloads.
+        if (!context.Message.IsJobPosting)
+        {
+            return;
+        }
         try
         {
             var post = context.Message;
@@ -126,18 +129,8 @@ public sealed class PostEmbeddingConsumer : IConsumer<EmbedPostMessage>
                     $"Error: Embedding service returned null embedding for post=${post.PostId}.");
             }
 
-            IRecommendableContent? existingPost = null;
-
-            if (post.IsJobPosting)
-            {
-                existingPost = await _dbContext.JobPostings
-                    .FirstOrDefaultAsync(p => p.Id == post.PostId, context.CancellationToken);
-            }
-            else
-            {
-                existingPost = await _dbContext.Posts
-                    .FirstOrDefaultAsync(p => p.Id == post.PostId, context.CancellationToken);
-            }
+            var existingPost = await _dbContext.JobPostings
+                .FirstOrDefaultAsync(p => p.Id == post.PostId, context.CancellationToken);
 
             if (existingPost is null)
             {
@@ -163,7 +156,7 @@ public sealed class PostEmbeddingConsumer : IConsumer<EmbedPostMessage>
                     .ToListAsync(context.CancellationToken);
 
                 _logger.LogDebug("Notifying candidates for JobPosting with Id={PostId}", post.PostId);
-                await _notifications.NotifyJobMatchAsync((JobPosting)existingPost!, candidates);
+                await _notifications.NotifyJobMatchAsync(existingPost, candidates);
             }
         }
         catch (Exception e)

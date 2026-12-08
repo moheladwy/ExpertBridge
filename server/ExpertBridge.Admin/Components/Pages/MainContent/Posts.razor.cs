@@ -6,7 +6,6 @@ using ExpertBridge.Contract.Responses;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
 
 namespace ExpertBridge.Admin.Components.Pages.MainContent;
@@ -24,9 +23,7 @@ public partial class Posts : ComponentBase
     // Search properties
     private string searchText = string.Empty;
 
-    [Inject] private ExpertBridgeDbContext DbContext { get; set; } = default!;
-
-    [Inject] private HybridCache Cache { get; set; } = default!;
+    [Inject] private IDbContextFactory<ExpertBridgeDbContext> DbFactory { get; set; } = default!;
 
     private int displayedCount
     {
@@ -50,15 +47,14 @@ public partial class Posts : ComponentBase
 
     private async Task LoadPostsAsync()
     {
-        posts = await Cache.GetOrCreateAsync(
-            "admin:posts:all",
-            async cancel => await DbContext.Posts
-                .FullyPopulatedPostQuery()
-                .OrderByDescending(p => p.CreatedAt)
-                .SelectPostResponseFromFullPost(null)
-                .ToListAsync(cancel),
-            cancellationToken: default
-        );
+        await using var db = await DbFactory.CreateDbContextAsync();
+        posts = await db.Posts.AsNoTracking()
+            .FullyPopulatedPostQuery()
+            .OrderByDescending(row => row.CreatedAt)
+            .SelectPostResponseFromFullPost(null)
+            .ToListAsync();
+        filteredPosts = GetFilteredPosts();
+        filteredCount = filteredPosts.Count;
 
         count = posts.Count;
         UpdatePaged(0, pageSize);
@@ -73,8 +69,9 @@ public partial class Posts : ComponentBase
             .ToList();
     }
 
-    private void PageChanged(PagerEventArgs args)
+    private async Task PageChanged(PagerEventArgs args)
     {
+        await LoadPostsAsync();
         UpdatePaged(args.Skip, args.Top);
     }
 
@@ -101,19 +98,15 @@ public partial class Posts : ComponentBase
         return filtered;
     }
 
-    private void OnSearchChanged(string value)
+    private async Task OnSearchChanged(string value)
     {
         searchText = value;
-        filteredPosts = GetFilteredPosts();
-        filteredCount = filteredPosts.Count;
-        UpdatePaged(0, pageSize);
+        await LoadPostsAsync();
     }
 
-    private void ClearSearch()
+    private async Task ClearSearch()
     {
         searchText = string.Empty;
-        filteredPosts = null;
-        filteredCount = 0;
-        UpdatePaged(0, pageSize);
+        await LoadPostsAsync();
     }
 }

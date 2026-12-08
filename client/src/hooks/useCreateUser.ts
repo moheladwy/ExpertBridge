@@ -54,6 +54,7 @@ export const useCreateUser = (auth: Auth): CreateUserWithGoogleHook => {
 	const {
 		isLoading: createUserLoading,
 		isError: createUserError,
+		error: backendError,
 		isSuccess: createUserSuccess,
 		data: createdUser,
 	} = result;
@@ -83,7 +84,6 @@ export const useCreateUser = (auth: Auth): CreateUserWithGoogleHook => {
 	);
 
 	useEffect(() => {
-		console.log("useCreateUser Hook");
 		if (emailUser && userInfo) {
 			const user: UpdateUserRequest = {
 				firstName: userInfo.firstName,
@@ -97,7 +97,6 @@ export const useCreateUser = (auth: Auth): CreateUserWithGoogleHook => {
 			create(user);
 		} else if (googleUser) {
 			const name = googleUser.user.displayName!.split(" ");
-			console.log(googleUser.user.uid);
 
 			const user: UpdateUserRequest = {
 				firstName: name[0],
@@ -110,38 +109,29 @@ export const useCreateUser = (auth: Auth): CreateUserWithGoogleHook => {
 				isEmailVerified: googleUser.user.emailVerified,
 			};
 
-			console.log("updating user");
-
 			create(user);
 		}
 	}, [googleUser, emailUser, userInfo, create]);
 
-	const handleCreateBackendUserError = useCallback(async () => {
-		// Delete the user from firebase if api user creation fails.
-		await auth.currentUser?.delete();
-		await auth.signOut();
-	}, [auth]);
-
+	const attemptedCredential = emailUser || googleUser;
 	useEffect(() => {
-		if (createUserError) {
-			handleCreateBackendUserError();
+		if (!createUserError) return;
 
-			// TODO: use createUserError to extract useful info and give it to the user
-			// from the response. createUserError is only a boolean
-
-			// Use a microtask to avoid synchronous setState in effect
-			Promise.resolve().then(() => {
-				setCreateUserErrorMessage(
-					"An error occurred while creating your account. Please try again."
-				);
-			});
-			console.log(createUserError);
+		// A failed or ambiguous API response does not prove the Firebase identity is disposable.
+		// Never delete it, and only end the session if it still belongs to this attempt.
+		if (attemptedCredential && auth.currentUser?.uid === attemptedCredential.user.uid) {
+			void auth.signOut().catch(() => undefined);
 		}
-	}, [createUserError, handleCreateBackendUserError]);
+		const conflict = backendError && "status" in backendError && backendError.status === 409;
+		void Promise.resolve().then(() => {
+			setCreateUserErrorMessage(conflict
+				? "Your account needs review before you can continue. Contact support."
+				: "We couldn't finish setting up your account. Please try again.");
+		});
+	}, [auth, attemptedCredential, backendError, createUserError]);
 
-	// Derive state directly instead of setting in useEffect
 	const authError = googleError || emailError;
-	const userCred = googleUser || emailUser;
+	const userCred = createUserSuccess ? attemptedCredential : undefined;
 	const loading = emailLoading || googleLoading || createUserLoading;
 
 	return [

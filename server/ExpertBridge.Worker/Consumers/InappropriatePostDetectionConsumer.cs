@@ -4,9 +4,9 @@
 using ExpertBridge.Application.Settings;
 using ExpertBridge.Contract.Messages;
 using ExpertBridge.Core.Entities;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Entities.ModerationReports;
 using ExpertBridge.Core.Exceptions;
-using ExpertBridge.Core.Interfaces;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
 using ExpertBridge.Worker.Services;
@@ -19,14 +19,15 @@ namespace ExpertBridge.Worker.Consumers;
 public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappropriatePostMessage>
 {
     /// <summary>
-    ///     Database context for reading/updating posts and writing moderation reports.
+    ///     Database context for the legacy JobPosting branch.
     /// </summary>
     private readonly ExpertBridgeDbContext _dbContext;
 
     /// <summary>
     ///     Service that performs inappropriate language detection using the Groq provider.
     /// </summary>
-    private readonly NsfwContentDetectionService _detectionService;
+    private readonly IAiContentDetection _detectionService;
+    private readonly AuditedAiModerationHandler _audited;
 
     /// <summary>
     ///     Logger for emitting information, warning and error messages during the consume flow.
@@ -63,17 +64,19 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
     /// </param>
     /// <param name="publishEndpoint">The MassTransit publish endpoint for sending messages.</param>
     /// <param name="notifications">The notification facade used to send deletion/notification messages.</param>
+    /// <param name="audited">The revision-aware worker for regular posts.</param>
     /// <exception cref="ArgumentNullException">
     ///     Thrown by DI container or callers if any required dependency is missing
     ///     (dependency injection should prevent this).
     /// </exception>
     public InappropriatePostDetectionConsumer(
         ILogger<InappropriatePostDetectionConsumer> logger,
-        NsfwContentDetectionService detectionService,
+        IAiContentDetection detectionService,
         ExpertBridgeDbContext dbContext,
         IOptionsSnapshot<NsfwThresholds> thresholds,
         NotificationFacade notifications,
-        IPublishEndpoint publishEndpoint)
+        IPublishEndpoint publishEndpoint,
+        AuditedAiModerationHandler audited)
     {
         _logger = logger;
         _detectionService = detectionService;
@@ -81,6 +84,7 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
         _notifications = notifications;
         _thresholds = thresholds.Value;
         _publishEndpoint = publishEndpoint;
+        _audited = audited;
     }
 
     /// <summary>
@@ -94,6 +98,7 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
     /// </param>
     /// <returns>A <see cref="Task" /> representing the asynchronous consume operation.</returns>
     /// <remarks>
+    ///     Audited posts use <see cref="AuditedAiModerationHandler"/>. The inline effects below describe JobPosting only.
     ///     - The message's <c>Title</c> and <c>Content</c> are concatenated and sent to <see cref="_detectionService" />.
     ///     - If the service returns null, a <see cref="RemoteServiceCallFailedException" /> is thrown to indicate a failure
     ///     calling the remote detection service.
@@ -114,6 +119,13 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
     public async Task Consume(ConsumeContext<DetectInappropriatePostMessage> context)
     {
         var post = context.Message;
+        if (!post.IsJobPosting)
+        {
+            await _audited.HandleAsync(ContentDeletionTargetKind.Post, post.PostId, post.ModerationGeneration,
+                post.ModerationExpiresAt, context.CancellationToken);
+            return;
+        }
+
         _logger.LogInformation("Received message to detect inappropriate content for PostId={PostId}", post.PostId);
 
         var results = await _detectionService.DetectAsync($"{post.Title} {post.Content}");
@@ -125,20 +137,8 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
                 $"Error: Inappropriate language service returned null for post=${post.PostId}.");
         }
 
-        IRecommendableContent? existingPost;
-
-        if (post.IsJobPosting)
-        {
-            _logger.LogInformation("Looking up JobPosting with Id={PostId}", post.PostId);
-            existingPost = await _dbContext.JobPostings
-                .FirstOrDefaultAsync(p => p.Id == post.PostId, context.CancellationToken);
-        }
-        else
-        {
-            _logger.LogInformation("Looking up Post with Id={PostId}", post.PostId);
-            existingPost = await _dbContext.Posts
-                .FirstOrDefaultAsync(p => p.Id == post.PostId, context.CancellationToken);
-        }
+        var existingPost = await _dbContext.JobPostings
+            .FirstOrDefaultAsync(p => p.Id == post.PostId, context.CancellationToken);
 
         if (existingPost is null)
         {
@@ -149,13 +149,7 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
         var isAppropriate = true;
         var reason = "No issues.";
 
-        if (results.Insult > _thresholds.Insult
-            || results.SexualExplicit > _thresholds.SexualExplicit
-            || results.Toxicity > _thresholds.Toxicity
-            || results.SevereToxicity > _thresholds.SevereToxicity
-            || results.Threat > _thresholds.Threat
-            || results.IdentityAttack > _thresholds.IdentityAttack
-            || results.Obscene > _thresholds.Obscene)
+        if (AuditedAiModerationHandler.IsNegative(results, _thresholds))
         {
             isAppropriate = false;
             reason = "Your post does not follow our Community Guidelines.";
@@ -168,7 +162,7 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
 
         var report = new ModerationReport
         {
-            ContentType = post.IsJobPosting ? ContentTypes.JobPosting : ContentTypes.Post,
+            ContentType = ContentTypes.JobPosting,
             ReportedBy = ReportedBy.Ai,
             AuthorId = existingPost.AuthorId,
             ContentId = existingPost.Id,
@@ -192,7 +186,7 @@ public sealed class InappropriatePostDetectionConsumer : IConsumer<DetectInappro
 
         if (!isAppropriate)
         {
-            _dbContext.Remove(existingPost);
+            _dbContext.JobPostings.Remove(existingPost);
             _logger.LogInformation("PostId={PostId} removed from database due to inappropriate content.", post.PostId);
 
             await _notifications.NotifyPostDeletedAsync(existingPost, report);

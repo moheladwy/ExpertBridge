@@ -18,9 +18,13 @@ namespace ExpertBridge.Core.Entities.Users;
 public sealed class User : BaseModel, ISoftDeletable
 {
     /// <summary>
-    ///     Gets or sets the unique provider identifier from Firebase Authentication.
+    ///     Gets or sets a legacy provider identifier. Historical values are not proof of identity.
     /// </summary>
     public required string ProviderId { get; set; }
+
+    /// <summary>The verified issuer and subject, absent on unreconciled legacy accounts.</summary>
+    [JsonIgnore]
+    public FirebaseIdentityBinding? FirebaseIdentityBinding { get; init; }
 
     /// <summary>
     ///     Gets or sets the user's first name.

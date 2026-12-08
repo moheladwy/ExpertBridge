@@ -1,7 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using ExpertBridge.Contract.Queries;
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
@@ -14,14 +14,14 @@ namespace ExpertBridge.Admin.Components.SubModules;
 /// </summary>
 public partial class Post : ComponentBase
 {
-    private readonly ExpertBridgeDbContext _dbContext;
+    private readonly IDbContextFactory<ExpertBridgeDbContext> _dbFactory;
     private List<CommentResponse>? _comments;
     private bool _loadingComments;
     private bool _showComments;
 
-    public Post(ExpertBridgeDbContext dbContext)
+    public Post(IDbContextFactory<ExpertBridgeDbContext> dbFactory)
     {
-        _dbContext = dbContext;
+        _dbFactory = dbFactory;
     }
 
     /// <summary>
@@ -32,6 +32,7 @@ public partial class Post : ComponentBase
 
     private async Task ToggleCommentsAsync()
     {
+        _comments = null;
         _showComments = !_showComments;
 
         // Load comments if showing and not already loaded
@@ -53,11 +54,9 @@ public partial class Post : ComponentBase
 
         try
         {
-            _comments = await _dbContext.Comments
-                .IgnoreQueryFilters()
-                .FullyPopulatedCommentQuery(c => c.PostId == PostResponse.Id)
-                .SelectCommentResponseFromFullComment(null)
-                .ToListAsync();
+            var threadId = PostResponse.Id;
+            await using var db = await _dbFactory.CreateDbContextAsync();
+            _comments = await AdminPublicComments.ReadAsync(db, c => c.PostId == threadId);
         }
         catch
         {

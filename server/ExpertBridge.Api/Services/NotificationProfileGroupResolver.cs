@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Security.Claims;
+using ExpertBridge.Application.Helpers;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Notifications;
 using Microsoft.EntityFrameworkCore;
@@ -28,15 +29,8 @@ public sealed class NotificationProfileGroupResolver : INotificationProfileGroup
     {
         ArgumentNullException.ThrowIfNull(principal);
 
-        var email = principal.FindFirstValue(ClaimTypes.Email);
-        if (string.IsNullOrEmpty(email))
-        {
-            return Task.FromResult<string?>(null);
-        }
-
-        return _dbContext.Users
+        return AuthorizationHelper.UsersForPrincipal(_dbContext, principal)
             .AsNoTracking()
-            .Where(user => user.Email == email)
             .Select(user => user.Profile != null ? user.Profile.Id : null)
             .FirstOrDefaultAsync(cancellationToken);
     }

@@ -1,4 +1,5 @@
 @page "/moderation-reports"
+@attribute [Authorize(Policy = AdminModerationAccess.Policy)]
 @using ExpertBridge.Core.Entities.ModerationReports
 
 <PageTitle>Moderation Reports - ExpertBridge Admin</PageTitle>
@@ -62,7 +63,7 @@
 
             <RadzenStack Gap="0.5rem" Style="flex: 1; min-width: 200px;">
                 <RadzenLabel Text="Search"/>
-                <RadzenTextBox @bind-Value="@searchText" Placeholder="Search by ID, Author ID, or Reason..."
+                <RadzenTextBox @bind-Value="@searchText" Placeholder="Search by ID or Author ID..."
                                Style="width: 100%;" Change="@OnFilterChanged"/>
             </RadzenStack>
 
@@ -75,7 +76,11 @@
     </RadzenCard>
 
     <RadzenCard>
-        @if (isLoading)
+        @if (denied)
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Danger">Access denied.</RadzenAlert>
+        }
+        else if (isLoading)
         {
             <RadzenStack AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center" Gap="1rem"
                          Style="min-height: 300px;">
@@ -97,12 +102,9 @@
         }
         else
         {
-            <RadzenDataGrid @ref="grid" Data="@reports" TItem="ModerationReport"
-                            AllowFiltering="true" FilterMode="FilterMode.Advanced"
-                            AllowSorting="true" AllowPaging="true" PageSize="20"
-                            AllowColumnResize="true" ColumnWidth="150px"
-                            Density="Density.Compact"
-                            RowClick="@OnRowClick">
+            <RadzenDataGrid Data="@reports.Skip(pageIndex * PageSize).Take(PageSize)" TItem="ModerationReport"
+                            AllowFiltering="false" AllowSorting="false" AllowPaging="false" ColumnWidth="150px"
+                            Density="Density.Compact">
                 <Columns>
                     <RadzenDataGridColumn TItem="ModerationReport" Property="ContentType" Title="Content Type"
                                           Width="140px"
@@ -293,6 +295,11 @@
                     </RadzenDataGridColumn>
                 </Columns>
             </RadzenDataGrid>
+            <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem">
+                <RadzenButton Text="Previous page" Disabled="@(pageIndex == 0)" Click="@(() => ChangePageAsync(pageIndex - 1))"/>
+                <RadzenButton Text="Next page" Disabled="@((pageIndex + 1) * PageSize >= reports.Count)"
+                              Click="@(() => ChangePageAsync(pageIndex + 1))"/>
+            </RadzenStack>
         }
     </RadzenCard>
 </RadzenStack>

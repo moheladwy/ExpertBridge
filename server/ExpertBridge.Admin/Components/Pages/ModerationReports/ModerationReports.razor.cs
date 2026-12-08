@@ -1,14 +1,14 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.ModerationReports;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
-using Radzen.Blazor;
 
 namespace ExpertBridge.Admin.Components.Pages.ModerationReports;
 
@@ -20,7 +20,9 @@ public partial class ModerationReports : ComponentBase
 
     // Filter options
     private List<string> contentTypes = [];
-    private RadzenDataGrid<ModerationReport>? grid;
+    private int pageIndex;
+    private const int PageSize = 20;
+    private bool denied;
     private bool isLoading = true;
     private List<string> reportedByOptions = [];
     private List<ModerationReport> reports = [];
@@ -37,9 +39,11 @@ public partial class ModerationReports : ComponentBase
     private int totalCount;
     private int unresolvedCount;
 
-    [Inject] private ExpertBridgeDbContext DbContext { get; set; } = default!;
+    [Inject] private IDbContextFactory<ExpertBridgeDbContext> DbFactory { get; set; } = default!;
 
-    [Inject] private HybridCache Cache { get; set; } = default!;
+    [Inject] private AdminModerationAccess Access { get; set; } = default!;
+
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
 
     [Inject] private DialogService DialogService { get; set; } = default!;
 
@@ -88,13 +92,11 @@ public partial class ModerationReports : ComponentBase
 
         try
         {
-            allReports = await Cache.GetOrCreateAsync(
-                "admin:moderation-reports:all",
-                async cancel => await DbContext.ModerationReports
-                    .OrderByDescending(r => r.CreatedAt)
-                    .ToListAsync(cancel),
-                cancellationToken: default
-            );
+            if (!await CheckAccessAsync()) return;
+            await using var db = await DbFactory.CreateDbContextAsync();
+            allReports = await db.ModerationReports.AsNoTracking()
+                .OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync();
+            if (!await CheckAccessAsync()) return;
 
             UpdateStatistics();
             ApplyFilters();
@@ -159,44 +161,55 @@ public partial class ModerationReports : ComponentBase
             reports = reports.Where(r =>
                 (r.Id?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (r.ContentId?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (r.AuthorId?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (r.Reason?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false)
+                (r.AuthorId?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false)
             ).ToList();
         }
     }
 
-    private void OnFilterChanged()
+    private async Task<bool> CheckAccessAsync()
     {
+        var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+        denied = await Access.GetAuthorizedIdAsync(caller) is null;
+        if (!denied) return true;
+        allReports = [];
+        reports = [];
+        totalCount = resolvedCount = unresolvedCount = pageIndex = 0;
+        return false;
+    }
+
+    private async Task OnFilterChanged()
+    {
+        if (!await CheckAccessAsync()) return;
+        pageIndex = 0;
         ApplyFilters();
     }
 
-    private void ClearFilters()
+    private async Task ClearFilters()
     {
+        if (!await CheckAccessAsync()) return;
         selectedContentType = null;
         selectedResolutionStatus = null;
         selectedNegativeFilter = null;
         selectedReportedBy = null;
         searchText = string.Empty;
+        pageIndex = 0;
         ApplyFilters();
     }
 
-    private async Task RefreshData()
+    private Task RefreshData()
     {
-        // Invalidate cache and reload
-        await Cache.RemoveAsync("admin:moderation-reports:all");
-        await LoadReportsAsync();
-        ShowNotification(NotificationSeverity.Success, "Refreshed", "Moderation reports data has been refreshed");
+        pageIndex = 0;
+        return LoadReportsAsync();
     }
 
-    private void OpenDetailsDialog(ModerationReport report)
+    private async Task ChangePageAsync(int next)
     {
-        NavigationManager.NavigateTo($"/moderation-reports/{report.Id}");
+        if (await CheckAccessAsync() && next >= 0 && next * PageSize < reports.Count) pageIndex = next;
     }
 
-    private static void OnRowClick(DataGridRowMouseEventArgs<ModerationReport> args)
+    private async Task OpenDetailsDialog(ModerationReport report)
     {
-        // Optional: Open details dialog when clicking a row
-        // OpenDetailsDialog(args.Data);
+        if (await CheckAccessAsync()) NavigationManager.NavigateTo($"/moderation-reports/{report.Id}");
     }
 
     private static BadgeStyle GetContentTypeBadgeStyle(ContentTypes contentType)

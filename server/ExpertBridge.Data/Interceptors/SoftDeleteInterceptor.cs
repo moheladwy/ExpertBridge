@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -21,8 +22,7 @@ namespace ExpertBridge.Data.Interceptors;
 ///     - Referential integrity: Maintains foreign key relationships without cascade delete complications
 ///     - Temporal tracking: Records exact deletion timestamp for analytics and data lifecycle management
 ///     The interceptor is registered in the database configuration via the AddDatabase extension method in Extensions.cs.
-///     All entities implementing ISoftDeletable (User, Profile, Post, Comment, JobPosting, etc.) automatically benefit
-///     from this pattern.
+///     Post and Comment require an explicit audited deletion command rather than a tracked Remove.
 /// </remarks>
 public sealed class SoftDeleteInterceptor : SaveChangesInterceptor
 {
@@ -43,23 +43,7 @@ public sealed class SoftDeleteInterceptor : SaveChangesInterceptor
         DbContextEventData eventData,
         InterceptionResult<int> result)
     {
-        if (eventData?.Context is null)
-        {
-            return result;
-        }
-
-        foreach (var entry in eventData.Context.ChangeTracker.Entries())
-        {
-            if (entry is not { State: EntityState.Deleted, Entity: ISoftDeletable entity })
-            {
-                continue;
-            }
-
-            entry.State = EntityState.Modified;
-            entity.IsDeleted = true;
-            entity.DeletedAt = DateTime.UtcNow;
-        }
-
+        ConvertSoftDeletes(eventData.Context);
         return result;
     }
 
@@ -79,28 +63,32 @@ public sealed class SoftDeleteInterceptor : SaveChangesInterceptor
     ///     properties.
     ///     Non-soft-deletable entities are not affected and continue with normal hard delete behavior.
     /// </remarks>
-    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData,
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
-        if (eventData?.Context is null)
+        ConvertSoftDeletes(eventData.Context);
+        return ValueTask.FromResult(result);
+    }
+
+    private static void ConvertSoftDeletes(DbContext? context)
+    {
+        if (context is null) return;
+
+        var entries = context.ChangeTracker.Entries<ISoftDeletable>()
+            .Where(e => e.State == EntityState.Deleted).ToArray();
+        if (entries.Any(e => e.Entity is IContentWithDeletionAudit))
         {
-            return await base.SavingChangesAsync(eventData, result, cancellationToken);
+            throw new InvalidOperationException("Use an audited content deletion command for posts and comments.");
         }
 
-        foreach (var entry in eventData.Context.ChangeTracker.Entries())
+        var deletedAt = DateTime.UtcNow;
+        foreach (var entry in entries)
         {
-            if (entry is not { State: EntityState.Deleted, Entity: ISoftDeletable entity })
-            {
-                continue;
-            }
-
             entry.State = EntityState.Modified;
-            entity.IsDeleted = true;
-            entity.DeletedAt = DateTime.UtcNow;
+            entry.Entity.IsDeleted = true;
+            entry.Entity.DeletedAt = deletedAt;
         }
-
-        return result;
     }
 }

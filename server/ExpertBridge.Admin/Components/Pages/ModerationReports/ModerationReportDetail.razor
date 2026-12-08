@@ -1,4 +1,5 @@
 @page "/moderation-reports/{id}"
+@attribute [Authorize(Policy = AdminModerationAccess.Policy)]
 @using System.Globalization
 @using ExpertBridge.Core.Entities
 
@@ -54,6 +55,10 @@
             </RadzenStack>
         </RadzenCard>
     }
+    else if (_denied)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Danger">Access denied.</RadzenAlert>
+    }
     else if (_report == null)
     {
         <RadzenCard>
@@ -79,46 +84,19 @@
                             Flagged Content
                         </RadzenText>
 
-                        @if (_isLoadingContent)
+                        @if (_report.ContentType == ContentTypes.JobPosting && _jobPostingResponse is not null)
                         {
-                            <RadzenStack AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center"
-                                         Gap="1rem"
-                                         Style="min-height: 200px;">
-                                <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate"
-                                                           Size="ProgressBarCircularSize.Medium"/>
-                                <RadzenText TextStyle="TextStyle.Body2">Loading content...</RadzenText>
-                            </RadzenStack>
+                            <JobPost JobPostingResponse="@_jobPostingResponse" ShowCommentButton="false"/>
                         }
-                        else if (_contentNotFound)
+                        else if (_report.ContentType is ContentTypes.Post or ContentTypes.Comment)
                         {
-                            <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter">
-                                <RadzenText TextStyle="TextStyle.Body2">
-                                    Content not found. It may have been deleted.
-                                </RadzenText>
+                            <RadzenAlert AlertStyle="AlertStyle.Info">
+                                Post and comment previews are disabled. Use the deleted-content audit to review deletions.
                             </RadzenAlert>
                         }
                         else
                         {
-                            @if (_report.ContentType == ContentTypes.Post && _postResponse != null)
-                            {
-                                <Post PostResponse="@_postResponse"/>
-                            }
-                            else if (_report.ContentType == ContentTypes.Comment && _commentResponse != null)
-                            {
-                                <Comment CommentResponse="@_commentResponse"/>
-                            }
-                            else if (_report.ContentType == ContentTypes.JobPosting && _jobPostingResponse != null)
-                            {
-                                <JobPost JobPostingResponse="@_jobPostingResponse"/>
-                            }
-                            else
-                            {
-                                <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter">
-                                    <RadzenText TextStyle="TextStyle.Body2">
-                                        Content preview not available for @_report.ContentType type.
-                                    </RadzenText>
-                                </RadzenAlert>
-                            }
+                            <RadzenText>No content preview is available.</RadzenText>
                         }
                     </RadzenStack>
                 </RadzenCard>
@@ -167,7 +145,7 @@
                                              Text="@_report.ReportedBy.ToString()" Shade="Shade.Lighter"/>
                             </RadzenStack>
 
-                            @if (!string.IsNullOrWhiteSpace(_report.Reason))
+                            @if (_report.ContentType == ContentTypes.JobPosting && !string.IsNullOrWhiteSpace(_report.Reason))
                             {
                                 <RadzenStack Gap="0.5rem">
                                     <RadzenText TextStyle="TextStyle.Overline" class="rz-color-secondary">Reason
@@ -234,30 +212,27 @@
                                 Actions
                             </RadzenText>
 
-                            @if (!_report.IsResolved)
+                            @if (_report.ContentType == ContentTypes.JobPosting)
                             {
-                                <RadzenButton Icon="check_circle" ButtonStyle="ButtonStyle.Success"
-                                              Click="@(() => ToggleResolution())" Style="width: 100%;"
-                                              Text="Mark as Resolved"/>
+                                var expected = _report;
+                                <RadzenButton Disabled="@_updating" Click="@(() => UpdateJobReportAsync(expected, false))"
+                                              Text="@(expected.IsResolved ? "Mark as Unresolved" : "Mark as Resolved")"/>
+                                <RadzenButton Disabled="@_updating" Click="@(() => UpdateJobReportAsync(expected, true))"
+                                              Text="@(expected.IsNegative ? "Mark as Clean Content" : "Mark as Flagged Content")"/>
+                            }
+                            else if (_deleteCandidate is { } delete)
+                            {
+                                <RadzenButton Disabled="@_updating" Click="@(() => DeleteReportedContentAsync(delete))"
+                                              ButtonStyle="ButtonStyle.Danger" Text="Delete reported content"/>
+                            }
+                            else if (_restoreCandidate is { } candidate)
+                            {
+                                <RadzenButton Disabled="@_updating" Click="@(() => RestoreReportedContentAsync(candidate))"
+                                              Text="Restore audited content"/>
                             }
                             else
                             {
-                                <RadzenButton Icon="undo" ButtonStyle="ButtonStyle.Warning"
-                                              Click="@(() => ToggleResolution())" Style="width: 100%;"
-                                              Text="Mark as Unresolved"/>
-                            }
-
-                            @if (_report.IsNegative)
-                            {
-                                <RadzenButton Icon="check" ButtonStyle="ButtonStyle.Secondary"
-                                              Click="@(() => ToggleIsNegative())" Style="width: 100%;"
-                                              Text="Mark as Clean Content"/>
-                            }
-                            else
-                            {
-                                <RadzenButton Icon="flag" ButtonStyle="ButtonStyle.Danger"
-                                              Click="@(() => ToggleIsNegative())" Style="width: 100%;"
-                                              Text="Mark as Flagged Content"/>
+                                <RadzenText>No audited content action is available for this report.</RadzenText>
                             }
                         </RadzenStack>
                     </RadzenCard>

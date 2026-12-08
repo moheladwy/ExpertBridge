@@ -1,12 +1,11 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using ExpertBridge.Contract.Queries;
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
 
 namespace ExpertBridge.Admin.Components.Pages.MainContent;
@@ -24,9 +23,7 @@ public partial class Comments : ComponentBase
     // Search properties
     private string searchText = string.Empty;
 
-    [Inject] private ExpertBridgeDbContext DbContext { get; set; } = default!;
-
-    [Inject] private HybridCache Cache { get; set; } = default!;
+    [Inject] private IDbContextFactory<ExpertBridgeDbContext> DbFactory { get; set; } = default!;
 
     private int displayedCount
     {
@@ -50,16 +47,11 @@ public partial class Comments : ComponentBase
 
     private async Task LoadCommentsAsync()
     {
-        comments = await Cache.GetOrCreateAsync(
-            "admin:comments:all",
-            async cancel => await DbContext.Comments
-                .Where(c => !c.IsDeleted)
-                .FullyPopulatedCommentQuery()
-                .OrderByDescending(c => c.CreatedAt)
-                .SelectCommentResponseFromFullComment(null)
-                .ToListAsync(cancel),
-            cancellationToken: default
-        );
+        await using var db = await DbFactory.CreateDbContextAsync();
+        comments = (await AdminPublicComments.ReadAsync(db))
+            .OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id, StringComparer.Ordinal).ToList();
+        filteredComments = GetFilteredComments();
+        filteredCount = filteredComments.Count;
 
         count = comments.Count;
         UpdatePaged(0, pageSize);
@@ -74,8 +66,9 @@ public partial class Comments : ComponentBase
             .ToList();
     }
 
-    private void PageChanged(PagerEventArgs args)
+    private async Task PageChanged(PagerEventArgs args)
     {
+        await LoadCommentsAsync();
         UpdatePaged(args.Skip, args.Top);
     }
 
@@ -117,19 +110,15 @@ public partial class Comments : ComponentBase
                (comment.JobPostingId?.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ?? false);
     }
 
-    private void OnSearchChanged(string value)
+    private async Task OnSearchChanged(string value)
     {
         searchText = value;
-        filteredComments = GetFilteredComments();
-        filteredCount = filteredComments.Count;
-        UpdatePaged(0, pageSize);
+        await LoadCommentsAsync();
     }
 
-    private void ClearSearch()
+    private async Task ClearSearch()
     {
         searchText = string.Empty;
-        filteredComments = null;
-        filteredCount = 0;
-        UpdatePaged(0, pageSize);
+        await LoadCommentsAsync();
     }
 }

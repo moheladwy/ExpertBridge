@@ -13,9 +13,9 @@ namespace ExpertBridge.Contract.Requests.UpdateUserRequest;
 public sealed class UpdateUserRequest
 {
     /// <summary>
-    ///     Gets or sets the Firebase authentication provider ID.
+    ///     Optional legacy wire field. If present, it must agree with the signed bearer subject.
     /// </summary>
-    public required string ProviderId { get; set; }
+    public string? ProviderId { get; set; }
 
     /// <summary>
     ///     Gets or sets the user's first name.
@@ -38,7 +38,7 @@ public sealed class UpdateUserRequest
     public string? PhoneNumber { get; set; }
 
     /// <summary>
-    ///     Gets or sets a value indicating whether the user's email has been verified.
+    ///     Legacy wire field. Verification is derived from the validated bearer token instead.
     /// </summary>
     public bool IsEmailVerified { get; set; }
 

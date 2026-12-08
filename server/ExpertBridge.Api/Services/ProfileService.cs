@@ -163,8 +163,7 @@ public sealed partial class ProfileService
 
         _logger.LogInformation("Retrieving profile with ID: {ProfileId}", profileId);
 
-        var profile = await _dbContext.Profiles
-            .AsNoTracking()
+        var profile = await _dbContext.PublicProfiles()
             .Include(p => p.User)
             .Where(p => p.Id == profileId)
             .FirstOrDefaultAsync(cancellationToken);
@@ -196,14 +195,15 @@ public sealed partial class ProfileService
 
         var skills = await GetProfileSkillsByProfileIdAsync(profile.Id, cancellationToken);
 
-        // Aggregate in SQL instead of transferring one value per vote. Reputation still includes replies,
-        // while CommentCount matches the top-level history shown on the profile.
+        // Public counts match history. Keep vote/reputation aggregates on their existing basis.
+        var publicPosts = _dbContext.PublicPosts();
+        var publicComments = _dbContext.PublicComments();
         var summary = await _dbContext.Profiles
             .Where(p => p.Id == profile.Id)
             .Select(p => new
             {
-                PostCount = p.Posts.Count,
-                CommentCount = p.Comments.Count(c => c.ParentCommentId == null),
+                PostCount = publicPosts.Count(post => post.AuthorId == p.Id),
+                CommentCount = publicComments.Count(c => c.AuthorId == p.Id && c.ParentCommentId == null),
                 PostsUpvotes = _dbContext.PostVotes.Count(v => v.Post.AuthorId == p.Id && v.IsUpvote),
                 PostsDownvotes = _dbContext.PostVotes.Count(v => v.Post.AuthorId == p.Id && !v.IsUpvote),
                 CommentsUpvotes = _dbContext.CommentVotes.Count(v => v.Comment.AuthorId == p.Id && v.IsUpvote),

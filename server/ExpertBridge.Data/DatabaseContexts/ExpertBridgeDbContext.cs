@@ -7,6 +7,7 @@ using ExpertBridge.Core.Entities.Badges;
 using ExpertBridge.Core.Entities.Chats;
 using ExpertBridge.Core.Entities.Comments;
 using ExpertBridge.Core.Entities.CommentVotes;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobCategories;
 using ExpertBridge.Core.Entities.JobOffers;
@@ -20,6 +21,7 @@ using ExpertBridge.Core.Entities.ManyToManyRelationships.PostTags;
 using ExpertBridge.Core.Entities.ManyToManyRelationships.ProfileBadges;
 using ExpertBridge.Core.Entities.ManyToManyRelationships.ProfileSkills;
 using ExpertBridge.Core.Entities.ManyToManyRelationships.UserInterests;
+using ExpertBridge.Core.Entities.Media;
 using ExpertBridge.Core.Entities.Media.ChatMedia;
 using ExpertBridge.Core.Entities.Media.CommentMedia;
 using ExpertBridge.Core.Entities.Media.JobPostingMedia;
@@ -129,6 +131,18 @@ public sealed class ExpertBridgeDbContext : DbContext
     ///     Gets or sets the DbSet for Comment entities representing threaded discussions on posts and job postings.
     /// </summary>
     public DbSet<Comment> Comments { get; set; }
+
+    /// <summary>Append-only deletion and restoration history for posts and comments.</summary>
+    public DbSet<ContentDeletionAuditEvent> ContentDeletionAuditEvents { get; set; }
+
+    /// <summary>Internal attachment snapshots, separate from audit history.</summary>
+    public DbSet<ContentDeletionMediaManifest> ContentDeletionMediaManifests { get; set; }
+
+    /// <summary>Committed moderation notification intents.</summary>
+    public DbSet<ModerationTransitionIntent> ModerationTransitionIntents { get; set; }
+
+    /// <summary>Durable materialization and realtime-delivery state for moderation notices.</summary>
+    public DbSet<ModerationNotificationDelivery> ModerationNotificationDeliveries { get; set; }
 
     /// <summary>
     ///     Gets or sets the DbSet for PostVote entities representing upvotes and downvotes on posts.
@@ -253,11 +267,19 @@ public sealed class ExpertBridgeDbContext : DbContext
     /// </summary>
     public DbSet<MediaGrant> MediaGrants { get; set; }
 
+    /// <summary>Durable S3 purge reservations and terminal key tombstones.</summary>
+    public DbSet<MediaPurgeReservation> MediaPurgeReservations { get; set; }
+
     /// <summary>
     ///     Gets or sets the DbSet for ModerationReport entities representing content moderation reports with AI-assisted
     ///     review using Groq API.
     /// </summary>
     public DbSet<ModerationReport> ModerationReports { get; set; }
+
+    /// <summary>AI decisions and clean follow-up intents keyed by the exact reviewed revision.</summary>
+    public DbSet<AiModerationDecisionRecord> AiModerationDecisions => Set<AiModerationDecisionRecord>();
+
+    public DbSet<PostEnrichmentWork> PostEnrichmentWork => Set<PostEnrichmentWork>();
 
     /// <summary>
     ///     Gets or sets the DbSet for Notification entities representing real-time notifications delivered via SignalR to
@@ -294,6 +316,8 @@ public sealed class ExpertBridgeDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.HasPostgresExtension("vector");
+        modelBuilder.HasDbFunction(() => PublicContentQueries.HasPublicCommentAncestry(null!, null, null))
+            .HasName("has_public_comment_ancestry").HasSchema("public");
 
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
@@ -310,6 +334,7 @@ public sealed class ExpertBridgeDbContext : DbContext
         modelBuilder.ApplyConfiguration(new TagEntityConfiguration());
         modelBuilder.ApplyConfiguration(new JobEntityConfiguration());
         modelBuilder.ApplyConfiguration(new UserEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FirebaseIdentityBindingConfiguration());
         modelBuilder.ApplyConfiguration(new PostEntityConfiguration());
         modelBuilder.ApplyConfiguration(new AreaEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ChatEntityConfiguration());
@@ -318,6 +343,13 @@ public sealed class ExpertBridgeDbContext : DbContext
         modelBuilder.ApplyConfiguration(new PostTagEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ProfileEntityConfiguration());
         modelBuilder.ApplyConfiguration(new CommentEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ContentDeletionAuditConfiguration());
+        modelBuilder.ApplyConfiguration(new AiModerationDecisionRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new PostEnrichmentWorkConfiguration());
+        var transitionRecords = new ModerationTransitionRecordsConfiguration();
+        modelBuilder.ApplyConfiguration<ContentDeletionMediaManifest>(transitionRecords);
+        modelBuilder.ApplyConfiguration<ModerationTransitionIntent>(transitionRecords);
+        modelBuilder.ApplyConfiguration(new ModerationNotificationDeliveryConfiguration());
         modelBuilder.ApplyConfiguration(new MessageEntityConfiguration());
         modelBuilder.ApplyConfiguration(new JobOfferEntityConfiguration());
         modelBuilder.ApplyConfiguration(new PostVoteEntityConfiguration());

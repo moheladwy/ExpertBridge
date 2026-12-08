@@ -7,7 +7,7 @@ namespace ExpertBridge.Tests.Unit.Contract.Validation;
 ///     Unit tests for UpdateUserRequestValidator using FluentValidation.TestHelper.
 /// </summary>
 /// <remarks>
-///     Tests cover: required ProviderId and Email, optional FirstName, LastName, PhoneNumber with E.164 format validation.
+///     Tests cover required Email, optional legacy ProviderId, FirstName, LastName and E.164 phone numbers.
 /// </remarks>
 public sealed class UpdateUserRequestValidatorTests
 {
@@ -113,17 +113,16 @@ public sealed class UpdateUserRequestValidatorTests
     #region ProviderId Validation Tests
 
     [Fact]
-    public async Task Should_Fail_When_ProviderId_Is_Null()
+    public async Task Should_Accept_When_Legacy_ProviderId_Is_Omitted()
     {
         // Arrange
-        var request = new UpdateUserRequest { ProviderId = null!, Email = "test@example.com" };
+        var request = new UpdateUserRequest { Email = "test@example.com" };
 
         // Act
         var result = await _validator.TestValidateAsync(request);
 
         // Assert
-        result.ShouldHaveValidationErrorFor(x => x.ProviderId)
-            .WithErrorMessage("Provider ID cannot be null");
+        result.ShouldNotHaveValidationErrorFor(x => x.ProviderId);
     }
 
     [Fact]

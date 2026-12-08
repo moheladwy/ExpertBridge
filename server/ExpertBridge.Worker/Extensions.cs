@@ -65,7 +65,10 @@ internal static class Extensions
             options.StartDelay = TimeSpan.FromSeconds(30);
         });
 
-        services.ConfigureOptions<S3CleaningPeriodicWorkerSetup>();
+        if (S3CleaningPeriodicWorker.IsEnabled(configuration))
+        {
+            services.ConfigureOptions<S3CleaningPeriodicWorkerSetup>();
+        }
         services.ConfigureOptions<PostsModerationPeriodicWorkerSetup>();
         services.ConfigureOptions<JobPostsModerationPeriodicWorkerSetup>();
         services.ConfigureOptions<CommentsModerationPeriodicWorkerSetup>();

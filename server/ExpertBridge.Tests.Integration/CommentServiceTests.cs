@@ -14,6 +14,7 @@ using ExpertBridge.Core.Entities.Media.CommentMedia;
 using ExpertBridge.Core.Entities.Posts;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
+using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -83,9 +84,9 @@ public sealed class CommentServiceTests
         var s = await SeedThreadAsync(roots: 2, repliesPerRoot: 2);
         await using (var db = _db.CreateContext())
         {
-            var reply = await db.Comments.SingleAsync(c => c.Id == s.Id("r0-1"));
-            db.Comments.Remove(reply); // soft delete: its nested reply must disappear too
-            await db.SaveChangesAsync();
+            // Seed a legacy hidden reply to exercise ancestry without invoking the audited write command.
+            (await db.Comments.Where(c => c.Id == s.Id("r0-1"))
+                .ExecuteUpdateAsync(set => set.SetProperty(c => c.IsDeleted, true))).ShouldBe(1);
         }
 
         // Act
@@ -205,6 +206,95 @@ public sealed class CommentServiceTests
         reply.Upvotes.ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData("deleted-parent")]
+    [InlineData("deleted-parent-user")]
+    [InlineData("banned-parent-profile")]
+    [InlineData("banned-parent-user")]
+    [InlineData("deleted-target-author")]
+    [InlineData("cross-thread")]
+    [InlineData("cycle")]
+    public async Task PublicCommentReads_HideInvalidBranchesAndKeepVisibleSiblings(string invalidity)
+    {
+        var s = await SeedThreadAsync(roots: 1, repliesPerRoot: 2);
+        var parent = s.Id("r0-1");
+        var child = s.Id("r0-1-0");
+        var other = await SeedThreadAsync(roots: 1, repliesPerRoot: 0);
+        await using (var write = _db.CreateContext())
+        {
+            var alternateProfile = s.Id("voter1");
+            var alternateUser = s.Id("u-voter1");
+            switch (invalidity)
+            {
+                case "deleted-parent":
+                    await write.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(set => set.SetProperty(c => c.IsDeleted, true));
+                    break;
+                case "deleted-parent-user":
+                case "banned-parent-profile":
+                case "banned-parent-user":
+                    await write.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(set => set.SetProperty(c => c.AuthorId, alternateProfile));
+                    if (invalidity == "deleted-parent-user")
+                        await write.Users.Where(u => u.Id == alternateUser).ExecuteUpdateAsync(set => set.SetProperty(u => u.IsDeleted, true));
+                    else if (invalidity == "banned-parent-user")
+                        await write.Users.Where(u => u.Id == alternateUser).ExecuteUpdateAsync(set => set.SetProperty(u => u.IsBanned, true));
+                    else
+                        await write.Profiles.Where(p => p.Id == alternateProfile).ExecuteUpdateAsync(set => set.SetProperty(p => p.IsBanned, true));
+                    break;
+                case "deleted-target-author":
+                    await write.Comments.Where(c => c.Id == child).ExecuteUpdateAsync(set => set.SetProperty(c => c.AuthorId, alternateProfile));
+                    await write.Profiles.Where(p => p.Id == alternateProfile).ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, true));
+                    break;
+                case "cross-thread":
+                    await write.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(set => set.SetProperty(c => c.ParentCommentId, other.Id("r0")));
+                    break;
+                case "cycle":
+                    await write.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(set => set.SetProperty(c => c.ParentCommentId, child));
+                    break;
+            }
+        }
+
+        await using var read = _db.CreateContext();
+        var service = CreateService(read);
+        var visible = await service.GetCommentsByPostAsync(s.PostId, s.CallerId);
+        var sibling = visible.Single().Replies.Single(c => c.Id == s.Id("r0-0"));
+        sibling.IsDownvoted.ShouldBeTrue();
+        sibling.Medias.Count.ShouldBe(1);
+        (await service.GetCommentAsync(child, s.CallerId)).ShouldBeNull();
+        if (invalidity != "deleted-target-author")
+        {
+            visible.Single().Replies.Select(c => c.Id).ShouldBe([s.Id("r0-0")]);
+            (await service.GetCommentAsync(parent, s.CallerId)).ShouldBeNull();
+            var direct = await service.GetCommentAsync(s.Id("r0"), s.CallerId);
+            direct!.Replies.Select(c => c.Id).ShouldBe([s.Id("r0-0")]);
+            var legacy = await service.GetCommentsByProfileAsync(s.AuthorId, s.CallerId);
+            legacy.Single().Replies.Select(c => c.Id).ShouldBe([s.Id("r0-0")]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublicCommentReads_HideThreadsOwnedByInactiveAuthors(bool onJobPosting)
+    {
+        var s = await SeedThreadAsync(roots: 1, repliesPerRoot: 0, onJobPosting);
+        await using (var write = _db.CreateContext())
+        {
+            await write.Comments.Where(c => c.Id == s.Id("r0"))
+                .ExecuteUpdateAsync(set => set.SetProperty(c => c.AuthorId, s.CallerId));
+            await write.Users.Where(u => u.Id == s.Id("u-author"))
+                .ExecuteUpdateAsync(set => set.SetProperty(u => u.IsDeleted, true));
+        }
+
+        await using var read = _db.CreateContext();
+        var service = CreateService(read);
+        (await service.GetCommentAsync(s.Id("r0"), s.CallerId)).ShouldBeNull();
+        (await service.GetCommentsByProfileAsync(s.CallerId, s.CallerId)).ShouldBeEmpty();
+        var getThread = () => onJobPosting
+            ? service.GetCommentsByJobAsync(s.JobPostingId!, s.CallerId)
+            : service.GetCommentsByPostAsync(s.PostId, s.CallerId);
+        await getThread.ShouldThrowAsync<PostNotFoundException>();
+    }
+
     /// <summary>A reply must target the same post as its parent; otherwise it is rejected and nothing is saved.</summary>
     [Fact]
     public async Task CreateCommentAsync_ShouldRejectReplyOnDifferentPostThanParent()
@@ -291,18 +381,195 @@ public sealed class CommentServiceTests
         postIds.ShouldBe([s.PostId]);
     }
 
-    private static CommentService CreateService(ExpertBridgeDbContext db)
+    [Theory]
+    [InlineData("create", false, "thread")]
+    [InlineData("create", true, "thread")]
+    [InlineData("create", false, "ancestor")]
+    [InlineData("create", true, "parent")]
+    [InlineData("edit", false, "ancestor")]
+    [InlineData("edit", true, "thread")]
+    [InlineData("vote", false, "author")]
+    [InlineData("vote", true, "ancestor")]
+    public async Task VisibilityMutationRejectsUnavailableCommentGraph(string action, bool onJob, string hidden)
     {
-        // The read paths and the reply-ownership check only use the DbContext and the request validator.
+        var s = await SeedThreadAsync(roots: 1, repliesPerRoot: 1, onJobPosting: onJob);
+        var reply = s.Id("r0-0-0");
+        if (hidden == "ancestor")
+            await HideRootAsync(s.Id("r0"));
+        await using (var seed = _db.CreateContext())
+        {
+            if (hidden == "thread" || hidden == "parent")
+            {
+                var entityId = hidden == "thread" ? (onJob ? s.JobPostingId : s.PostId) : s.Id("r0-0-0");
+                if (hidden == "parent")
+                    (await seed.Comments.Where(c => c.Id == entityId).ExecuteUpdateAsync(u => u.SetProperty(c => c.AuthorId, s.CallerId))).ShouldBe(1);
+                else
+                {
+                    var changed = onJob ? await seed.JobPostings.Where(j => j.Id == entityId).ExecuteUpdateAsync(u => u.SetProperty(j => j.AuthorId, s.CallerId))
+                        : await seed.Posts.Where(p => p.Id == entityId).ExecuteUpdateAsync(u => u.SetProperty(p => p.AuthorId, s.CallerId));
+                    changed.ShouldBe(1);
+                }
+                (await seed.Profiles.Where(p => p.Id == s.CallerId).ExecuteUpdateAsync(u => u.SetProperty(p => p.IsBanned, true))).ShouldBe(1);
+            }
+            if (hidden == "author")
+                (await seed.Users.Where(u => u.Id == $"{s.Prefix}-u-author").ExecuteUpdateAsync(u => u.SetProperty(p => p.IsBanned, true))).ShouldBe(1);
+        }
+        await using var db = _db.CreateContext();
+        var service = CreateService(db);
+        var actor = await db.Profiles.SingleAsync(p => p.Id == (action == "vote" ? s.CallerId : s.AuthorId));
+        if (action == "create")
+        {
+            Func<Task> create = () => service.CreateCommentAsync(new CreateCommentRequest
+            {
+                Content = "New reply", PostId = onJob ? null : s.PostId, JobPostingId = s.JobPostingId,
+                ParentCommentId = hidden == "thread" ? null : reply
+            }, actor);
+            if (hidden == "thread") await create.ShouldThrowAsync<PostNotFoundException>();
+            else await create.ShouldThrowAsync<CommentNotFoundException>();
+        }
+        else if (action == "edit")
+            await Should.ThrowAsync<CommentNotFoundException>(() => service.EditCommentAsync(reply, new() { Content = "Edited" }, actor));
+        else
+            await Should.ThrowAsync<CommentNotFoundException>(() => service.VoteCommentAsync(reply, actor, false));
+
+        await using var verify = _db.CreateContext();
+        (await verify.Comments.CountAsync(c => onJob ? c.JobPostingId == s.JobPostingId : c.PostId == s.PostId))
+            .ShouldBe(hidden == "ancestor" ? 2 : 3);
+        (await verify.Comments.Where(c => c.Id == reply).Select(c => c.Content).SingleAsync()).ShouldBe(reply);
+        (await verify.CommentVotes.AnyAsync(v => v.CommentId == reply && v.ProfileId == s.CallerId && !v.IsUpvote)).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VisibilityMutationResponseKeepsOnlyPublicReplies(bool edit)
+    {
+        var s = await SeedThreadAsync(roots: 1, repliesPerRoot: 2);
+        await using var db = _db.CreateContext();
+        var root = s.Id("r0");
+        (await db.Comments.Where(c => c.Id == s.Id("r0-1"))
+            .ExecuteUpdateAsync(u => u.SetProperty(c => c.AuthorId, $"{s.Prefix}-voter1"))).ShouldBe(1);
+        (await db.Profiles.Where(p => p.Id == $"{s.Prefix}-voter1")
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.IsBanned, true))).ShouldBe(1);
+        var actor = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == (edit ? s.AuthorId : s.CallerId));
+        var service = CreateService(db);
+        var result = edit ? await service.EditCommentAsync(root, new() { Content = root }, actor)
+            : await service.VoteCommentAsync(root, actor, false);
+        result.ShouldNotBeNull().Replies.Select(c => c.Id).ShouldBe([s.Id("r0-0")]);
+        result.IsDownvoted.ShouldBeFalse();
+        result.Downvotes.ShouldBe(edit ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task VisibilityMutationDoesNotSaveVoteWhenAncestorHideCommitsAfterLookup()
+    {
+        var seed = await SeedThreadAsync(roots: 1, repliesPerRoot: 1);
+        var target = seed.Id("r0-0-0");
+        var barrier = new CommentLookupBarrier();
+        var options = new DbContextOptionsBuilder<ExpertBridgeDbContext>()
+            .UseNpgsql(_db.ConnectionString, o => o.UseVector().EnableRetryOnFailure())
+            .AddInterceptors(barrier).Options;
+        await using var db = new ExpertBridgeDbContext(options);
+        var actor = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == seed.CallerId);
+        var vote = CreateService(db).VoteCommentAsync(target, actor, false);
+        try
+        {
+            await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await HideRootAsync(seed.Id("r0"));
+        }
+        finally { barrier.Release.TrySetResult(); }
+
+        await Should.ThrowAsync<CommentNotFoundException>(() => vote);
+        await using var verify = _db.CreateContext();
+        (await verify.CommentVotes.AnyAsync(v => v.CommentId == target && v.ProfileId == actor.Id && !v.IsUpvote))
+            .ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("edit")]
+    [InlineData("vote")]
+    public async Task VisibilityMutationResponseDoesNotReturnBodyWhenAncestorHidesAfterCommit(string action)
+    {
+        var seed = await SeedThreadAsync(roots: 1, repliesPerRoot: 1);
+        var target = seed.Id("r0-0-0");
+        var commit = new HideAfterMutationCommit(() => HideRootAsync(seed.Id("r0")));
+        var options = new DbContextOptionsBuilder<ExpertBridgeDbContext>()
+            .UseNpgsql(_db.ConnectionString, o => o.UseVector().EnableRetryOnFailure())
+            .AddInterceptors(commit).Options;
+        await using var db = new ExpertBridgeDbContext(options);
+        var actor = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == (action == "edit" ? seed.AuthorId : seed.CallerId));
+        var publisher = BrokerProxy.Create<MassTransit.IPublishEndpoint>();
+        var service = CreateService(db, publisher);
+        if (action == "create")
+        {
+            await Should.ThrowAsync<CommentNotFoundException>(() => service.CreateCommentAsync(new CreateCommentRequest
+            {
+                Content = "Public at commit", PostId = seed.PostId, ParentCommentId = target
+            }, actor));
+            ((BrokerProxy)(object)publisher).Published.OfType<ExpertBridge.Contract.Messages.SendNotificationsRequestMessage>().ShouldBeEmpty();
+        }
+        else if (action == "edit")
+            (await service.EditCommentAsync(target, new() { Content = "Public at commit" }, actor)).ShouldBeNull();
+        else
+            await Should.ThrowAsync<CommentNotFoundException>(() => service.VoteCommentAsync(target, actor, false));
+
+        commit.Applied.ShouldBeTrue();
+        await using var verify = _db.CreateContext();
+        (await verify.PublicComments().AnyAsync(c => c.Id == target)).ShouldBeFalse();
+        if (action == "create")
+            (await verify.Comments.AnyAsync(c => c.ParentCommentId == target && c.AuthorId == actor.Id && c.Content == "Public at commit")).ShouldBeTrue();
+        else if (action == "edit")
+            (await verify.Comments.Where(c => c.Id == target).Select(c => c.Content).SingleAsync()).ShouldBe("Public at commit");
+        else
+            (await verify.CommentVotes.AnyAsync(v => v.CommentId == target && v.ProfileId == actor.Id)).ShouldBeFalse();
+    }
+
+    private sealed class HideAfterMutationCommit(Func<Task> hide) : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        internal bool Applied { get; private set; }
+        public override async Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction,
+            Microsoft.EntityFrameworkCore.Diagnostics.TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (Applied) return;
+            Applied = true;
+            await hide();
+        }
+    }
+
+    private sealed class CommentLookupBarrier : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<System.Data.Common.DbDataReader> ReaderExecutedAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData,
+            System.Data.Common.DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("FROM \"Comments\"", StringComparison.Ordinal) && Entered.TrySetResult())
+                await Release.Task.WaitAsync(cancellationToken);
+            return result;
+        }
+    }
+
+    private async Task HideRootAsync(string id)
+    {
+        await using var db = _db.CreateContext();
+        (await db.Comments.Where(c => c.Id == id).ExecuteUpdateAsync(u => u.SetProperty(c => c.IsDeleted, true))).ShouldBe(1);
+    }
+
+    private static CommentService CreateService(ExpertBridgeDbContext db, MassTransit.IPublishEndpoint? publisher = null)
+    {
+        publisher ??= BrokerProxy.Create<MassTransit.IPublishEndpoint>();
         return new CommentService(
             db,
             null!,
-            null!,
-            null!,
+            new ExpertBridge.Notifications.NotificationFacade(publisher),
+            new ExpertBridge.Application.Services.TaggingService(db, publisher),
             NullLogger<CommentService>.Instance,
-            null!,
+            publisher,
             new CreateCommentRequestValidator(),
-            null!);
+            new ExpertBridge.Contract.Requests.EditComment.EditCommentRequestValidator());
     }
 
     private static AuthorizationHelper Helper(ExpertBridgeDbContext db, string email)

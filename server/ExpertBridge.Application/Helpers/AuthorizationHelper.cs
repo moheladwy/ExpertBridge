@@ -76,11 +76,9 @@ public sealed class AuthorizationHelper
     /// </returns>
     public async Task<User?> GetCurrentUserAsync()
     {
-        var email = _httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.Email);
-
-        var user = await _dbContext.Users
+        var user = await UsersForPrincipal(_dbContext, _httpContextAccessor.HttpContext?.User)
             .Include(u => u.Profile)
-            .FirstOrDefaultAsync(u => u.Email == email);
+            .FirstOrDefaultAsync();
         return user;
     }
 
@@ -97,12 +95,43 @@ public sealed class AuthorizationHelper
     /// </remarks>
     public async Task<string?> GetCurrentUserProfileIdAsync()
     {
-        var email = _httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.Email);
-
-        return await _dbContext.Users
+        return await UsersForPrincipal(_dbContext, _httpContextAccessor.HttpContext?.User)
             .AsNoTracking()
-            .Where(u => u.Email == email)
             .Select(u => u.Profile != null ? u.Profile.Id : null)
             .FirstOrDefaultAsync();
+    }
+
+    /// <summary>Looks up only the exact validated pair. Never falls back to email or a legacy provider ID.</summary>
+    public static IQueryable<User> UsersBoundTo(ExpertBridgeDbContext db, VerifiedFirebaseIdentity identity) =>
+        db.Users.Where(u => u.FirebaseIdentityBinding != null &&
+            u.FirebaseIdentityBinding.Issuer == identity.FirebaseIssuer &&
+            u.FirebaseIdentityBinding.Subject == identity.FirebaseSubject);
+
+    /// <summary>Resolves ordinary profile access, keeping email-only compatibility only for unbound legacy users.</summary>
+    public static IQueryable<User> UsersForPrincipal(ExpertBridgeDbContext db, ClaimsPrincipal? principal)
+    {
+        if (principal?.Identity?.IsAuthenticated != true)
+        {
+            return db.Users.Where(_ => false);
+        }
+
+        var identity = VerifiedFirebaseIdentity.FromPrincipal(principal);
+        if (identity == null)
+        {
+            var email = principal.FindFirstValue(ClaimTypes.Email);
+            return db.Users.Where(u => u.FirebaseIdentityBinding == null && u.Email == email);
+        }
+
+        var boundUsers = UsersBoundTo(db, identity);
+        if (!identity.IsEmailVerified || string.IsNullOrEmpty(identity.FirebaseEmail))
+        {
+            return boundUsers;
+        }
+
+        return db.Users.Where(u => (u.FirebaseIdentityBinding != null &&
+                    u.FirebaseIdentityBinding.Issuer == identity.FirebaseIssuer &&
+                    u.FirebaseIdentityBinding.Subject == identity.FirebaseSubject) ||
+                (u.FirebaseIdentityBinding == null && u.Email == identity.FirebaseEmail))
+            .OrderByDescending(u => u.FirebaseIdentityBinding != null);
     }
 }

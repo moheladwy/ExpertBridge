@@ -1,273 +1,132 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Security.Claims;
 using ExpertBridge.Core.Entities;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Entities.ModerationReports;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.EntityFrameworkCore;
 
 namespace ExpertBridge.Admin.Services;
 
-/// <summary>
-///     Provides domain-level operations for moderation reports such as reporting content,
-///     deleting reports, and restoring content that was previously soft-deleted as part of a moderation action.
-/// </summary>
-/// <remarks>
-///     This service uses <see cref="ExpertBridgeDbContext" /> to persist changes. Some operations use
-///     EF Core's <c>ExecuteUpdateAsync</c> for bulk/inline updates which do not load full entity instances into memory.
-/// </remarks>
-public sealed class ModerationReportService
+// Post/Comment reads only; their report writes belong exclusively to the audited moderation command.
+internal sealed class ModerationReportService(AdminModerationAccess access, IDbContextFactory<ExpertBridgeDbContext> factory,
+    AdminRestoreReadiness readiness)
 {
-    /// <summary>
-    ///     Represents the database context used to interact with the database in the moderation report service.
-    ///     This instance facilitates operations like adding, removing, or updating moderation reports
-    ///     and saving changes to the database.
-    /// </summary>
-    private readonly ExpertBridgeDbContext _dbContext;
-
-    /// <summary>
-    ///     Represents the logging instance used to log informational, warning, and error messages
-    ///     related to operations performed by the ModerationReportService.
-    ///     This logger helps in tracking and debugging activities such as reporting content,
-    ///     deleting reports, and restoring content.
-    /// </summary>
-    private readonly ILogger<ModerationReportService> _logger;
-
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="ModerationReportService" /> class.
-    /// </summary>
-    /// <param name="logger">The logger used to record informational and error messages.</param>
-    /// <param name="dbContext">The application's database context used for persistence operations.</param>
-    /// <exception cref="ArgumentNullException">
-    ///     Thrown when <paramref name="logger" /> or <paramref name="dbContext" /> is
-    ///     <c>null</c>.
-    /// </exception>
-    public ModerationReportService(ILogger<ModerationReportService> logger, ExpertBridgeDbContext dbContext)
+    internal async Task<AdminReportDeleteCandidate?> ReadDeleteCandidateAsync(ClaimsPrincipal caller, string reportId,
+        CancellationToken ct = default)
     {
-        _logger = logger;
-        _dbContext = dbContext;
+        if (await access.GetAuthorizedIdAsync(caller, ct) is null || !readiness.IsManualDeleteEnabled ||
+            !AdminDeletedContent.IsValidId(reportId)) return null;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // Use the effective public visibility queries (including author, thread and ancestor availability).
+        // Never load bodies or attachments here, even when the candidate is currently visible.
+        var report = db.Database.SqlQuery<PendingReport>($"""
+            SELECT "Id" AS "ReportId", "ContentType", "ContentId", "AuthorId", xmin::text AS "Revision"
+            FROM "ModerationReports" WHERE "Id" = {reportId} AND NOT "IsDeleted" AND NOT "IsResolved"
+            """);
+        var posts = from r in report
+            where r.ContentType == ContentTypes.Post.ToString()
+            join p in db.PublicPosts() on new { r.ContentId, r.AuthorId } equals new { ContentId = p.Id, p.AuthorId }
+            select new { TargetKind = (int)ContentDeletionTargetKind.Post, TargetId = p.Id,
+                Generation = p.ModerationGeneration, r.ReportId, r.Revision };
+        var comments = from r in report
+            where r.ContentType == ContentTypes.Comment.ToString()
+            join c in db.PublicComments() on new { r.ContentId, r.AuthorId } equals new { ContentId = c.Id, c.AuthorId }
+            select new { TargetKind = (int)ContentDeletionTargetKind.Comment, TargetId = c.Id,
+                Generation = c.ModerationGeneration, r.ReportId, r.Revision };
+        return await posts.Concat(comments).Select(r => new AdminReportDeleteCandidate(r.TargetKind, r.TargetId,
+            r.Generation, r.ReportId, r.Revision)).SingleOrDefaultAsync(ct);
     }
 
-    /// <summary>
-    ///     Persists a new moderation report to the database.
-    /// </summary>
-    /// <param name="report">The <see cref="ModerationReport" /> instance representing the report to store.</param>
-    /// <returns>A task that completes when the report has been saved.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="report" /> is <c>null</c>.</exception>
-    /// <exception cref="DbUpdateException">An error is encountered while saving to the database.</exception>
-    /// <exception cref="DbUpdateConcurrencyException">A concurrency violation is encountered while saving to the database.</exception>
-    /// <exception cref="OperationCanceledException">
-    ///     If the operation is canceled (for example via a cancellation token passed
-    ///     deeper into EF Core APIs).
-    /// </exception>
-    /// <remarks>
-    ///     This method adds the provided <paramref name="report" /> entity and calls <c>SaveChangesAsync</c>.
-    ///     Logging occurs before and after the database save to assist with diagnostics.
-    /// </remarks>
-    public async Task ReportContent(ModerationReport report)
+    internal async Task<AdminReportRestoreCandidate?> ReadRestoreCandidateAsync(ClaimsPrincipal caller, string reportId,
+        CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(report);
-        _logger.LogInformation("Reporting {ContentType} {ContentId} for {Reason}",
-            report.ContentType, report.ContentId, report.Reason);
+        if (await access.GetAuthorizedIdAsync(caller, ct) is null || !readiness.IsEnabled ||
+            !AdminDeletedContent.IsValidId(reportId)) return null;
 
-        await _dbContext.ModerationReports.AddAsync(report);
-        await _dbContext.SaveChangesAsync();
-
-        _logger.LogInformation("Reported {ContentType} {ContentId} successfully",
-            report.ContentType, report.ContentId);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // Only metadata for the exact current, linked deletion. The write command rechecks these facts under locks.
+        return await db.Database.SqlQuery<AdminReportRestoreCandidate>($"""
+            WITH linked AS (
+                SELECT "TargetKind", "TargetId", "Generation", "DeletionEventId", "ReportId", {(int)ContentDeletionActorType.Ai} AS "ActorType"
+                FROM "AiModerationDecisions" WHERE "ReportId" = {reportId} AND "DeletionEventId" IS NOT NULL
+                UNION ALL
+                SELECT a."TargetKind", a."TargetId", i."ObservedGeneration", a."Id", a."LinkedModerationReportId", a."ActorType"
+                FROM "ContentDeletionAuditEvents" a JOIN "ModerationTransitionIntents" i ON i."AuditEventId" = a."Id"
+                WHERE a."LinkedModerationReportId" = {reportId} AND a."Reason" = {ContentDeletionAuditEvent.ManualReportDeletionReasonCode}
+            )
+            SELECT d."TargetKind", d."TargetId", d."DeletionEventId", d."ReportId", r.xmin::text AS "Revision"
+            FROM "ModerationReports" r JOIN linked d ON d."ReportId" = r."Id"
+            JOIN "ContentDeletionAuditEvents" e ON e."Id" = d."DeletionEventId"
+                AND e."TargetKind" = d."TargetKind" AND e."TargetId" = d."TargetId"
+            JOIN "ModerationTransitionIntents" i ON i."AuditEventId" = e."Id" AND i."ObservedGeneration" = d."Generation"
+            JOIN "ContentDeletionMediaManifests" m ON m."DeletionEventId" = e."Id"
+            WHERE r."Id" = {reportId} AND NOT r."IsDeleted" AND r."IsNegative"
+                AND r."ContentId" = d."TargetId" AND e."Action" = {(int)ContentDeletionAction.Delete} AND e."ActorType" = d."ActorType"
+                AND ((d."ActorType" = {(int)ContentDeletionActorType.Ai} AND r."ReportedBy" = {ReportedBy.Ai.ToString()})
+                    OR (d."ActorType" = {(int)ContentDeletionActorType.Admin} AND r."IsResolved"))
+                AND NOT EXISTS (SELECT 1 FROM "ContentDeletionAuditEvents" restore WHERE restore."RestoresDeletionEventId" = e."Id")
+                AND (
+                    (d."TargetKind" = {(int)ContentDeletionTargetKind.Post} AND r."ContentType" = {ContentTypes.Post.ToString()}
+                        AND EXISTS (SELECT 1 FROM "Posts" p WHERE p."Id" = d."TargetId" AND p."AuthorId" = r."AuthorId"
+                            AND p."IsDeleted" AND p."DeletedBy" = d."ActorType"
+                            AND p."CurrentDeletionEventId" = e."Id" AND p."ModerationGeneration" = d."Generation"))
+                    OR (d."TargetKind" = {(int)ContentDeletionTargetKind.Comment} AND r."ContentType" = {ContentTypes.Comment.ToString()}
+                        AND EXISTS (SELECT 1 FROM "Comments" c WHERE c."Id" = d."TargetId" AND c."AuthorId" = r."AuthorId"
+                            AND c."IsDeleted" AND c."DeletedBy" = d."ActorType"
+                            AND c."CurrentDeletionEventId" = e."Id" AND c."ModerationGeneration" = d."Generation"))
+                )
+            """).SingleOrDefaultAsync(ct);
     }
 
-    /// <summary>
-    ///     Removes an existing moderation report from the database.
-    /// </summary>
-    /// <param name="report">The <see cref="ModerationReport" /> to delete.</param>
-    /// <returns>A task that completes when the report has been deleted.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="report" /> is <c>null</c>.</exception>
-    /// <exception cref="DbUpdateException">An error is encountered while saving to the database.</exception>
-    /// <exception cref="DbUpdateConcurrencyException">A concurrency violation is encountered while saving to the database.</exception>
-    /// <exception cref="OperationCanceledException">
-    ///     If the operation is canceled (for example via a cancellation token passed
-    ///     deeper into EF Core APIs).
-    /// </exception>
-    /// <remarks>
-    ///     This method removes the provided <paramref name="report" /> entity and calls <c>SaveChangesAsync</c>.
-    ///     Use caution: this performs a hard delete of the report record.
-    /// </remarks>
-    public async Task DeleteReport(ModerationReport report)
+    private sealed record PendingReport(string ReportId, string ContentType, string ContentId, string AuthorId, string Revision);
+
+    internal async Task<JobReportChange> UpdateJobReportAsync(ClaimsPrincipal caller, ModerationReport expected, bool toggleFlag)
     {
-        ArgumentNullException.ThrowIfNull(report);
-        _logger.LogInformation("Deleting {ContentType} {ContentId} for {Reason}",
-            report.ContentType, report.ContentId, report.Reason);
-
-        _dbContext.ModerationReports.Remove(report);
-        await _dbContext.SaveChangesAsync();
-
-        _logger.LogInformation("Deleted {ContentType} {ContentId} successfully",
-            report.ContentType, report.ContentId);
-    }
-
-    /// <summary>
-    ///     Restores the content associated with a moderation report (for example, un-deletes a soft-deleted post or comment)
-    ///     and marks the report as resolved and non-negative.
-    /// </summary>
-    /// <param name="report">The moderation report containing the content type and id to restore.</param>
-    /// <returns>A task that completes when the restore operation has been applied.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="report" /> is <c>null</c>.</exception>
-    /// <exception cref="DbUpdateException">An error is encountered while saving to the database.</exception>
-    /// <exception cref="DbUpdateConcurrencyException">A concurrency violation is encountered while saving to the database.</exception>
-    /// <exception cref="OperationCanceledException">
-    ///     If the operation is canceled (for example via a cancellation token passed
-    ///     deeper into EF Core APIs).
-    /// </exception>
-    /// <remarks>
-    ///     This method:
-    ///     - Marks the moderation report as resolved (<c>IsResolved = true</c>) and not negative (<c>IsNegative = false</c>).
-    ///     - Based on <see cref="ContentTypes" />, un-deletes the associated entity (e.g. <c>Post</c>, <c>Comment</c>,
-    ///     <c>JobPosting</c>).
-    ///     The implementation uses EF Core's <c>IgnoreQueryFilters()</c> and <c>ExecuteUpdateAsync</c> to update rows
-    ///     without loading full entity instances. This is efficient for simple property changes but bypasses entity lifecycle
-    ///     events.
-    /// </remarks>
-    public async Task RestoreContent(ModerationReport report)
-    {
-        ArgumentNullException.ThrowIfNull(report);
-        _logger.LogInformation("Restoring {ContentType} {ContentId} for {Reason}",
-            report.ContentType, report.ContentId, report.Reason);
-
-        await _dbContext.ModerationReports
-            .IgnoreQueryFilters()
-            .Where(r => r.Id == report.Id)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(p => p.IsResolved, true)
-                .SetProperty(p => p.IsNegative, false));
-
-        switch (report.ContentType)
+        if (await access.GetAuthorizedIdAsync(caller) is null) return JobReportChange.Denied;
+        if (expected.ContentType != ContentTypes.JobPosting) return JobReportChange.Blocked;
+        await using var strategyDb = await factory.CreateDbContextAsync();
+        var now = DateTime.UtcNow;
+        return await strategyDb.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            case ContentTypes.Post:
-                await _dbContext.Posts
-                    .IgnoreQueryFilters()
-                    .Where(p => p.Id == report.ContentId)
-                    .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, false));
-                break;
-            case ContentTypes.Comment:
-                await _dbContext.Comments
-                    .IgnoreQueryFilters()
-                    .Where(p => p.Id == report.ContentId)
-                    .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, false));
-                break;
-            case ContentTypes.JobPosting:
-                await _dbContext.JobPostings
-                    .IgnoreQueryFilters()
-                    .Where(p => p.Id == report.ContentId)
-                    .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, false));
-                break;
-            case ContentTypes.Profile:
-            case ContentTypes.Message:
-            case ContentTypes.Video:
-            case ContentTypes.Image:
-            case ContentTypes.File:
-            default:
-                break;
-        }
+            await using var db = await factory.CreateDbContextAsync();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var matching = db.ModerationReports.Where(r => r.Id == expected.Id && r.ContentType == ContentTypes.JobPosting &&
+                r.ContentId == expected.ContentId && r.AuthorId == expected.AuthorId && r.IsNegative == expected.IsNegative &&
+                r.IsResolved == expected.IsResolved && r.LastModified == expected.LastModified);
+            var changed = toggleFlag
+                ? await matching.ExecuteUpdateAsync(s => s.SetProperty(r => r.IsResolved, true)
+                    .SetProperty(r => r.IsNegative, !expected.IsNegative).SetProperty(r => r.LastModified, now))
+                : await matching.ExecuteUpdateAsync(s => s.SetProperty(r => r.IsResolved, !expected.IsResolved)
+                    .SetProperty(r => r.LastModified, now));
+            if (changed != 1) return JobReportChange.Blocked;
 
-        _logger.LogInformation("Restored {ContentType} {ContentId} successfully",
-            report.ContentType, report.ContentId);
-    }
-
-    /// <summary>
-    ///     Toggles the resolution status of a moderation report between resolved and unresolved.
-    /// </summary>
-    /// <param name="report">The moderation report whose resolution status should be toggled.</param>
-    /// <returns>A task that completes when the resolution status has been toggled.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="report" /> is <c>null</c>.</exception>
-    /// <exception cref="DbUpdateException">An error is encountered while saving to the database.</exception>
-    /// <exception cref="DbUpdateConcurrencyException">A concurrency violation is encountered while saving to the database.</exception>
-    /// <exception cref="OperationCanceledException">
-    ///     If the operation is canceled (for example via a cancellation token passed
-    ///     deeper into EF Core APIs).
-    /// </exception>
-    /// <remarks>
-    ///     This method inverts the current <c>IsResolved</c> property value of the specified report.
-    ///     The implementation uses EF Core's <c>ExecuteUpdateAsync</c> for an efficient inline update
-    ///     without loading the full entity into memory.
-    /// </remarks>
-    public async Task ToggleResolution(ModerationReport report)
-    {
-        ArgumentNullException.ThrowIfNull(report);
-        _logger.LogInformation("Toggling {ContentType} {ContentId} as {Resolution}",
-            report.ContentType, report.ContentId, report.IsResolved ? "resolved" : "unresolved");
-
-        await _dbContext.ModerationReports
-            .IgnoreQueryFilters()
-            .Where(r => r.Id == report.Id)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(p => p.IsResolved, !report.IsResolved));
-
-        _logger.LogInformation("Toggled {ContentType} {ContentId} successfully",
-            report.ContentType, report.ContentId);
-    }
-
-    /// <summary>
-    ///     Toggles the negative status of a moderation report between flagged as negative and not negative.
-    /// </summary>
-    /// <param name="report">The moderation report whose negative status should be toggled.</param>
-    /// <returns>A task that completes when the negative status has been toggled.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="report" /> is <c>null</c>.</exception>
-    /// <exception cref="DbUpdateException">An error is encountered while saving to the database.</exception>
-    /// <exception cref="DbUpdateConcurrencyException">A concurrency violation is encountered while saving to the database.</exception>
-    /// <exception cref="OperationCanceledException">
-    ///     If the operation is canceled (for example, via a cancellation token passed
-    ///     deeper into EF Core APIs).
-    /// </exception>
-    /// <remarks>
-    ///     This method inverts the current <c>IsNegative</c> property value of the specified report.
-    ///     The implementation uses EF Core's <c>ExecuteUpdateAsync</c> for an efficient inline update
-    ///     without loading the full entity into memory.
-    /// </remarks>
-    public async Task ToggleNegative(ModerationReport report)
-    {
-        ArgumentNullException.ThrowIfNull(report);
-        _logger.LogInformation("Toggling {ContentType} {ContentId} as {Negativity}",
-            report.ContentType, report.ContentId, report.IsNegative ? "negative" : "not negative");
-
-        var newStatus = !report.IsNegative;
-        await _dbContext.ModerationReports
-            .IgnoreQueryFilters()
-            .Where(r => r.Id == report.Id)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(p => p.IsResolved, true)
-                .SetProperty(p => p.IsNegative, newStatus));
-
-        switch (report.ContentType)
-        {
-            case ContentTypes.Post:
-                await _dbContext.Posts
-                    .IgnoreQueryFilters()
-                    .Where(p => p.Id == report.ContentId)
-                    .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, newStatus));
-                break;
-            case ContentTypes.Comment:
-                await _dbContext.Comments
-                    .IgnoreQueryFilters()
-                    .Where(p => p.Id == report.ContentId)
-                    .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, newStatus));
-                break;
-            case ContentTypes.JobPosting:
-                await _dbContext.JobPostings
-                    .IgnoreQueryFilters()
-                    .Where(p => p.Id == report.ContentId)
-                    .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, newStatus));
-                break;
-            case ContentTypes.Profile:
-            case ContentTypes.Message:
-            case ContentTypes.Video:
-            case ContentTypes.Image:
-            case ContentTypes.File:
-            default:
-                break;
-        }
-
-        _logger.LogInformation("Toggled {ContentType} {ContentId} successfully",
-            report.ContentType, report.ContentId);
+            var restored = false;
+            if (toggleFlag)
+            {
+                var job = db.JobPostings.IgnoreQueryFilters().Where(job => job.Id == expected.ContentId);
+                var jobChanged = await job.Where(j => j.IsDeleted == expected.IsNegative)
+                    .ExecuteUpdateAsync(s => s.SetProperty(j => j.IsDeleted, !expected.IsNegative));
+                if (jobChanged != 1)
+                {
+                    // A concurrently missing or changed target cannot be inferred from the report flags.
+                    if (!await job.AnyAsync(j => j.IsDeleted == !expected.IsNegative)) return JobReportChange.Blocked;
+                }
+                restored = expected.IsNegative && jobChanged == 1;
+            }
+            await tx.CommitAsync();
+            return restored ? JobReportChange.Restored : JobReportChange.Updated;
+        });
     }
 }
+
+internal enum JobReportChange { Denied, Blocked, Updated, Restored }
+
+internal sealed record AdminReportRestoreCandidate(int TargetKind, string TargetId, Guid DeletionEventId,
+    string ReportId, string Revision);
+
+internal sealed record AdminReportDeleteCandidate(int TargetKind, string TargetId, long Generation,
+    string ReportId, string Revision);

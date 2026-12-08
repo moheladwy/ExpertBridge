@@ -3,10 +3,10 @@ using ExpertBridge.Application.Settings;
 using ExpertBridge.Contract.Requests.CreateComment;
 using ExpertBridge.Contract.Requests.EditComment;
 using ExpertBridge.Contract.Responses;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Serilog;
 
 namespace ExpertBridge.Api.Controllers;
 
@@ -25,7 +25,7 @@ namespace ExpertBridge.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/[controller]")]
-[ResponseCache(CacheProfileName = CacheProfiles.PersonalizedContent, Duration = 60)]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class CommentsController : ControllerBase
 {
     /// <summary>
@@ -238,45 +238,17 @@ public sealed class CommentsController : ControllerBase
     }
 
     /// <summary>
-    ///     Deletes a specific comment based on the provided comment identifier.
+    ///     Records a verified author's deletion decision. An absent or non-owned target returns the same no-content result.
     /// </summary>
     /// <param name="commentId">The unique identifier of the comment to be deleted.</param>
-    /// <returns>
-    ///     An HTTP 204 No Content status if the deletion is successful or if the resource does not exist.
-    ///     This status is also returned in cases of forbidden access to adhere to DELETE idempotency practices.
-    /// </returns>
+    /// <param name="deletion">The audited delete endpoint service.</param>
+    /// <param name="cancellationToken">The request cancellation token.</param>
     [HttpDelete("{commentId}")]
-    public async Task<IActionResult> Delete([FromRoute] string commentId)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> Delete([FromRoute] string commentId, [FromServices] OwnerDeleteContentEndpoint deletion,
+        CancellationToken cancellationToken)
     {
-        var deleterProfile = await _userService.GetCurrentUserProfileOrThrowAsync();
-
-        try
-        {
-            await _commentService.DeleteCommentAsync(commentId, deleterProfile);
-            return NoContent(); // Always 204 for DELETE success (even if resource was already gone)
-        }
-        catch (ForbiddenAccessException ex)
-        {
-            // BEWARE!
-            // In an HTTP DELETE, you always want to return 204 no content.
-            // No matter what happens. The only exception is if the auth middleware
-            // refused the request from the beginning, else you do not return anything
-            // other than no content.
-            // https://stackoverflow.com/questions/6439416/status-code-when-deleting-a-resource-using-http-delete-for-the-second-time#comment33002038_6440374
-
-            // Even for forbidden, you might return 204 to not leak info,
-            // or 403 if you want to be explicit. Standard is often 204 for DELETE.
-            // However, if _userService.GetCurrentUserProfileOrThrowAsync() throws Unauthorized,
-            // that will result in 401 before this.
-            // A 403 here means authenticated user, but not permitted for *this specific resource*.
-            // For DELETE, many prefer to still return 204 to not reveal existence/non-existence.
-            // But if it's a clear "you can't do that" to an owned resource, 403 is also fine.
-            // Let's stick to 204 for simplicity and common DELETE idempotency interpretation.
-            Log.Warning(ex,
-                "Forbidden attempt to delete comment {CommentId} by user {UserProfileId}",
-                commentId, deleterProfile.Id);
-
-            return NoContent();
-        }
+        ArgumentNullException.ThrowIfNull(deletion);
+        return deletion.DeleteAsync(User, ContentDeletionTargetKind.Comment, commentId, cancellationToken);
     }
 }

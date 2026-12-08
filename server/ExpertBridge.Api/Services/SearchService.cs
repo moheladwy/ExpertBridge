@@ -137,16 +137,12 @@ public sealed class SearchService
 
         var queryEmbeddings = await _embeddingService.GenerateEmbedding(request.Query);
 
-        var posts = await _dbContext.Posts
-            .AsNoTracking()
-            .Include(p => p.Author)
-            .Where(p =>
-                p.Embedding != null &&
-                p.Embedding.CosineDistance(queryEmbeddings) < _cosineDistanceThreshold &&
-                p.Author.IsDeleted != true)
+        var posts = await _dbContext.PublicPosts()
+            .Where(p => p.Embedding != null &&
+                p.Embedding.CosineDistance(queryEmbeddings) < _cosineDistanceThreshold)
             .OrderBy(p => p.Embedding.CosineDistance(queryEmbeddings))
             .Take(request.Limit ?? _defaultLimit)
-            .SelectPostResponseFromFullPost(currentUserProfileId)
+            .SelectPublicPostResponse(currentUserProfileId, _dbContext.PublicComments())
             .ToListAsync(cancellationToken);
 
         _logger.LogInformation("Search for posts completed successfully with {Count} results", posts.Count);

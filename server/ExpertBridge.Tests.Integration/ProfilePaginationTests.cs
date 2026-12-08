@@ -23,14 +23,14 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
 {
     [Theory]
     [InlineData("posts", 5)]
-    [InlineData("comments", 7)]
+    [InlineData("comments", 6)]
     public async Task PagedHistory_ReturnsLastAndEmptyPagesWithProfileIsolation(string resource, int total)
     {
         await using var api = new ProfilePaginationApi(database);
         var lastPage = (total + 1) / 2;
         var last = await api.GetAsync(history.Path(resource) + $"?page={lastPage}&pageSize=2");
         last.Status.ShouldBe(200);
-        last.Body.GetProperty("data").GetArrayLength().ShouldBe(1);
+        last.Body.GetProperty("data").GetArrayLength().ShouldBe(total % 2 == 0 ? 2 : 1);
         var metadata = last.Body.GetProperty("pagination");
         metadata.GetProperty("currentPage").GetInt32().ShouldBe(lastPage);
         metadata.GetProperty("pageSize").GetInt32().ShouldBe(2);
@@ -55,12 +55,12 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
     }
 
     [Theory]
-    [InlineData("createdAt", "asc", "p0,p1,p2,p3,p4", "c0,c1,c2,c3,c4,c5hidden,c6job")]
-    [InlineData("createdAt", "desc", "p3,p4,p2,p1,p0", "c6job,c5hidden,c3,c4,c2,c1,c0")]
-    [InlineData("updatedAt", "asc", "p4,p3,p2,p1,p0", "c6job,c5hidden,c4,c3,c2,c1,c0")]
-    [InlineData("updatedAt", "desc", "p0,p1,p2,p3,p4", "c0,c1,c2,c3,c4,c5hidden,c6job")]
-    [InlineData("popularity", "asc", "p0,p2,p3,p4,p1", "c0,c1,c2,c3,c4,c5hidden,c6job")]
-    [InlineData("popularity", "desc", "p1,p0,p2,p3,p4", "c0,c1,c2,c3,c4,c5hidden,c6job")]
+    [InlineData("createdAt", "asc", "p0,p1,p2,p3,p4", "c0,c1,c2,c3,c4,c6job")]
+    [InlineData("createdAt", "desc", "p3,p4,p2,p1,p0", "c6job,c3,c4,c2,c1,c0")]
+    [InlineData("updatedAt", "asc", "p4,p3,p2,p1,p0", "c6job,c4,c3,c2,c1,c0")]
+    [InlineData("updatedAt", "desc", "p0,p1,p2,p3,p4", "c0,c1,c2,c3,c4,c6job")]
+    [InlineData("popularity", "asc", "p0,p2,p3,p4,p1", "c0,c1,c2,c3,c4,c6job")]
+    [InlineData("popularity", "desc", "p1,p0,p2,p3,p4", "c0,c1,c2,c3,c4,c6job")]
     public async Task PagedHistory_SortsStablyBeforePaging(string sort, string order, string posts, string comments)
     {
         await using var api = new ProfilePaginationApi(database);
@@ -85,12 +85,13 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
         var comments = await api.GetAsync(history.Path("comments"), history.Email("caller"));
         comments.Status.ShouldBe(200);
         var rows = comments.Body.GetProperty("data").EnumerateArray().ToList();
-        rows.Count.ShouldBe(7);
+        rows.Count.ShouldBe(6);
         rows.ShouldAllBe(c => c.GetProperty("replies").GetArrayLength() == 0);
         rows.ShouldAllBe(c => c.GetProperty("parentCommentId").ValueKind == JsonValueKind.Null);
         rows.ShouldAllBe(c => c.GetProperty("authorId").GetString() == history.Id("owner"));
-        var hidden = rows.Single(c => c.GetProperty("id").GetString() == history.Id("c5hidden"));
-        hidden.GetProperty("postTitle").ValueKind.ShouldBe(JsonValueKind.Null);
+        comments.Body.GetRawText().ShouldNotContain(history.Id("c5hidden"));
+        comments.Body.GetRawText().ShouldNotContain("comment on deleted post");
+        comments.Body.GetRawText().ShouldNotContain("hidden-history-media");
         rows.Single(c => c.GetProperty("id").GetString() == history.Id("c6job"))
             .GetProperty("postTitle").ValueKind.ShouldBe(JsonValueKind.Null);
         var root = rows.Single(c => c.GetProperty("id").GetString() == history.Id("c0"));
@@ -101,7 +102,7 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
         var post = posts.Body.GetProperty("data").EnumerateArray().Single(p => p.GetProperty("id").GetString() == history.Id("p0"));
         AssertVote(post, downvoted: true);
         post.GetProperty("medias").GetArrayLength().ShouldBe(1);
-        post.GetProperty("comments").GetInt32().ShouldBe(6); // five roots + reply; deleted root excluded
+        post.GetProperty("comments").GetInt32().ShouldBe(6); // five roots + reply; deleted root and surviving child excluded
         foreach (var resource in new[] { "posts", "comments" })
         {
             var anonymous = await api.GetAsync(history.Path(resource));
@@ -124,7 +125,7 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
             var summary = await api.GetAsync(path, history.Email("owner"));
             summary.Status.ShouldBe(200);
             summary.Body.GetProperty("postCount").GetInt32().ShouldBe(5);
-            summary.Body.GetProperty("commentCount").GetInt32().ShouldBe(7);
+            summary.Body.GetProperty("commentCount").GetInt32().ShouldBe(6);
             summary.Body.GetProperty("postsUpvotes").GetInt32().ShouldBe(2);
             summary.Body.GetProperty("postsDownvotes").GetInt32().ShouldBe(1);
             summary.Body.GetProperty("commentsUpvotes").GetInt32().ShouldBe(2); // includes reply
@@ -149,8 +150,8 @@ public sealed class ProfilePaginationTests(ProfileHistoryFixture history, Postgr
         foreach (var resource in new[] { "posts", "comments" })
         {
             var isPosts = resource == "posts";
-            var firstIds = isPosts ? new[] { "p3", "p4" } : new[] { "c6job", "c5hidden" };
-            var secondIds = isPosts ? new[] { "p2", "p1" } : new[] { "c3", "c4" };
+            var firstIds = isPosts ? new[] { "p3", "p4" } : new[] { "c6job", "c3" };
+            var secondIds = isPosts ? new[] { "p2", "p1" } : new[] { "c4", "c2" };
             var first = await api.GetAsync(history.Path(resource) + "?page=1&pageSize=2", history.Email("caller"));
             first.Status.ShouldBe(200);
             first.Body.GetProperty("data").EnumerateArray().Select(row => row.GetProperty("id").GetString())
@@ -271,9 +272,11 @@ public sealed class ProfileHistoryFixture(PostgresFixture database) : IAsyncLife
         db.Add(new JobPosting { Id = Id("job"), AuthorId = Id("other"), Title = "job", Content = "job", Budget = 1, Area = "Cairo" });
         for (var i = 0; i < 5; i++)
             db.Add(new Comment { Id = Id("c" + i), AuthorId = Id("owner"), PostId = Id("p0"), Content = "root" });
+        // Live roots on hidden threads must not count or appear as title-less history rows.
         db.Add(new Comment { Id = Id("c5hidden"), AuthorId = Id("owner"), PostId = Id("p-gone"), Content = "comment on deleted post" });
         db.Add(new Comment { Id = Id("c6job"), AuthorId = Id("owner"), JobPostingId = Id("job"), Content = "job comment" });
         db.Add(new Comment { Id = Id("c-gone"), AuthorId = Id("owner"), PostId = Id("p0"), Content = "gone", IsDeleted = true });
+        db.Add(new Comment { Id = Id("c-hidden-reply"), AuthorId = Id("other"), PostId = Id("p0"), ParentCommentId = Id("c-gone"), Content = "reply under deleted root" });
         db.Add(new Comment { Id = Id("c-reply"), AuthorId = Id("owner"), PostId = Id("p0"), ParentCommentId = Id("c0"), Content = "reply" });
         db.Add(new Comment { Id = Id("c-other"), AuthorId = Id("other"), PostId = Id("p-other"), Content = "other" });
         db.AddRange(
@@ -284,17 +287,19 @@ public sealed class ProfileHistoryFixture(PostgresFixture database) : IAsyncLife
             new CommentVote { CommentId = Id("c0"), ProfileId = Id("caller"), IsUpvote = false },
             new CommentVote { CommentId = Id("c-reply"), ProfileId = Id("owner"), IsUpvote = true },
             new CommentVote { CommentId = Id("c-gone"), ProfileId = Id("owner"), IsUpvote = true },
+            new CommentVote { CommentId = Id("c-hidden-reply"), ProfileId = Id("caller"), IsUpvote = false },
             new PostVote { PostId = Id("p-gone"), ProfileId = Id("owner"), IsUpvote = true },
             new PostMedia { PostId = Id("p0"), Name = "visible", Type = "image/png", Key = "visible" },
             new PostMedia { PostId = Id("p0"), Name = "deleted", Type = "image/png", Key = "gone", IsDeleted = true },
             new CommentMedia { CommentId = Id("c0"), Name = "visible", Type = "image/png", Key = "visible" },
+            new CommentMedia { CommentId = Id("c5hidden"), Name = "hidden-history-media", Type = "image/png", Key = "hidden-history-media" },
             new CommentMedia { CommentId = Id("c0"), Name = "deleted", Type = "image/png", Key = "gone", IsDeleted = true });
         for (var i = 1; i <= 3; i++)
         {
             var name = $"boundary-{i}";
             db.AddRange(
                 new PostMedia { PostId = Id("p2"), Name = name, Type = "image/png", Key = $"post-{name}" },
-                new CommentMedia { CommentId = Id("c3"), Name = name, Type = "image/png", Key = $"comment-{name}" });
+                new CommentMedia { CommentId = Id("c4"), Name = name, Type = "image/png", Key = $"comment-{name}" });
         }
         for (var i = 0; i < 501; i++)
         {

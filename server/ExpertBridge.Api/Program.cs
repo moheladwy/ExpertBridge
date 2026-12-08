@@ -3,6 +3,7 @@ using ExpertBridge.Api.Extensions;
 using ExpertBridge.Api.Filters;
 using ExpertBridge.Api.Middleware;
 using ExpertBridge.Application.Settings;
+using ExpertBridge.Data;
 using ExpertBridge.Extensions.CORS;
 using ExpertBridge.Extensions.HealthChecks;
 using ExpertBridge.Extensions.MessageBroker;
@@ -93,6 +94,7 @@ builder.Services.AddOpenApi(options =>
 });
 
 var app = builder.Build();
+await app.VerifyContentSchemaAtStartupAsync();
 
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseSerilogRequestLogging();
@@ -111,7 +113,6 @@ if (app.Environment.IsDevelopment())
 
 if (app.Environment.IsProduction())
 {
-    await app.ApplyMigrationAtStartup();
     app.UseHttpsRedirection();
 }
 

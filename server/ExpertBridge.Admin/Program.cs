@@ -5,9 +5,9 @@ using ExpertBridge.Admin.Components;
 using ExpertBridge.Admin.Components.Account;
 using ExpertBridge.Admin.Database;
 using ExpertBridge.Admin.Services;
+using ExpertBridge.Application.Services;
 using ExpertBridge.Data;
 using ExpertBridge.Extensions.Caching;
-using ExpertBridge.Extensions.CORS;
 using ExpertBridge.Extensions.HealthChecks;
 using ExpertBridge.Extensions.Logging;
 using ExpertBridge.Extensions.MessageBroker;
@@ -28,7 +28,6 @@ builder
     .RegisterMessageBroker()
     .AddNotifications()
     .AddDefaultHealthChecks()
-    .AddCors()
     .AddSerilogLogging()
     .ConfigureOpenTelemetry()
     .ConfigureHttpClientDefaults()
@@ -60,6 +59,8 @@ builder.Services
     .AddDefaultTokenProviders();
 
 builder.Services.AddSingleton<IEmailSender<Admin>, IdentityNoOpEmailSender>();
+builder.Services.AddModerationMediaVerification(builder.Configuration);
+builder.Services.AddAdminModeration();
 
 builder.Services
     .AddRadzenComponents()
@@ -68,6 +69,7 @@ builder.Services
 
 var app = builder.Build();
 
+await app.VerifyContentSchemaAtStartupAsync();
 await app.ApplyMigrationAtStartup();
 
 // Configure the HTTP request pipeline.
@@ -77,9 +79,11 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseCors(CorsPolicyNames.AllowAll);
-
 app.UseHttpsRedirection();
+app.UseRouting();
+app.UseAdminModerationBoundary();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapStaticAssets();
@@ -87,5 +91,6 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 app.MapDefaultEndpoints();
 app.MapAdditionalIdentityEndpoints();
+app.MapAdminModeration();
 
 await app.RunAsync();

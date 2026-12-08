@@ -3,6 +3,7 @@ using ExpertBridge.Contract.Queries;
 using ExpertBridge.Contract.Requests.ProfileHistory;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Exceptions;
+using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.EntityFrameworkCore;
 
 namespace ExpertBridge.Api.Services;
@@ -14,13 +15,12 @@ public sealed partial class ProfileService
         string profileId, string? viewerId, ProfileHistoryRequest request, CancellationToken cancellationToken = default)
     {
         var offset = GetHistoryOffset(request);
-        if (!await _dbContext.Profiles.AnyAsync(p => p.Id == profileId, cancellationToken))
+        if (!await _dbContext.PublicProfiles().AnyAsync(p => p.Id == profileId, cancellationToken))
         {
             throw new ProfileNotFoundException($"Profile with id={profileId} was not found for retrieving posts.");
         }
 
-        // The author predicate matches the required author join in the existing unpaged route.
-        var query = _dbContext.Posts.AsNoTracking().Where(p => p.AuthorId == profileId && p.Author != null);
+        var query = _dbContext.PublicPosts().Where(p => p.AuthorId == profileId);
         var total = await query.CountAsync(cancellationToken);
         var ascending = request.Order == "asc";
         var ordered = request.SortBy switch
@@ -32,7 +32,7 @@ public sealed partial class ProfileService
             _ => ascending ? query.OrderBy(p => p.CreatedAt) : query.OrderByDescending(p => p.CreatedAt)
         };
         var data = await ordered.ThenBy(p => p.Id).Skip(offset).Take(request.PageSize)
-            .SelectProfilePostResponse(viewerId).ToListAsync(cancellationToken);
+            .SelectPublicPostResponse(viewerId, _dbContext.PublicComments()).ToListAsync(cancellationToken);
         return new PagedResponse<PostResponse>(data, new PaginationResponse(request.Page, request.PageSize, total));
     }
 
@@ -41,14 +41,14 @@ public sealed partial class ProfileService
         string profileId, string? viewerId, ProfileHistoryRequest request, CancellationToken cancellationToken = default)
     {
         var offset = GetHistoryOffset(request);
-        if (!await _dbContext.Profiles.AnyAsync(p => p.Id == profileId, cancellationToken))
+        if (!await _dbContext.PublicProfiles().AnyAsync(p => p.Id == profileId, cancellationToken))
         {
             // Preserve the existing comment-history exception semantics.
             throw new UserNotFoundException($"Profile with id={profileId} was not found for retrieving comments.");
         }
 
-        var query = _dbContext.Comments.AsNoTracking()
-            .Where(c => c.AuthorId == profileId && c.ParentCommentId == null && c.Author != null);
+        var query = _dbContext.PublicComments()
+            .Where(c => c.AuthorId == profileId && c.ParentCommentId == null);
         var total = await query.CountAsync(cancellationToken);
         var ascending = request.Order == "asc";
         var ordered = request.SortBy switch

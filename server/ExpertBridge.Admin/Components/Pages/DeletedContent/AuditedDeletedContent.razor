@@ -1,0 +1,175 @@
+@using System.Globalization
+@using ExpertBridge.Core.Entities.ContentDeletion
+@inject AuthenticationStateProvider AuthenticationState
+@inject AdminModerationAccess Access
+@inject AdminDeletedContent Content
+@inject AdminContentRestore Restore
+@inject DialogService Dialogs
+
+<RadzenStack Gap="1rem" class="rz-p-4">
+    <RadzenText TextStyle="TextStyle.H4" TagName="TagName.H1">@Heading</RadzenText>
+    @if (_notice is not null)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Info">@_notice</RadzenAlert>
+    }
+    @if (!_denied)
+    {
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem">
+            <RadzenDropDown TValue="string" Data="Actors" Value="@_actor" Change="@ChangeActorAsync"
+                            Disabled="@_busy" aria-label="Deletion actor"/>
+            <RadzenButton Text="Refresh" Click="@RefreshAsync" Disabled="@_busy"/>
+        </RadzenStack>
+        @if (_page is not null)
+        {
+            <RadzenDataGrid TItem="DeletedContentItem" Data="@_page.Items" AllowPaging="false">
+                <Columns>
+                    <RadzenDataGridColumn TItem="DeletedContentItem" Property="Id" Title="Content ID"/>
+                    <RadzenDataGridColumn TItem="DeletedContentItem" Title="Deleted at (UTC)">
+                        <Template Context="row">@Utc(row.DeletedAt)</Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="DeletedContentItem" Title="Actor">
+                        <Template Context="row">@ActorLabel(row.Actor) @row.ActorId</Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="DeletedContentItem" Property="Reason" Title="Reason"/>
+                    <RadzenDataGridColumn TItem="DeletedContentItem" Property="RestoreStatus" Title="Restore status"/>
+                    <RadzenDataGridColumn TItem="DeletedContentItem" Title="Actions">
+                        <Template Context="row">
+                            <RadzenButton Text="History" Disabled="@_busy" Click="@(() => ShowHistoryAsync(row.Id, 0))"/>
+                            @if (row.RestoreStatus == "requires_validation" && row.CurrentDeletionEventId is { } deletion)
+                            {
+                                <RadzenButton Text="Restore" Disabled="@_busy" Click="@(() => RestoreAsync(row.Id, deletion))"/>
+                            }
+                        </Template>
+                    </RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+            <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem">
+                <RadzenButton Text="Previous page" Disabled="@(_busy || _offset == 0)"
+                              Click="@(() => LoadPageAsync(Math.Max(0, _offset - PageSize)))"/>
+                <RadzenButton Text="Next page" Disabled="@(_busy || _page.NextOffset is null)"
+                              Click="@(() => LoadPageAsync(_page.NextOffset ?? _offset))"/>
+            </RadzenStack>
+        }
+        @if (_history is not null)
+        {
+            <RadzenCard>
+                <RadzenText TextStyle="TextStyle.H6" TagName="TagName.H2">Audit history: @_historyId</RadzenText>
+                <RadzenDataGrid TItem="DeletedContentEvent" Data="@_history.Events" AllowPaging="false">
+                    <Columns>
+                        <RadzenDataGridColumn TItem="DeletedContentEvent" Property="Id" Title="Event ID"/>
+                        <RadzenDataGridColumn TItem="DeletedContentEvent" Title="Occurred at (UTC)">
+                            <Template Context="entry">@Utc(entry.OccurredAt)</Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn TItem="DeletedContentEvent" Property="Action" Title="Action"/>
+                        <RadzenDataGridColumn TItem="DeletedContentEvent" Title="Actor">
+                            <Template Context="entry">@ActorLabel(entry.Actor) @entry.ActorId</Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn TItem="DeletedContentEvent" Property="Reason" Title="Reason"/>
+                        <RadzenDataGridColumn TItem="DeletedContentEvent" Property="RestoresDeletionEventId" Title="Restores event"/>
+                    </Columns>
+                </RadzenDataGrid>
+                <RadzenButton Text="Previous events" Disabled="@(_busy || _historyOffset == 0)"
+                              Click="@(() => ShowHistoryAsync(_historyId!, Math.Max(0, _historyOffset - PageSize)))"/>
+                <RadzenButton Text="Next events" Disabled="@(_busy || _history.NextOffset is null)"
+                              Click="@(() => ShowHistoryAsync(_historyId!, _history.NextOffset ?? _historyOffset))"/>
+            </RadzenCard>
+        }
+    }
+</RadzenStack>
+
+@code {
+    private const int PageSize = 25;
+    private static readonly string[] Actors = ["All", "User", "Ai", "Admin", "Unknown"];
+    private DeletedContentPage? _page;
+    private DeletedContentHistory? _history;
+    private string? _historyId;
+    private string? _notice;
+    private string _actor = "All";
+    private int _offset;
+    private int _historyOffset;
+    private bool _busy;
+    private bool _denied;
+
+    [Parameter] public ContentDeletionTargetKind Kind { get; set; }
+    [Parameter, EditorRequired] public string Heading { get; set; } = "Deleted Content";
+
+    protected override Task OnParametersSetAsync() => LoadPageAsync(0);
+    private Task RefreshAsync() => LoadPageAsync(_offset);
+
+    private Task ChangeActorAsync(object value)
+    {
+        if (_busy) return Task.CompletedTask;
+        _actor = value as string ?? "All";
+        return LoadPageAsync(0);
+    }
+
+    private async Task LoadPageAsync(int offset)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            await ReadPageAsync(caller, offset);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ReadPageAsync(System.Security.Claims.ClaimsPrincipal caller, int offset)
+    {
+        _page = null;
+        _history = null;
+        _historyId = null;
+        var actor = Enum.TryParse<ContentDeletionActorType>(_actor, out var type) ? (ContentDeletionActorType?)type : null;
+        _page = await Content.ReadPageAsync(caller, Kind, actor, _actor != "All", PageSize, offset);
+        if (_page is null) Deny();
+        else { _offset = offset; _denied = false; }
+    }
+
+    private async Task ShowHistoryAsync(string id, int offset)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var history = await Content.ReadHistoryAsync(caller, Kind, id, PageSize, offset);
+            if (history is null) { Deny(); return; }
+            _history = history.Exists ? history : null;
+            _historyId = id;
+            _historyOffset = offset;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RestoreAsync(string id, Guid deletion)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (await Dialogs.Confirm($"Restore {Kind.ToString().ToLowerInvariant()} {id} from this deletion event?",
+                "Confirm restoration") != true) return;
+            caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await Restore.RestoreAsync(caller, Kind, id, deletion);
+            if (result.StatusCode == 403) { Deny(); return; }
+            _notice = result.StatusCode == 204 ? "Content restored." : $"Restore not applied: {result.Code}.";
+            await ReadPageAsync(caller, _offset);
+        }
+        finally { _busy = false; }
+    }
+
+    private void Deny()
+    {
+        _page = null;
+        _history = null;
+        _historyId = null;
+        _denied = true;
+        _notice = "Access denied.";
+    }
+
+    private static string Utc(DateTime? time) => time?.ToString("u", CultureInfo.InvariantCulture) ?? "Unknown";
+    private static string? ActorLabel(string? actor) => actor == "unknown" ? "Unknown (legacy)" : actor;
+}

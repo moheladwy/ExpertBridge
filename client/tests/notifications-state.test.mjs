@@ -1,8 +1,13 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { configureStore } from '@reduxjs/toolkit';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Provider } from 'react-redux';
+import { MemoryRouter } from 'react-router';
 import { apiSlice } from '../src/features/api/apiSlice.ts';
 import { notificationsApiSlice } from '../src/features/notifications/notificationsSlice.ts';
+import { NotificationCard } from '../src/views/components/common/notifications/NotificationCard.tsx';
 
 let store;
 afterEach(() => store?.dispatch(apiSlice.util.resetApiState()));
@@ -42,6 +47,48 @@ test('resetting the cache on sign-out stops the notification connection', async 
 function getNotifications() {
   return notificationsApiSlice.endpoints.getNotifications.select('profile-1')(store.getState()).data;
 }
+
+const moderationNotice = {
+  id: 'moderation-0123456789abcdef0123456789abcdef',
+  createdAt: '2026-01-02T00:00:00.000Z',
+  recipientId: 'profile-1',
+  message: 'Moderation restored one of your comments.',
+  isRead: false,
+  actionUrl: null,
+  iconUrl: null,
+  iconActionUrl: null,
+};
+
+test('a moderation notice without links or icons still renders and can be marked as read', () => {
+  setup(() => assert.fail('Rendering must not send requests'));
+  const tree = createElement(Provider, { store }, createElement(MemoryRouter, null,
+    createElement(NotificationCard, { notification: moderationNotice, userId: 'profile-1', isNewNotification: true })));
+  const markup = renderToStaticMarkup(tree);
+  assert.match(markup, /Moderation restored one of your comments\./);
+  assert.match(markup, /aria-label="Mark notification as read"/);
+  assert.doesNotMatch(markup, /<a\b|<img\b|View Details/);
+});
+
+test('a retried moderation notice deduplicates with polling and does not undo a confirmed read', async () => {
+  let receiveNotification;
+  let results = [];
+  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
+  try {
+    setup(async () => Response.json(results));
+    const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+    await query.unwrap();
+    receiveNotification(moderationNotice);
+    receiveNotification({ ...moderationNotice });
+    assert.deepEqual(getNotifications(), [moderationNotice]);
+
+    results = [{ ...moderationNotice, isRead: true }];
+    await query.refetch().unwrap();
+    receiveNotification({ ...moderationNotice });
+    assert.deepEqual(getNotifications(), results);
+  } finally {
+    delete globalThis.__notificationHub;
+  }
+});
 
 test('a live notification during the initial HTTP request is not lost', async () => {
   let receiveNotification;

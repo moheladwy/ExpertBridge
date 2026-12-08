@@ -4,10 +4,10 @@ using ExpertBridge.Contract.Requests.CreatePost;
 using ExpertBridge.Contract.Requests.EditPost;
 using ExpertBridge.Contract.Requests.PostsCursor;
 using ExpertBridge.Contract.Responses;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Serilog;
 
 namespace ExpertBridge.Api.Controllers;
 
@@ -22,7 +22,7 @@ namespace ExpertBridge.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [Authorize] // Ensure user is authenticated for all actions except GetById and GetSimilarPosts
-[ResponseCache(CacheProfileName = CacheProfiles.PersonalizedContent)]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class PostsController : ControllerBase
 {
     private readonly PostService _postService;
@@ -345,45 +345,20 @@ public sealed class PostsController : ControllerBase
     }
 
     /// <summary>
-    ///     Delete a post by its ID.
+    ///     Records a verified author's deletion decision. An absent or non-owned target returns the same no-content result.
     /// </summary>
     /// <param name="postId">
     ///     The ID of the post to delete.
     /// </param>
-    /// <returns>
-    ///     No content response.
-    /// </returns>
-    /// <exception cref="UnauthorizedException">
-    ///     Thrown when the user is not authenticated or not the author of the post.
-    /// </exception>
-    /// <exception cref="PostNotFoundException">
-    ///     Thrown when the post with the given ID does not exist or doesn't belong to the user.
-    /// </exception>
+
+    /// <param name="deletion">The audited delete endpoint service.</param>
+    /// <param name="cancellationToken">The request cancellation token.</param>
     [HttpDelete("{postId}")]
-    public async Task<IActionResult> Delete([FromRoute] string postId)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> Delete([FromRoute] string postId, [FromServices] OwnerDeleteContentEndpoint deletion,
+        CancellationToken cancellationToken)
     {
-        var deleterProfile = await _userService.GetCurrentUserProfileOrThrowAsync();
-
-        try
-        {
-            await _postService.DeletePostAsync(postId, deleterProfile);
-            return NoContent(); // Always 204 for DELETE success (even if resource was already gone)
-        }
-        catch (ForbiddenAccessException ex)
-        {
-            // Even for forbidden, you might return 204 to not leak info,
-            // or 403 if you want to be explicit. Standard is often 204 for DELETE.
-            // However, if _userService.GetCurrentUserProfileOrThrowAsync() throws Unauthorized,
-            // that will result in 401 before this.
-            // A 403 here means authenticated user, but not permitted for *this specific resource*.
-            // For DELETE, many prefer to still return 204 to not reveal existence/non-existence.
-            // But if it's a clear "you can't do that" to an owned resource, 403 is also fine.
-            // Let's stick to 204 for simplicity and common DELETE idempotency interpretation.
-            Log.Warning(ex,
-                "Forbidden attempt to delete post {PostId} by user {UserProfileId}",
-                postId, deleterProfile.Id);
-
-            return NoContent();
-        }
+        ArgumentNullException.ThrowIfNull(deletion);
+        return deletion.DeleteAsync(User, ContentDeletionTargetKind.Post, postId, cancellationToken);
     }
 }

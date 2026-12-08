@@ -8,6 +8,7 @@ using ExpertBridge.Data.DatabaseContexts;
 using FluentValidation;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace ExpertBridge.Api.Services;
 
@@ -17,7 +18,6 @@ namespace ExpertBridge.Api.Services;
 /// <remarks>
 ///     This service wraps <see cref="AuthorizationHelper" /> to provide convenient methods for accessing
 ///     the currently authenticated user's information within the HTTP request context.
-///     Authentication is based on Firebase JWT claims where User.Claims["provider_id"] maps to User.ProviderId.
 ///     The service requires HttpContext and will not work in background workers.
 ///     Method selection:
 ///     - Use <see cref="GetCurrentUserPopulatedModelAsync" /> for full User entity with Profile
@@ -110,8 +110,10 @@ public sealed class UserService
     /// <param name="request">
     ///     The update user request containing the necessary information to update the user.
     /// </param>
+    /// <param name="identity">The validated Firebase identity, never request data.</param>
+    /// <param name="cancellationToken">The request cancellation token.</param>
     /// <returns>
-    ///     The updated user entity.
+    ///     The updated user entity, or null if an ambiguous or unavailable account needs reconciliation.
     /// </returns>
     /// <exception cref="System.ArgumentNullException">
     ///     Thrown when the provided request is null.
@@ -119,69 +121,124 @@ public sealed class UserService
     /// <exception cref="FluentValidation.ValidationException">
     ///     Thrown if the validation of the provided request fails.
     /// </exception>
-    public async Task<User> UpdateUserAsync(UpdateUserRequest request)
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1304:Specify CultureInfo",
+        Justification = "EF translates parameterless ToLower to PostgreSQL lower for detecting legacy case variants.")]
+    internal async Task<User?> UpdateUserAsync(UpdateUserRequest request, VerifiedFirebaseIdentity identity,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var validationResult = await _updateUserRequestValidator.ValidateAsync(request);
+        var validationResult = await _updateUserRequestValidator.ValidateAsync(request, cancellationToken);
         if (!validationResult.IsValid)
         {
             throw new ValidationException(validationResult.Errors);
         }
 
-        var user = await _dbContext.Users
-            .Include(u => u.Profile)
-            .FirstOrDefaultAsync(u => u.Email == request.Email);
-
-        if (user == null)
+        var email = identity.FirebaseEmail!; // The controller requires a matching, non-empty signed email.
+        var boundUsers = AuthorizationHelper.UsersBoundTo(_dbContext, identity).Include(u => u.Profile);
+        var existing = await boundUsers.SingleOrDefaultAsync(cancellationToken);
+        if (existing != null)
         {
-            var username = $"{request.Email.Split("@")[0]}_{Guid.NewGuid()}";
-            user = new User
-            {
-                ProviderId = request.ProviderId,
-                IsEmailVerified = request.IsEmailVerified,
-                Email = request.Email,
-                FirstName = request.FirstName,
-                Username = username,
-                LastName = request.LastName,
-                PhoneNumber = request.PhoneNumber
-            };
-
-            await _dbContext.Users.AddAsync(user);
-
-            var profile = new Profile
-            {
-                User = user,
-                Email = user.Email,
-                IsBanned = user.IsBanned,
-                FirstName = user.FirstName,
-                LastName = user.LastName,
-                Username = username,
-                PhoneNumber = user.PhoneNumber,
-                ProfilePictureUrl = request.ProfilePictureUrl
-            };
-            await _dbContext.Profiles.AddAsync(profile);
-
-            if (string.IsNullOrWhiteSpace(request.ProfilePictureUrl))
-            {
-                await _publishEndpoint.Publish(new MoveProfileImageFromGoogleToS3Message { ProfileId = profile.Id });
-            }
-        }
-        else
-        {
-            user.ProviderId = request.ProviderId;
-            user.PhoneNumber = request.PhoneNumber ?? user.PhoneNumber;
-            user.FirstName = request.FirstName ?? user.FirstName;
-            user.LastName = request.LastName ?? user.LastName;
-            user.IsEmailVerified = request.IsEmailVerified;
-            if (string.IsNullOrWhiteSpace(user.Profile.ProfilePictureUrl))
-            {
-                user.Profile.ProfilePictureUrl = request.ProfilePictureUrl;
-            }
+            return await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 
-        await _dbContext.SaveChangesAsync();
+        // Historical email and ProviderId can identify a collision, but neither establishes a Firebase binding.
+        // Include inactive users and compare case variants conservatively rather than creating replacements.
+        var comparableEmail = email.ToLowerInvariant();
+        var emailMatches = await _dbContext.Users.IgnoreQueryFilters()
+            .Include(u => u.FirebaseIdentityBinding)
+            .Where(u => u.Email.ToLower() == comparableEmail)
+            .Take(2).ToListAsync(cancellationToken);
+        if (emailMatches.Count != 0)
+        {
+            var user = emailMatches[0];
+            if (emailMatches.Count != 1 || user.IsDeleted || !string.Equals(user.Email, email, StringComparison.Ordinal))
+            {
+                return null;
+            }
 
+            var binding = user.FirebaseIdentityBinding;
+            if (binding != null && (binding.Issuer != identity.FirebaseIssuer || binding.Subject != identity.FirebaseSubject))
+            {
+                return null;
+            }
+
+            if (binding == null && !identity.IsEmailVerified)
+            {
+                return null;
+            }
+
+            // Preserve legacy profile sync with a verified email, but do not change its provider or create a binding.
+            await _dbContext.Entry(user).Reference(u => u.Profile).LoadAsync(cancellationToken);
+            return await UpdateExistingAsync(user, request, identity, cancellationToken);
+        }
+
+        var username = $"{email.Split('@')[0]}_{Guid.NewGuid()}";
+        var newUser = new User
+        {
+            ProviderId = identity.FirebaseSubject,
+            FirebaseIdentityBinding = new FirebaseIdentityBinding(identity.FirebaseIssuer, identity.FirebaseSubject),
+            IsEmailVerified = identity.IsEmailVerified,
+            Email = email,
+            FirstName = request.FirstName,
+            Username = username,
+            LastName = request.LastName,
+            PhoneNumber = request.PhoneNumber
+        };
+        var profile = new Profile
+        {
+            User = newUser,
+            Email = email,
+            FirstName = newUser.FirstName,
+            LastName = newUser.LastName,
+            Username = username,
+            PhoneNumber = newUser.PhoneNumber,
+            ProfilePictureUrl = request.ProfilePictureUrl
+        };
+        _dbContext.Profiles.Add(profile);
+
+        try
+        {
+            // User, profile and verified binding are created in the same database transaction.
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_Users_Email" or "IX_Users_ProviderId" or
+                "IX_FirebaseIdentityBindings_Issuer_Subject" })
+        {
+            // Concurrent registration or commit retry: resolve only the authenticated pair, never the colliding fields.
+            _dbContext.ChangeTracker.Clear();
+            existing = await boundUsers.SingleOrDefaultAsync(cancellationToken);
+            return existing == null ? null : await UpdateExistingAsync(existing, request, identity, cancellationToken);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ProfilePictureUrl))
+        {
+            await _publishEndpoint.Publish(new MoveProfileImageFromGoogleToS3Message { ProfileId = profile.Id },
+                cancellationToken);
+        }
+
+        return newUser;
+    }
+
+    private async Task<User?> UpdateExistingAsync(User user, UpdateUserRequest request, VerifiedFirebaseIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        if (user.Profile is null || user.Profile.IsDeleted)
+        {
+            return null;
+        }
+
+        user.PhoneNumber = request.PhoneNumber ?? user.PhoneNumber;
+        user.FirstName = request.FirstName ?? user.FirstName;
+        user.LastName = request.LastName ?? user.LastName;
+        user.IsEmailVerified = identity.IsEmailVerified;
+        if (string.IsNullOrWhiteSpace(user.Profile.ProfilePictureUrl))
+        {
+            user.Profile.ProfilePictureUrl = request.ProfilePictureUrl;
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
         return user;
     }
 

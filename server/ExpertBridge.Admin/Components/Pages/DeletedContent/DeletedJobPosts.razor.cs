@@ -3,9 +3,11 @@
 
 using System.Globalization;
 using ExpertBridge.Contract.Queries;
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
@@ -48,12 +50,30 @@ public sealed partial class DeletedJobPosts : ComponentBase
         }
     }
 
+    [Inject] private AdminModerationAccess Access { get; set; } = default!;
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
+    private bool denied;
+
+    private async Task<bool> CheckAccessAsync()
+    {
+        var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+        denied = await Access.GetAuthorizedIdAsync(caller) is null;
+        if (!denied) return true;
+        deletedJobPosts = [];
+        filteredJobPosts = [];
+        pagedJobPosts = [];
+        filteredCount = 0;
+        return false;
+    }
+
     protected override async Task OnInitializedAsync()
     {
         try
         {
+            if (!await CheckAccessAsync()) return;
             isLoading = true;
             deletedJobPosts = await GetDeletedJobPosts();
+            if (!await CheckAccessAsync()) return;
             UpdatePagedJobPosts(0, pageSize);
         }
         finally
@@ -64,8 +84,9 @@ public sealed partial class DeletedJobPosts : ComponentBase
         await base.OnInitializedAsync();
     }
 
-    private void OnPageChanged(PagerEventArgs args)
+    private async Task OnPageChanged(PagerEventArgs args)
     {
+        if (!await CheckAccessAsync()) return;
         UpdatePagedJobPosts(args.Skip, args.Top);
     }
 
@@ -89,18 +110,20 @@ public sealed partial class DeletedJobPosts : ComponentBase
         ).ToList();
     }
 
-    private void OnSearchChanged(string value)
+    private async Task OnSearchChanged(string value)
     {
+        if (!await CheckAccessAsync()) return;
         searchText = value;
         filteredJobPosts = GetFilteredJobPosts();
         filteredCount = filteredJobPosts.Count;
         UpdatePagedJobPosts(0, pageSize); // Reset to first page when search changes
     }
 
-    private void ClearSearch()
+    private async Task ClearSearch()
     {
+        if (!await CheckAccessAsync()) return;
         searchText = string.Empty;
-        OnSearchChanged(string.Empty);
+        await OnSearchChanged(string.Empty);
     }
 
     private void UpdatePagedJobPosts(int skip, int take)

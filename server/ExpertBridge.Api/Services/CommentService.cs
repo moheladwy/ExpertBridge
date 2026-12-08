@@ -268,124 +268,82 @@ public sealed class CommentService
             throw new ValidationException(validationResult.Errors);
         }
 
-        var post = await _dbContext.Posts
-            .Include(p => p.PostTags)
-            .ThenInclude(pt => pt.Tag) // Include tags for tagging service
-            .FirstOrDefaultAsync(p => p.Id == request.PostId);
-
-        var jobPosting = await _dbContext.JobPostings
-            .Include(p => p.JobPostingTags)
-            .ThenInclude(pt => pt.Tag)
-            .FirstOrDefaultAsync(p => p.Id == request.JobPostingId);
-
-        if (post == null && jobPosting == null)
+        if ((request.PostId is null) == (request.JobPostingId is null))
         {
-            // Consider throwing a more specific BadHttpRequestException or similar if PostId is invalid
-            throw new PostNotFoundException(
-                $"Post/JobPosting with id=({request.PostId})/({request.JobPostingId}) was not found for comment creation.");
+            throw new BadHttpRequestException("Select exactly one post or job posting for the comment.");
         }
 
-        Comment? parentComment = null;
-        if (!string.IsNullOrEmpty(request.ParentCommentId))
+        var (comment, post, jobPosting, parent) = await ContentVisibilityLocks.CommitAsync(_dbContext, async () =>
         {
-            parentComment = await _dbContext.Comments
-                .FirstOrDefaultAsync(c => c.Id == request.ParentCommentId);
-            if (parentComment == null)
+            var threadExists = request.PostId is not null
+                ? await _dbContext.PublicPosts().AnyAsync(p => p.Id == request.PostId)
+                : await _dbContext.PublicJobPostings().AnyAsync(j => j.Id == request.JobPostingId);
+            if (!threadExists)
+                throw new PostNotFoundException("The post or job posting for the comment was not found.");
+
+            ContentVisibilityLocks.CommentState? parent = null;
+            if (request.ParentCommentId is { } parentId)
             {
-                throw new CommentNotFoundException($"Parent comment with id={request.ParentCommentId} was not found.");
+                parent = await ContentVisibilityLocks.LockPublicCommentAsync(_dbContext, parentId)
+                    ?? throw new CommentNotFoundException($"Parent comment with id={parentId} was not found.");
+                if (parent.PostId != request.PostId || parent.JobPostingId != request.JobPostingId)
+                    throw new BadHttpRequestException($"Parent comment with id={parentId} belongs to a different post or job posting.");
+            }
+            else if (!await ContentVisibilityLocks.LockPublicThreadAsync(_dbContext, request.PostId, request.JobPostingId))
+            {
+                throw new PostNotFoundException("The post or job posting for the comment was not found.");
             }
 
-            // A reply must belong to the same post/job posting as its parent; otherwise it would be listed under
-            // neither thread when comments are loaded per post/job.
-            if (NullIfEmpty(parentComment.PostId) != NullIfEmpty(request.PostId) ||
-                NullIfEmpty(parentComment.JobPostingId) != NullIfEmpty(request.JobPostingId))
-            {
-                throw new BadHttpRequestException(
-                    $"Parent comment with id={request.ParentCommentId} belongs to a different post or job posting.");
-            }
-        }
+            if (!await ContentVisibilityLocks.LockPublicAuthorAsync(_dbContext, authorProfile.Id))
+                throw new UnauthorizedException("The comment author is unavailable.");
 
-        var comment = new Comment
+            var post = request.PostId is null ? null : await _dbContext.PublicPosts()
+                .Include(p => p.PostTags).ThenInclude(pt => pt.Tag).SingleAsync(p => p.Id == request.PostId);
+            var job = request.JobPostingId is null ? null : await _dbContext.PublicJobPostings()
+                .Include(p => p.JobPostingTags).ThenInclude(jt => jt.Tag).SingleAsync(j => j.Id == request.JobPostingId);
+            var comment = new Comment
+            {
+                AuthorId = authorProfile.Id, Content = request.Content.Trim(), ParentCommentId = request.ParentCommentId,
+                PostId = request.PostId, JobPostingId = request.JobPostingId
+            };
+            _dbContext.Comments.Add(comment);
+
+            if (request.Media?.Count > 0)
+            {
+                comment.Medias = await _mediaService.ProcessAndAttachMediaAsync(request.Media, comment,
+                    (media, target) => new CommentMedia
+                    {
+                        Comment = target, Name = _mediaService.SanitizeMediaName(target.Content),
+                        Type = media.Type, Key = media.Key
+                    }, _dbContext);
+            }
+            await _dbContext.SaveChangesAsync();
+            return (comment, post, job, parent);
+        });
+        var moderation = new DetectInappropriateCommentMessage
         {
-            AuthorId = authorProfile.Id,
-            Author = authorProfile,
-            Content = request.Content.Trim(),
-            ParentCommentId = request.ParentCommentId, // Can be null
-            ParentComment = parentComment, // Can be null
-            Post = post,
-            PostId = request.PostId,
-            JobPosting = jobPosting,
-            JobPostingId = request.JobPostingId
+            CommentId = comment.Id,
+            ModerationGeneration = comment.ModerationGeneration,
+            ModerationExpiresAt = DateTimeOffset.UtcNow + AuditedModerationWork.Lifetime
         };
 
-        await _dbContext.Comments.AddAsync(comment);
+        if (post is not null)
+            await _taggingService.AddTagsToUserProfileAsync(authorProfile.Id, post.PostTags.Select(pt => pt.Tag));
+        else if (jobPosting is not null)
+            await _taggingService.AddTagsToUserProfileAsync(authorProfile.Id, jobPosting.JobPostingTags.Select(jt => jt.Tag));
+        await _publishEndpoint.Publish(moderation);
 
-        if (request.Media?.Count > 0)
+        var notFound = $"Comment with id={comment.Id} was not found after creation.";
+        var current = await GetCommentAsync(comment.Id, authorProfile.Id) ?? throw new CommentNotFoundException(notFound);
+        // The notification model is detached; never assign detached public-query graphs to the tracked insert.
+        await _notificationFacade.NotifyNewCommentAsync(new Comment
         {
-            CommentMedia createCommentMediaFunc(MediaObjectRequest mediaReq, Comment c)
-            {
-                return new CommentMedia
-                {
-                    Comment = c,
-                    Name = _mediaService.SanitizeMediaName(c.Content), // Use a helper for safety
-                    Type = mediaReq.Type,
-                    Key = mediaReq.Key
-                };
-            }
-
-            comment.Medias = await _mediaService.ProcessAndAttachMediaAsync(
-                request.Media,
-                comment,
-                createCommentMediaFunc,
-                _dbContext
-            );
-        }
-
-        await _dbContext.SaveChangesAsync(); // Single save point for comment, media, grants, notifications
-
-        if (post != null)
-        {
-            await _taggingService.AddTagsToUserProfileAsync(
-                authorProfile.Id,
-                post.PostTags.Select(pt => pt.Tag)
-            );
-        }
-        else if (jobPosting != null)
-        {
-            await _taggingService.AddTagsToUserProfileAsync(
-                authorProfile.Id,
-                jobPosting.JobPostingTags.Select(pt => pt.Tag)
-            );
-        }
-
-        // Post-save actions
-        await _publishEndpoint.Publish(new DetectInappropriateCommentMessage
-        {
-            CommentId = comment.Id, // Id is now populated
-            Content = comment.Content,
-            AuthorId = comment.AuthorId
+            Id = comment.Id, Content = current.Content, AuthorId = authorProfile.Id, Author = authorProfile,
+            PostId = comment.PostId, Post = post, JobPostingId = comment.JobPostingId, JobPosting = jobPosting,
+            ParentComment = parent is null ? null : new Comment { Content = string.Empty, AuthorId = parent.AuthorId }
         });
-
-        // Actual dispatch of notifications
-        await _notificationFacade.NotifyNewCommentAsync(comment);
-
-        // Re-fetch to ensure all navigations are loaded for the response,
-        // especially if Author, Medias, Votes etc. are needed by SelectCommentResponseFromFullComment
-        // and weren't explicitly loaded or fixed up on the 'comment' instance.
-        // Using FirstOrDefaultAsync as Id is unique.
-        //var createdCommentWithIncludes = await _dbContext.Comments
-        //    .FullyPopulatedCommentQuery(c => c.Id == comment.Id)
-        //    .FirstOrDefaultAsync();
-
-        //if (createdCommentWithIncludes == null)
-        //{
-        //    // This should not happen if SaveChangesAsync() was successful and Id is correct.
-        //    // Log error.
-        //    throw new InvalidOperationException(
-        //        "Failed to retrieve the comment after creation, indicating a data consistency issue.");
-        //}
-
-        return comment.SelectCommentResponseFromFullComment(authorProfile.Id);
+        return await GetCommentAsync(comment.Id, authorProfile.Id)
+            ?? throw new CommentNotFoundException(notFound);
     }
 
     /// <summary>
@@ -428,12 +386,18 @@ public sealed class CommentService
     {
         ArgumentException.ThrowIfNullOrEmpty(commentId);
 
-        var comment = await _dbContext.Comments
-            .FullyPopulatedCommentByIdQuery(commentId)
-            .SelectCommentResponseFromFullComment(userProfileId)
-            .FirstOrDefaultAsync();
+        // Keep the single-comment DTO's immediate replies, but project only eligible rows in one snapshot.
+        var visible = await _dbContext.PublicComments()
+            .Where(c => c.Id == commentId || c.ParentCommentId == commentId)
+            .SelectFlatCommentResponse(userProfileId)
+            .ToListAsync();
 
-        return comment;
+        var comment = visible.SingleOrDefault(c => c.Id == commentId);
+        return comment is null ? null : comment with
+        {
+            Replies = visible.Where(c => c.ParentCommentId == commentId)
+                .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id, StringComparer.Ordinal).ToList()
+        };
     }
 
     /// <summary>
@@ -475,7 +439,7 @@ public sealed class CommentService
         ArgumentException.ThrowIfNullOrEmpty(postId);
 
         // Check if post exists - this is good practice to ensure valid foreign key
-        var postExists = await _dbContext.Posts.AnyAsync(p => p.Id == postId);
+        var postExists = await _dbContext.PublicPosts().AnyAsync(p => p.Id == postId);
         if (!postExists)
         {
             throw new PostNotFoundException($"Post with id={postId} was not found for retrieving comments.");
@@ -484,7 +448,7 @@ public sealed class CommentService
         // Load every comment of the post (top-level and replies at any depth) in one flat projection, then group
         // the replies under their top-level comment in memory. See CommentQueries.SelectFlatCommentResponse for
         // why this avoids issue #410, and BuildCommentTree for why the response is kept two levels deep.
-        var comments = await _dbContext.Comments
+        var comments = await _dbContext.PublicComments()
             .Where(c => c.PostId == postId)
             .SelectFlatCommentResponse(userProfileId)
             .ToListAsync();
@@ -529,7 +493,7 @@ public sealed class CommentService
         ArgumentException.ThrowIfNullOrEmpty(jobPostingId);
 
         // Check if post exists - this is good practice to ensure valid foreign key
-        var jobExists = await _dbContext.JobPostings.AnyAsync(p => p.Id == jobPostingId);
+        var jobExists = await _dbContext.PublicJobPostings().AnyAsync(p => p.Id == jobPostingId);
         if (!jobExists)
         {
             throw new PostNotFoundException(
@@ -537,7 +501,7 @@ public sealed class CommentService
         }
 
         // Same flat projection + in-memory grouping as GetCommentsByPostAsync.
-        var comments = await _dbContext.Comments
+        var comments = await _dbContext.PublicComments()
             .Where(c => c.JobPostingId == jobPostingId)
             .SelectFlatCommentResponse(userProfileId)
             .ToListAsync();
@@ -583,8 +547,7 @@ public sealed class CommentService
     /// var avgScore = totalUpvotes / (double)totalComments;
     /// </code>
     ///     **Privacy:**
-    ///     Returns all comments (public data).
-    ///     Future enhancement: filter deleted/hidden comments for non-moderators.
+    ///     Returns only effectively public top-level comments and their visible immediate replies.
     ///     Useful for tracking user engagement and building reputation scores.
     /// </remarks>
     public async Task<List<CommentResponse>> GetCommentsByProfileAsync(string profileId, string? userProfileId)
@@ -592,22 +555,21 @@ public sealed class CommentService
         ArgumentException.ThrowIfNullOrEmpty(profileId);
 
         // Check if profile exists
-        var profileExists = await _dbContext.Profiles.AnyAsync(p => p.Id == profileId);
+        var profileExists = await _dbContext.PublicProfiles().AnyAsync(p => p.Id == profileId);
         if (!profileExists)
         {
             throw new UserNotFoundException($"Profile with id={profileId} was not found for retrieving comments.");
         }
 
-        // currentMaybeUserProfileId is passed for consistency, but for "comments by profile X",
-        // the perspective for IsUpvoted/IsDownvoted is often the *requesting user*, not profileId.
-        // If profileId is meant to be the perspective, then pass profileId to SelectCommentResponseFromFullComment.
-        // Usually, it's the *current authenticated user's* perspective.
-        var comments = await _dbContext.Comments
-            .FullyPopulatedCommentQuery(c => c.AuthorId == profileId)
-            .SelectCommentResponseFromFullComment(userProfileId)
+        var visible = _dbContext.PublicComments();
+        var roots = visible.Where(c => c.AuthorId == profileId && c.ParentCommentId == null);
+        var comments = await visible
+            .Where(c => (c.AuthorId == profileId && c.ParentCommentId == null) ||
+                roots.Any(root => root.Id == c.ParentCommentId))
+            .SelectFlatCommentResponse(userProfileId)
             .ToListAsync();
 
-        return comments;
+        return comments.BuildCommentTree();
     }
 
     /// <summary>
@@ -697,51 +659,34 @@ public sealed class CommentService
             throw new ValidationException(validationResult.Errors);
         }
 
-        var comment = await _dbContext.Comments
-            // Include author to ensure we can map to CommentResponse, or FullyPopulatedCommentQuery does it.
-            // .Include(c => c.Author)
-            // .Include(c => c.Votes)
-            // .Include(c => c.Medias)
-            // For edit, we might only need the basic comment if not re-fetching with FullyPopulated later.
-            // Let's fetch with enough data or plan to re-fetch.
-            .FirstOrDefaultAsync(c => c.Id == commentId);
-
-        if (comment == null)
+        var generation = await ContentVisibilityLocks.CommitAsync(_dbContext, async () =>
         {
-            throw new CommentNotFoundException(
-                $"Comment with id={commentId} was not found for editing.");
-        }
+            var notFound = $"Comment with id={commentId} was not found for editing.";
+            var visible = await ContentVisibilityLocks.LockPublicCommentAsync(_dbContext, commentId)
+                ?? throw new CommentNotFoundException(notFound);
+            if (visible.AuthorId != editorProfile.Id)
+            {
+                _logger.LogWarning("User {EditorProfileId} attempted to edit comment {CommentId} owned by {AuthorId}.",
+                    editorProfile.Id, commentId, visible.AuthorId);
+                throw new UnauthorizedException($"User {editorProfile.Id} is not authorized to edit comment {commentId}.");
+            }
 
-        if (comment.AuthorId != editorProfile.Id)
+            var comment = await _dbContext.PublicComments().AsTracking().SingleAsync(c => c.Id == commentId);
+            var content = request.Content?.Trim();
+            if (string.IsNullOrEmpty(content) || comment.Content == content) return (long?)null;
+            comment.Content = content;
+            await _dbContext.SaveChangesAsync();
+            return comment.ModerationGeneration;
+        });
+        if (generation is { } revision)
         {
-            // Log this attempt
-            _logger.LogWarning("User {EditorProfileId} attempted to edit comment {CommentId} owned by {AuthorId}.",
-                editorProfile.Id, comment.Id, comment.AuthorId);
-            throw new UnauthorizedException(
-                $"User {editorProfile.Id} is not authorized to edit comment {commentId}.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.Content) && comment.Content != request.Content.Trim())
-        {
-            comment.Content = request.Content.Trim();
-
-            await _dbContext.SaveChangesAsync(); // Save only if actual changes were made
-
-            // Offload to inappropriate content detection
             await _publishEndpoint.Publish(new DetectInappropriateCommentMessage
             {
-                CommentId = comment.Id, Content = comment.Content, AuthorId = comment.AuthorId
+                CommentId = commentId, ModerationGeneration = revision,
+                ModerationExpiresAt = DateTimeOffset.UtcNow + AuditedModerationWork.Lifetime
             });
         }
-
-        // Return the potentially updated comment, mapped to response
-        // Re-fetch with full population to ensure response is complete.
-        var updatedCommentEntity = await _dbContext.Comments
-            .FullyPopulatedCommentByIdQuery(commentId)
-            .SelectCommentResponseFromFullComment(editorProfile.Id)
-            .FirstOrDefaultAsync();
-
-        return updatedCommentEntity;
+        return await GetCommentAsync(commentId, editorProfile.Id);
     }
 
     /// <summary>
@@ -835,189 +780,44 @@ public sealed class CommentService
         ArgumentException.ThrowIfNullOrEmpty(commentId);
         ArgumentNullException.ThrowIfNull(voterProfile);
 
-        // Fetch comment with necessary includes for vote processing and notification
-        var comment = await _dbContext.Comments
-            .Include(c => c.Author) // Needed for notification recipient
-            // .Include(c => c.Votes) // Not strictly needed here if we query CommentVotes separately
-            .FirstOrDefaultAsync(c => c.Id == commentId);
-
-        if (comment == null)
+        var notFound = $"Comment with id={commentId} was not found for voting.";
+        var notify = await ContentVisibilityLocks.CommitAsync(_dbContext, async () =>
         {
-            throw new CommentNotFoundException($"Comment with id={commentId} was not found for voting.");
-        }
+            if (await ContentVisibilityLocks.LockPublicCommentAsync(_dbContext, commentId) is null)
+                throw new CommentNotFoundException(notFound);
 
-        var vote = await _dbContext.CommentVotes
-            // .Include(v => v.Comment) // Not needed if comment is already fetched
-            // .ThenInclude(c => c.Author)
-            .FirstOrDefaultAsync(v => v.CommentId == commentId && v.ProfileId == voterProfile.Id);
-
-        if (vote == null)
-        {
-            vote = new CommentVote
+            var vote = await _dbContext.CommentVotes
+                .SingleOrDefaultAsync(v => v.CommentId == commentId && v.ProfileId == voterProfile.Id);
+            if (vote is null)
             {
-                ProfileId = voterProfile.Id,
-                Profile = voterProfile,
-                CommentId = comment.Id,
-                Comment = comment,
-                IsUpvote = isUpvoteIntent
-            };
-
-            await _dbContext.CommentVotes.AddAsync(vote);
-        }
-        else
-        {
-            if (vote.IsUpvote == isUpvoteIntent) // upvoting an already upvoted comment
+                _dbContext.CommentVotes.Add(new CommentVote
+                {
+                    ProfileId = voterProfile.Id, CommentId = commentId, IsUpvote = isUpvoteIntent
+                });
+            }
+            else if (vote.IsUpvote == isUpvoteIntent)
             {
                 _dbContext.CommentVotes.Remove(vote);
-                vote = null;
+                await _dbContext.SaveChangesAsync();
+                return false;
             }
-            else // upvoting a downvoted comment, or downvoting an upvoted one
+            else
             {
                 vote.IsUpvote = isUpvoteIntent;
             }
-        }
-
-        await _dbContext.SaveChangesAsync();
-
-        if (vote != null)
+            await _dbContext.SaveChangesAsync();
+            return true;
+        });
+        if (notify)
         {
-            // Ensure voteToNotify.Comment and voteToNotify.Profile (voterProfile) are loaded for the facade
-            // voteToNotify.Comment is 'comment' which has Author loaded.
-            // voteToNotify.Profile will be voterProfile.
-
-            vote.Comment = comment;
-            await _notificationFacade.NotifyCommentVotedAsync(vote);
+            var comment = await _dbContext.PublicComments().Include(c => c.Author)
+                .SingleOrDefaultAsync(c => c.Id == commentId) ?? throw new CommentNotFoundException(notFound);
+            await _notificationFacade.NotifyCommentVotedAsync(new CommentVote
+            {
+                CommentId = commentId, ProfileId = voterProfile.Id, Comment = comment, IsUpvote = isUpvoteIntent
+            });
         }
-
-        // Re-fetch the comment with all details for the response
-        var updatedComment = await _dbContext.Comments
-            .FullyPopulatedCommentByIdQuery(commentId)
-            .SelectCommentResponseFromFullComment(voterProfile.Id)
-            .FirstAsync();
-
-        return updatedComment;
+        return await GetCommentAsync(commentId, voterProfile.Id) ?? throw new CommentNotFoundException(notFound);
     }
 
-    // <summary>
-    /// Deletes a comment with authorization checks and cascade handling for nested replies.
-    /// </summary>
-    /// <param name="commentId">The unique identifier of the comment to delete.</param>
-    /// <param name="deleterProfile">The authenticated user profile attempting the deletion.</param>
-    /// <returns>
-    ///     A task containing true if deletion successful or comment already deleted (idempotent),
-    ///     false if deletion failed.
-    /// </returns>
-    /// <exception cref="ArgumentException">Thrown when commentId is null or empty.</exception>
-    /// <exception cref="ArgumentNullException">Thrown when deleterProfile is null.</exception>
-    /// <exception cref="ForbiddenAccessException">Thrown when the deleter is not the comment author.</exception>
-    /// <remarks>
-    ///     **Authorization Model:**
-    ///     Only the comment author can delete their own comments.
-    ///     Future enhancement: Allow moderators/admins to delete any comment.
-    ///     **Idempotent Deletion:**
-    ///     If comment not found, returns true (HTTP 204 semantics: resource doesn't exist = success state).
-    ///     This prevents errors from duplicate DELETE requests.
-    ///     **Cascade Deletion:**
-    ///     When a comment is deleted, the following are also removed via EF Core cascade delete:
-    ///     - All CommentVotes on this comment
-    ///     - All CommentMedia attachments
-    ///     - All nested replies (Comments where ParentCommentId == this comment's ID)
-    ///     **WARNING:** Deleting a comment with replies removes entire thread:
-    ///     <code>
-    /// Comment A
-    ///     ↓ ParentCommentId
-    /// Comment B (reply to A)
-    ///     ↓ ParentCommentId
-    /// Comment C (reply to B)
-    ///
-    /// DELETE Comment A → Cascade deletes B and C
-    /// </code>
-    ///     **Cascade Configuration:**
-    ///     Defined in CommentEntityConfiguration:
-    ///     <code>
-    /// builder.HasMany(c => c.Replies)
-    ///     .WithOne(c => c.ParentComment)
-    ///     .OnDelete(DeleteBehavior.Cascade);
-    /// </code>
-    ///     **Alternative Approach (Not Implemented):**
-    ///     Soft delete pattern:
-    ///     - Set IsDeleted = true
-    ///     - Set Content = "[deleted]"
-    ///     - Keep comment visible with placeholder
-    ///     - Preserve nested reply threads
-    ///     **Example Usage:**
-    ///     <code>
-    /// try {
-    ///     var deleted = await commentService.DeleteCommentAsync(
-    ///         "comment123",
-    ///         currentUserProfile
-    ///     );
-    ///     if (deleted) {
-    ///         // Comment and all replies removed
-    ///     }
-    /// } catch (ForbiddenAccessException) {
-    ///     // User tried to delete someone else's comment
-    /// }
-    /// </code>
-    ///     **Security Considerations:**
-    ///     - Authorization checked before deletion
-    ///     - Commented code shows pattern for moderator override
-    ///     - Failed attempts should be logged (currently commented)
-    ///     **Database Effects:**
-    ///     Single transaction removes:
-    ///     1. Comment entity
-    ///     2. CommentVotes (cascade)
-    ///     3. CommentMedia (cascade)
-    ///     4. Nested replies (cascade)
-    ///     5. PostTag/JobPostingTag associations (if any)
-    ///     **UI Considerations:**
-    ///     Should warn user before deleting comments with replies:
-    ///     "This will delete X replies. Are you sure?"
-    ///     **Future Enhancements:**
-    ///     - Soft delete for better user experience
-    ///     - Moderator deletion with audit log
-    ///     - Restore deleted comments within time window
-    ///     - Archive instead of hard delete
-    ///     This method provides permanent deletion with cascade for data integrity.
-    /// </remarks>
-    public async Task<bool> DeleteCommentAsync(string commentId, Profile deleterProfile)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(commentId);
-        ArgumentNullException.ThrowIfNull(deleterProfile);
-
-        var comment = await _dbContext.Comments
-            .Include(c => c.Replies)
-            .FirstOrDefaultAsync(c => c.Id == commentId);
-
-        if (comment == null)
-        {
-            // Don't throw if not found for DELETE, just return false (idempotency)
-            // Or, if you prefer to throw, the controller should catch and return NoContent still.
-            // For strict idempotency, "resource not found" is a success state for DELETE.
-            return true; // Or false if you want to signal "wasn't there to delete"
-        }
-
-        if (comment.AuthorId != deleterProfile.Id)
-        {
-            //Optionally, check for admin / moderator roles if they can delete others' comments
-            //if (!await _userService.IsAdminOrModeratorAsync(deleterProfile))
-            //{
-            //    _logger.LogWarning("User {DeleterProfileId} attempted to delete comment {CommentId} owned by {AuthorId}.", deleterProfile.Id, comment.Id, comment.AuthorId);
-            //    throw new ForbiddenAccessException($"User {deleterProfile.Id} is not authorized to delete comment {commentId}.");
-            //}
-
-            throw new ForbiddenAccessException(
-                $"User {deleterProfile.Id} is not authorized to delete comment {commentId}.");
-        }
-
-        _dbContext.Comments.Remove(comment);
-        await _dbContext.SaveChangesAsync();
-
-        return true;
-    }
-
-    private static string? NullIfEmpty(string? value)
-    {
-        return string.IsNullOrEmpty(value) ? null : value;
-    }
 }

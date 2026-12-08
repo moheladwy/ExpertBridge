@@ -124,13 +124,9 @@ const LoginPage: React.FC = () => {
 	 * Update success state when authentication succeeds through any method
 	 */
 	useEffect(() => {
-		// Use microtask to avoid synchronous setState in effect
-		Promise.resolve().then(() => {
-			setSuccess(isLoggedIn || loggedInUser !== null || authUser !== null);
-		});
-		if (isLoggedIn || loggedInUser != null || authUser !== null) {
-			toast.success("Login successful!");
-		}
+		const signedIn = isLoggedIn || Boolean(loggedInUser || authUser);
+		void Promise.resolve().then(() => setSuccess(signedIn));
+		if (signedIn) toast.success("Login successful!");
 	}, [isLoggedIn, loggedInUser, createUserSuccess, authUser]);
 
 	/**
@@ -146,16 +142,9 @@ const LoginPage: React.FC = () => {
 			});
 			signOut();
 		} else if (createError || createErrorMessage) {
-			console.error(
-				"Google login error:",
-				createError || createErrorMessage
-			);
-			toast.error("Google login failed. Please try again.");
-			// Use microtask to avoid synchronous setState in effect
-			Promise.resolve().then(() => {
-				setSignInError("Google login failed. Please try again.");
-			});
-			signOut();
+			const message = createErrorMessage ?? "Google login failed. Please try again.";
+			toast.error(message);
+			void Promise.resolve().then(() => setSignInError(message));
 		}
 	}, [error, createError, createErrorMessage, signOut]);
 
