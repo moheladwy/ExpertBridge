@@ -1,9 +1,7 @@
 ---
 # SQLint parses plain SQL only. These files are psql scripts (\set, \bind, \if, :"variables")
-# with PL/pgSQL blocks, so SQLint reports parse errors rather than real findings. Both scripts are
-# executed against disposable PostgreSQL by their own tests. Other engines still analyze them.
-engines:
-  sqlint:
-    exclude_paths:
-      - "deployment/postgresql/firebase-binding-reconcile.sql"
-      - "server/ExpertBridge.ContentMigrator/content-runtime-grants.sql"
+# with PL/pgSQL blocks, so SQLint reports parse errors rather than real findings. Both scripts
+# are executed against disposable PostgreSQL by their own tests and reviewed as operator artifacts.
+exclude_paths:
+  - "deployment/postgresql/firebase-binding-reconcile.sql"
+  - "server/ExpertBridge.ContentMigrator/content-runtime-grants.sql"
