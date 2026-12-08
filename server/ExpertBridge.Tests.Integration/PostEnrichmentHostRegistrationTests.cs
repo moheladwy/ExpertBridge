@@ -24,8 +24,12 @@ public sealed class PostEnrichmentHostRegistrationTests
         var services = new ServiceCollection().AddAuditedPostEnrichment(config);
 
         services.Any(s => s.ServiceType == typeof(AuditedPostEnrichmentDispatcher)).ShouldBe(enabled);
-        services.Any(s => s.ServiceType == typeof(IAuditedPostTagger)).ShouldBe(enabled);
         services.Any(s => s.ServiceType == typeof(IHostedService) && s.ImplementationType == typeof(AuditedPostEnrichmentWorker))
             .ShouldBe(enabled);
+        // The same decision gates the legacy regular-Post route, which is registered either way and inert when enabled.
+        services.Single(s => s.ServiceType == typeof(AuditedPostEnrichmentMode)).ImplementationInstance
+            .ShouldBeOfType<AuditedPostEnrichmentMode>().IsEnabled.ShouldBe(enabled);
+        services.Any(s => s.ServiceType == typeof(LegacyPostEnrichment)).ShouldBeTrue();
+        services.Any(s => s.ServiceType == typeof(IPostTagModel)).ShouldBeTrue();
     }
 }

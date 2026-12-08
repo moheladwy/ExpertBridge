@@ -20,6 +20,7 @@ using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Data.Interceptors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace ExpertBridge.Tests.Integration;
@@ -30,6 +31,29 @@ public sealed class OwnerDeleteContentTests(PostgresFixture database)
 {
     private static readonly DateTime OriginalEdit = new(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
     private static readonly DateTime OriginalStamp = OriginalEdit.AddHours(1);
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post)]
+    [InlineData(ContentDeletionTargetKind.Comment)]
+    public async Task OwnerDelete_StampsTheHostTimeProvider(ContentDeletionTargetKind kind)
+    {
+        var seed = await SeedAsync(kind, false);
+        var clock = new ModerationTestClock { Now = new DateTimeOffset(2031, 4, 5, 6, 7, 8, TimeSpan.Zero) };
+        using var services = new ServiceCollection()
+            .AddSingleton<IDbContextFactory<ExpertBridgeDbContext>>(new TestContextFactory(database.ConnectionString, []))
+            .AddSingleton<TimeProvider>(clock)
+            .AddScoped<OwnerDeleteContentCommand>()
+            .BuildServiceProvider();
+        using var scope = services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<OwnerDeleteContentCommand>()
+                .ExecuteAsync(kind, seed.TargetId, seed.UserId, Guid.NewGuid()))
+            .ShouldBe(OwnerDeleteContentResult.NoContent);
+
+        await using var verify = database.CreateContext();
+        var deletion = await verify.ContentDeletionAuditEvents.SingleAsync(e => e.TargetId == seed.TargetId);
+        deletion.OccurredAt.ShouldBe(clock.Now.UtcDateTime);
+        (await TargetAsync(verify, kind, seed.TargetId)).DeletedAt.ShouldBe(clock.Now.UtcDateTime);
+    }
 
     [Theory]
     [InlineData(ContentDeletionTargetKind.Post, false)]
@@ -421,7 +445,8 @@ public sealed class OwnerDeleteContentTests(PostgresFixture database)
         target.DeletedByActorId = deletion.ActorId;
         target.DeletionReason = deletion.Reason;
         target.CurrentDeletionEventId = actor is null ? null : deletion.Id;
-        await db.SaveChangesAsync();
+        // A legacy (unknown) hide has no current event, which the database now only accepts from a fixture seed.
+        await (actor is null ? LegacyVisibility.WriteAsync(db, () => db.SaveChangesAsync()) : db.SaveChangesAsync());
         await transaction.CommitAsync();
         return deletion;
     }
@@ -432,14 +457,7 @@ public sealed class OwnerDeleteContentTests(PostgresFixture database)
     {
         await using var db = database.CreateContext();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var changed = kind == ContentDeletionTargetKind.Post
-            ? await RestoreProjectionAsync(db.Posts, targetId, observedDeletion, ct)
-            : await RestoreProjectionAsync(db.Comments, targetId, observedDeletion, ct);
-        if (changed == 0)
-        {
-            return null;
-        }
-
+        // Like the restore command: the restore event first, so the database accepts clearing this exact deletion.
         var restore = new ContentDeletionAuditEvent
         {
             Id = Guid.NewGuid(), OperationId = Guid.NewGuid(), TargetKind = kind, TargetId = targetId,
@@ -448,6 +466,14 @@ public sealed class OwnerDeleteContentTests(PostgresFixture database)
         };
         db.ContentDeletionAuditEvents.Add(restore);
         await db.SaveChangesAsync(ct);
+        var changed = kind == ContentDeletionTargetKind.Post
+            ? await RestoreProjectionAsync(db.Posts, targetId, observedDeletion, ct)
+            : await RestoreProjectionAsync(db.Comments, targetId, observedDeletion, ct);
+        if (changed == 0)
+        {
+            return null; // Disposing the uncommitted transaction discards the restore event.
+        }
+
         await transaction.CommitAsync(ct);
         return restore.Id;
     }

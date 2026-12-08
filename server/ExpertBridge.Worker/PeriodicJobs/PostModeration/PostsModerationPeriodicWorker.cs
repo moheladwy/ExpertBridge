@@ -10,26 +10,37 @@ using Quartz;
 
 namespace ExpertBridge.Worker.PeriodicJobs.PostModeration;
 
-/// <summary>Retries unprocessed posts with the revision selected from the database, not legacy flags for downstream work.</summary>
+/// <summary>
+///     Retries unprocessed posts with the revision selected from the database, not legacy flags for downstream work.
+///     While audited enrichment is off, also re-requests legacy tags/embeddings for eligible posts missing them.
+/// </summary>
 internal sealed class PostsModerationPeriodicWorker(ExpertBridgeDbContext db, IPublishEndpoint publisher,
-    AuditedAiModerationReadiness readiness) : IJob
+    AuditedAiModerationReadiness readiness, AuditedPostEnrichmentMode enrichment) : IJob
 {
     public async Task Execute(IJobExecutionContext context)
     {
-        if (readiness.Actor is null)
-        {
-            return;
-        }
         var ct = context.CancellationToken;
-        var expires = readiness.UtcNow + AuditedModerationWork.Lifetime;
-        var work = await db.Posts.Where(p => !p.IsProcessed)
-            .Select(p => new DetectInappropriatePostMessage
-            {
-                PostId = p.Id, IsJobPosting = false, ModerationGeneration = p.ModerationGeneration, ModerationExpiresAt = expires
-            }).ToListAsync(ct);
-        foreach (var target in work)
+        var moderationOn = readiness.Actor is not null;
+        if (moderationOn)
         {
-            await publisher.Publish(target, ct);
+            var expires = readiness.UtcNow + AuditedModerationWork.Lifetime;
+            // Only currently public revisions: a deleted/banned author or hidden thread would be deferred by the
+            // handler's pre-check on every period. Such revisions stay unprocessed and are selected again once public.
+            var work = await db.PublicPosts().Where(p => !p.IsProcessed)
+                .Select(p => new DetectInappropriatePostMessage
+                {
+                    PostId = p.Id, IsJobPosting = false, ModerationGeneration = p.ModerationGeneration,
+                    ModerationExpiresAt = expires
+                }).ToListAsync(ct);
+            foreach (var target in work)
+            {
+                await publisher.Publish(target, ct);
+            }
+        }
+
+        if (!enrichment.IsEnabled)
+        {
+            await LegacyPostEnrichment.RequeueMissingAsync(db, publisher, moderationOn, ct);
         }
     }
 }

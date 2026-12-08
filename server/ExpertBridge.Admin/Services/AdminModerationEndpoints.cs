@@ -29,6 +29,9 @@ internal static class AdminModerationEndpoints
         services.AddScoped<AdminDeletedContent>();
         services.AddScoped<AdminContentRestore>();
         services.AddScoped<AdminReportedContentDelete>();
+        services.AddScoped<AdminReportResolution>();
+        services.AddScoped<AdminTagManagement>();
+        services.AddScoped<AdminUserProfiles>();
         services.AddSingleton<AdminRestoreReadiness>();
         services.AddSingleton<AdminRestoreLimiter>();
         services.AddScoped<ModerationContentCommand>();

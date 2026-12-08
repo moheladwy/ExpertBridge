@@ -27,6 +27,8 @@ public partial class ModerationReportDetail : ComponentBase
     private ModerationReport? _report;
     private AdminReportRestoreCandidate? _restoreCandidate;
     private AdminReportDeleteCandidate? _deleteCandidate;
+    private AdminReportResolveCandidate? _resolveCandidate;
+    private PublicPreview? _preview;
 
     [Parameter] public required string Id { get; set; }
     [Inject] private IDbContextFactory<ExpertBridgeDbContext> DbFactory { get; set; } = default!;
@@ -41,6 +43,7 @@ public partial class ModerationReportDetail : ComponentBase
     [Inject] private ModerationReportService ModerationReportService { get; set; } = default!;
     [Inject] private AdminContentRestore ContentRestore { get; set; } = default!;
     [Inject] private AdminReportedContentDelete ContentDelete { get; set; } = default!;
+    [Inject] private AdminReportResolution ReportResolution { get; set; } = default!;
 
     protected override Task OnParametersSetAsync() => LoadReportAsync();
 
@@ -53,12 +56,15 @@ public partial class ModerationReportDetail : ComponentBase
         _jobPostingResponse = null;
         _restoreCandidate = null;
         _deleteCandidate = null;
+        _resolveCandidate = null;
+        _preview = null;
         try
         {
             var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
             if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
             var restore = await ModerationReportService.ReadRestoreCandidateAsync(caller, id);
             var delete = await ModerationReportService.ReadDeleteCandidateAsync(caller, id);
+            var resolve = await ModerationReportService.ReadResolveCandidateAsync(caller, id);
             if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
             await using var db = await DbFactory.CreateDbContextAsync();
             var stamp = db.Database.SqlQuery<ReportReviewStamp>($"""
@@ -84,18 +90,30 @@ public partial class ModerationReportDetail : ComponentBase
                     .FirstOrDefaultAsync(j => j.Id == report.ContentId);
                 job = jobPost?.SelectJopPostingResponseFromFullJobPosting(report.AuthorId);
             }
+            // Text is shown only while the exact reported target is effectively public (live, unbanned author,
+            // visible thread and ancestry), i.e. exactly what any visitor could read. Hidden items stay metadata-only.
+            PublicPreview? preview = report?.ContentType switch
+            {
+                ContentTypes.Post => await db.PublicPosts().Where(p => p.Id == report.ContentId && p.AuthorId == report.AuthorId)
+                    .Select(p => new PublicPreview(p.Title, p.Content)).SingleOrDefaultAsync(),
+                ContentTypes.Comment => await db.PublicComments().Where(c => c.Id == report.ContentId && c.AuthorId == report.AuthorId)
+                    .Select(c => new PublicPreview(null, c.Content)).SingleOrDefaultAsync(),
+                _ => null
+            };
             if (version != _loadVersion) return;
             if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
             if (version != _loadVersion) return;
             _denied = false;
             _report = report;
             _jobPostingResponse = job;
+            _preview = preview;
             if (shown is not null)
             {
                 // Attach only the action whose report revision matches the fields actually displayed. The
                 // handler uses that same captured review rather than loading a newer one after confirmation.
                 _restoreCandidate = restore?.Revision == shown.Revision ? restore : null;
                 _deleteCandidate = delete?.Revision == shown.Revision ? delete : null;
+                _resolveCandidate = resolve?.Revision == shown.Revision ? resolve : null;
             }
         }
         finally { if (version == _loadVersion) _isLoading = false; }
@@ -121,7 +139,6 @@ public partial class ModerationReportDetail : ComponentBase
                 ShowNotification(NotificationSeverity.Warning, "Deletion not applied", result.Code switch
                 {
                     "manual_delete_disabled" => "Manual deletion is disabled.",
-                    "media_unavailable" => "Required media could not be verified. No changes were saved.",
                     "moderation_rate_limited" => "Too many moderation attempts. Try again shortly.",
                     _ => "The report or content is no longer eligible. Review the current state before retrying."
                 });
@@ -148,6 +165,31 @@ public partial class ModerationReportDetail : ComponentBase
                 ShowNotification(NotificationSeverity.Success, "Content restored", "The linked report was resolved.");
             else
                 ShowNotification(NotificationSeverity.Warning, "Restore not applied", result.Code!);
+            await LoadReportAsync();
+        }
+        finally { _updating = false; }
+    }
+
+    private async Task ResolveReportAsync(AdminReportResolveCandidate reviewed)
+    {
+        if (_updating || reviewed.ReportId != Id || _resolveCandidate != reviewed) return;
+        _updating = true;
+        try
+        {
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            if (await Access.GetAuthorizedIdAsync(caller) is null) { Deny(); return; }
+            if (await DialogService.Confirm("Resolve this report without changing the content or its visibility?",
+                    "Confirm report resolution") != true || reviewed.ReportId != Id || _resolveCandidate != reviewed) return;
+
+            caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await ReportResolution.ResolveAsync(caller, reviewed);
+            if (result.StatusCode == 403) { Deny(); return; }
+            if (result.StatusCode == 204)
+                ShowNotification(NotificationSeverity.Success, "Report resolved", "The content was not changed.");
+            else
+                ShowNotification(NotificationSeverity.Warning, "Report not resolved", result.Code == "moderation_rate_limited"
+                    ? "Too many moderation attempts. Try again shortly."
+                    : "The report changed after review. Review the current state before retrying.");
             await LoadReportAsync();
         }
         finally { _updating = false; }
@@ -199,9 +241,12 @@ public partial class ModerationReportDetail : ComponentBase
         _jobPostingResponse = null;
         _restoreCandidate = null;
         _deleteCandidate = null;
+        _resolveCandidate = null;
+        _preview = null;
     }
 
     private sealed record ReportReviewStamp(string Id, string Revision);
+    private sealed record PublicPreview(string? Title, string Body);
 
     private void NavigateBack()
     {

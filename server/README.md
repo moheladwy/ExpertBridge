@@ -189,7 +189,7 @@ ExpertBridge.sln
     -   Global exception handling
 -   **Dependencies**: Application, Core, Data, Extensions, Notifications, Contract
 -   **Key Features**:
-    -   Automatic EF migrations in Development
+    -   Content schema readiness check at startup (content migrations are applied by `ExpertBridge.ContentMigrator`)
     -   Prometheus metrics endpoint
     -   CORS policies for web clients
     -   Serilog request logging with OpenTelemetry
@@ -201,7 +201,11 @@ ExpertBridge.sln
     -   Content moderation interface
     -   User management
     -   System monitoring and reporting
-    -   Admin authentication via ASP.NET Core Identity
+    -   Admin authentication via ASP.NET Core Identity. Every dashboard page and `/api/admin/*` route also requires the
+        operator-provisioned grant (`AdminModeration:ApprovedAdminIds`, rechecked at the service boundary for
+        sensitive circuit actions). Self-registration is disabled unless `AdminIdentity:AllowSelfRegistration=true`,
+        and confirmation links are never shown. Operators create, confirm and grant accounts as described in
+        `docs/admin-accounts.md`.
 -   **Dependencies**: Core, Data, Extensions
 -   **Key Features**:
     -   Radzen UI component library
@@ -321,7 +325,7 @@ ExpertBridge.sln
     -   Quartz.NET with PostgreSQL persistence
     -   Idempotent consumer pattern
     -   Retry policies for fault tolerance
-    -   Automatic EF migrations on startup
+    -   Automatic Quartz database migrations on startup (content migrations are applied by `ExpertBridge.ContentMigrator`)
 
 #### **ExpertBridge.Host** (Orchestration)
 
@@ -736,9 +740,20 @@ Groq__Model=openai/gpt-oss-120b
 
 ## Database and EF Core
 
-### Automatic Migrations
+### Applying Content Migrations
 
-The API and Worker projects apply EF Core migrations automatically at startup in Development environment.
+No host applies `ExpertBridgeDbContext` migrations, in any environment, and neither does the Aspire AppHost. Run the
+separate migrator with the content schema owner's connection:
+
+```bash
+EXPERTBRIDGE_CONTENT_MIGRATOR_CONNECTION="Host=localhost;Port=5432;Database=ExpertBridgeDb;Username=<owner>;Password=<secret>" \
+  dotnet run --project ExpertBridge.ContentMigrator -- apply
+```
+
+Outside Development/Testing, the API, Admin and Worker refuse to start until every content migration is recorded.
+In deployed environments, also apply `ExpertBridge.ContentMigrator/content-runtime-grants.sql` to each runtime login
+after migrating. The Admin Identity (`AdminDbContext`) and Worker Quartz databases still migrate at startup. See
+`docs/issue-367-deletion-audit-and-restore-plan.md` (Merge and deploy checklist) for the production order.
 
 ### Manual Migration Commands
 
@@ -806,7 +821,7 @@ Configure via `appsettings.json` or environment variables:
 ### Important Notes
 
 -   Always test migrations in development before applying to production
--   Use `dotnet ef migrations script` to generate SQL scripts for production deployment
+-   Use the `ExpertBridge.ContentMigrator` tool (not `dotnet ef database update`) to apply content migrations outside local development
 -   Pgvector extension must be installed on PostgreSQL 18: `CREATE EXTENSION IF NOT EXISTS vector;`
 -   Connection strings support User Secrets in development (right-click project → Manage User Secrets)
 -   See Configuration section above for complete user secrets examples

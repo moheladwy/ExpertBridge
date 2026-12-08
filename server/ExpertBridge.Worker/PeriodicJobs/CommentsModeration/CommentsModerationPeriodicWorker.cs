@@ -22,7 +22,9 @@ internal sealed class CommentsModerationPeriodicWorker(ExpertBridgeDbContext db,
         }
         var ct = context.CancellationToken;
         var expires = readiness.UtcNow + AuditedModerationWork.Lifetime;
-        var work = await db.Comments.Where(c => !c.IsProcessed)
+        // Only currently public revisions: an unavailable author or hidden thread/ancestor would be deferred by the
+        // handler's pre-check on every period. Such revisions stay unprocessed and are selected again once public.
+        var work = await db.PublicComments().Where(c => !c.IsProcessed)
             .Select(c => new DetectInappropriateCommentMessage
             {
                 CommentId = c.Id, ModerationGeneration = c.ModerationGeneration, ModerationExpiresAt = expires

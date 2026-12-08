@@ -1,5 +1,6 @@
 using ExpertBridge.Application.Services;
 using ExpertBridge.Core.Entities.ContentDeletion;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace ExpertBridge.Worker.Services;
@@ -21,6 +22,8 @@ public static class AuditedAiModerationRegistration
     public static IServiceCollection AddAuditedAiModeration(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        // The handler routes clean Post decisions by the same enrichment decision as AddAuditedPostEnrichment.
+        services.TryAddSingleton(AuditedPostEnrichmentMode.FromConfiguration(configuration));
         return services.AddModerationMediaVerification(configuration)
             .Configure<AuditedAiModerationOptions>(configuration.GetSection(AuditedAiModerationOptions.Section))
             .AddScoped<AuditedAiModerationReadiness>()

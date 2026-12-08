@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ExpertBridge.Core.Entities.Comments;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Entities.CommentVotes;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.Media.CommentMedia;
@@ -267,7 +268,8 @@ public sealed class ProfileHistoryFixture(PostgresFixture database) : IAsyncLife
         }
         for (var i = 0; i < 5; i++)
             db.Add(new Post { Id = Id("p" + i), AuthorId = Id("owner"), Title = $"Visible post {i}", Content = "post" });
-        db.Add(new Post { Id = Id("p-gone"), AuthorId = Id("owner"), Title = "PRIVATE DELETED TITLE", Content = "gone", IsDeleted = true });
+        // Hidden below as a pre-audit (legacy) hide: inserting hidden content without a deletion event is rejected.
+        db.Add(new Post { Id = Id("p-gone"), AuthorId = Id("owner"), Title = "PRIVATE DELETED TITLE", Content = "gone" });
         db.Add(new Post { Id = Id("p-other"), AuthorId = Id("other"), Title = "other", Content = "other" });
         db.Add(new JobPosting { Id = Id("job"), AuthorId = Id("other"), Title = "job", Content = "job", Budget = 1, Area = "Cairo" });
         for (var i = 0; i < 5; i++)
@@ -275,7 +277,7 @@ public sealed class ProfileHistoryFixture(PostgresFixture database) : IAsyncLife
         // Live roots on hidden threads must not count or appear as title-less history rows.
         db.Add(new Comment { Id = Id("c5hidden"), AuthorId = Id("owner"), PostId = Id("p-gone"), Content = "comment on deleted post" });
         db.Add(new Comment { Id = Id("c6job"), AuthorId = Id("owner"), JobPostingId = Id("job"), Content = "job comment" });
-        db.Add(new Comment { Id = Id("c-gone"), AuthorId = Id("owner"), PostId = Id("p0"), Content = "gone", IsDeleted = true });
+        db.Add(new Comment { Id = Id("c-gone"), AuthorId = Id("owner"), PostId = Id("p0"), Content = "gone" });
         db.Add(new Comment { Id = Id("c-hidden-reply"), AuthorId = Id("other"), PostId = Id("p0"), ParentCommentId = Id("c-gone"), Content = "reply under deleted root" });
         db.Add(new Comment { Id = Id("c-reply"), AuthorId = Id("owner"), PostId = Id("p0"), ParentCommentId = Id("c0"), Content = "reply" });
         db.Add(new Comment { Id = Id("c-other"), AuthorId = Id("other"), PostId = Id("p-other"), Content = "other" });
@@ -307,6 +309,8 @@ public sealed class ProfileHistoryFixture(PostgresFixture database) : IAsyncLife
             db.Add(new Comment { Id = Id($"large-c{i:D3}"), AuthorId = Id("large"), PostId = Id("p-other"), Content = "large history comment" });
         }
         await db.SaveChangesAsync();
+        (await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, Id("p-gone"))).ShouldBe(1);
+        (await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Comment, Id("c-gone"))).ShouldBe(1);
         var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         foreach (var table in new[] { "Posts", "Comments" })
         {

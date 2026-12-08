@@ -88,10 +88,19 @@
                         {
                             <JobPost JobPostingResponse="@_jobPostingResponse" ShowCommentButton="false"/>
                         }
+                        else if ((_report.ContentType is ContentTypes.Post or ContentTypes.Comment) && _preview is { } preview)
+                        {
+                            @* Only rendered while the target is effectively public, the same text any visitor can read. *@
+                            @if (preview.Title is not null)
+                            {
+                                <RadzenText TextStyle="TextStyle.H6" TagName="TagName.H3">@preview.Title</RadzenText>
+                            }
+                            <RadzenText TextStyle="TextStyle.Body1" Style="white-space: pre-wrap; word-break: break-word;">@preview.Body</RadzenText>
+                        }
                         else if (_report.ContentType is ContentTypes.Post or ContentTypes.Comment)
                         {
                             <RadzenAlert AlertStyle="AlertStyle.Info">
-                                Post and comment previews are disabled. Use the deleted-content audit to review deletions.
+                                This item is not publicly visible, so only report metadata is shown. Use the deleted-content audit to review deletions.
                             </RadzenAlert>
                         }
                         else
@@ -220,19 +229,27 @@
                                 <RadzenButton Disabled="@_updating" Click="@(() => UpdateJobReportAsync(expected, true))"
                                               Text="@(expected.IsNegative ? "Mark as Clean Content" : "Mark as Flagged Content")"/>
                             }
-                            else if (_deleteCandidate is { } delete)
+                            else if (_deleteCandidate is null && _restoreCandidate is null && _resolveCandidate is null)
                             {
-                                <RadzenButton Disabled="@_updating" Click="@(() => DeleteReportedContentAsync(delete))"
-                                              ButtonStyle="ButtonStyle.Danger" Text="Delete reported content"/>
-                            }
-                            else if (_restoreCandidate is { } candidate)
-                            {
-                                <RadzenButton Disabled="@_updating" Click="@(() => RestoreReportedContentAsync(candidate))"
-                                              Text="Restore audited content"/>
+                                <RadzenText>No audited content action is available for this report.</RadzenText>
                             }
                             else
                             {
-                                <RadzenText>No audited content action is available for this report.</RadzenText>
+                                @if (_deleteCandidate is { } delete)
+                                {
+                                    <RadzenButton Disabled="@_updating" Click="@(() => DeleteReportedContentAsync(delete))"
+                                                  ButtonStyle="ButtonStyle.Danger" Text="Delete reported content"/>
+                                }
+                                @if (_restoreCandidate is { } candidate)
+                                {
+                                    <RadzenButton Disabled="@_updating" Click="@(() => RestoreReportedContentAsync(candidate))"
+                                                  Text="Restore audited content"/>
+                                }
+                                @if (_resolveCandidate is { } resolve)
+                                {
+                                    <RadzenButton Disabled="@_updating" Click="@(() => ResolveReportAsync(resolve))"
+                                                  ButtonStyle="ButtonStyle.Light" Text="Resolve without content change"/>
+                                }
                             }
                         </RadzenStack>
                     </RadzenCard>

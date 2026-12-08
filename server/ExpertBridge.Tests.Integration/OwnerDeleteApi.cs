@@ -40,12 +40,16 @@ internal sealed class OwnerDeleteApi : IAsyncDisposable
         _key = key;
     }
 
-    public static async Task<OwnerDeleteApi> StartAsync(PostgresFixture database)
+    public static async Task<OwnerDeleteApi> StartAsync(PostgresFixture database, bool? allowVerifiedEmailFallback = null)
     {
         var key = RSA.Create(2048);
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        if (allowVerifiedEmailFallback is { } allow)
+        {
+            builder.Configuration["OwnerDelete:AllowVerifiedEmailFallback"] = allow ? "true" : "false";
+        }
         builder.Configuration["Firebase:ProjectId"] = ProjectId;
         builder.Configuration["Authentication:Firebase:Issuer"] = Issuer;
         builder.Configuration["ConnectionStrings:Postgresql"] = database.ConnectionString;

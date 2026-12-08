@@ -25,11 +25,11 @@ public sealed partial class ModerationContentTransitionTests
     [Theory]
     [InlineData(ContentDeletionTargetKind.Post)]
     [InlineData(ContentDeletionTargetKind.Comment)]
-    public async Task ConfiguredAiMediaHeadFailureDoesNotCommitAndLaterDeliveryCanApply(ContentDeletionTargetKind kind)
+    public async Task ConfiguredAiHideNeverProbesMediaAndRestoreStillRequiresHead(ContentDeletionTargetKind kind)
     {
         var seed = await SeedAsync(kind);
         var generation = await ReadGenerationAsync(kind, seed.Id);
-        await SeedDependentsAsync(kind, seed);
+        var media = await SeedDependentsAsync(kind, seed);
         await using var db = database.CreateContext();
         var clock = new ModerationTestClock();
         var expires = clock.GetUtcNow().AddMinutes(1);
@@ -48,28 +48,41 @@ public sealed partial class ModerationContentTransitionTests
             .AddSingleton<TimeProvider>(clock)
             .AddSingleton<IOptionsSnapshot<NsfwThresholds>>(new TestThresholds())
             .AddSingleton<IAiContentDetection>(detector)
+            // The Worker host's broker (MassTransit) is the only boundary doubled here.
+            .AddSingleton(BrokerProxy.Create<IPublishEndpoint>())
             .AddAuditedAiModeration(configuration);
         s3.Register(registrations);
         using var provider = registrations.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var handler = scope.ServiceProvider.GetRequiredService<AuditedAiModerationHandler>();
+
+        // The rejected revision is hidden even though storage is unavailable; the hide never calls storage.
+        await DeliverAi(kind, seed.Id, generation, expires, handler, db, detector);
+        Assert.Empty(s3.Requests);
         Assert.Equal(0, s3.ClientsBuilt);
+        Guid deletion;
+        await using (var verify = database.CreateContext())
+        {
+            var target = await TargetAsync(verify, kind, seed.Id);
+            Assert.True(target.IsDeleted);
+            Assert.Equal((true, false), Flags(target));
+            Assert.Equal("ai-verified", target.DeletedByActorId);
+            deletion = target.CurrentDeletionEventId!.Value;
+            Assert.True(await verify.AiModerationDecisions.AnyAsync(d => d.TargetId == seed.Id && d.DeletionEventId == deletion));
+            Assert.Contains(media, (await verify.ContentDeletionMediaManifests.SingleAsync(m => m.DeletionEventId == deletion)).Attachments,
+                StringComparison.Ordinal);
+        }
 
-        await DeliverAi(kind, seed.Id, generation, expires, handler, db, detector);
+        // Restore exposes the media again, so it still requires a successful HEAD for every exposed object.
+        var command = scope.ServiceProvider.GetRequiredService<ModerationContentCommand>();
+        Assert.Equal(ModerationContentStatus.MediaUnavailable, (await command.RestoreAsync(kind, seed.Id, deletion, Admin,
+            "reviewed", Guid.NewGuid())).Status);
         Assert.Equal($"/{seed.Id}", Assert.Single(s3.Requests).PathAndQuery);
-        await AssertNoAiDecision(kind, seed.Id);
-
         s3.Respond = _ => Task.FromResult(FakeModerationS3.Response(HttpStatusCode.OK, etag: true));
-        await DeliverAi(kind, seed.Id, generation, expires, handler, db, detector);
+        Assert.Equal(ModerationContentStatus.Applied, (await command.RestoreAsync(kind, seed.Id, deletion, Admin,
+            "reviewed", Guid.NewGuid())).Status);
         Assert.Equal(2, s3.Requests.Count);
         Assert.All(s3.Requests, request => Assert.Equal(HttpMethod.Head, request.Method));
-        await using var verify = database.CreateContext();
-        var target = await TargetAsync(verify, kind, seed.Id);
-        Assert.True(target.IsDeleted);
-        Assert.Equal((true, false), Flags(target));
-        Assert.Equal("ai-verified", target.DeletedByActorId);
-        Assert.True(await verify.AiModerationDecisions.AnyAsync(d => d.TargetId == seed.Id &&
-            d.DeletionEventId == target.CurrentDeletionEventId));
     }
 
     [Theory]
@@ -105,6 +118,8 @@ public sealed partial class ModerationContentTransitionTests
         var report = await verify.ModerationReports.SingleAsync(r => r.ContentId == seed.Id);
         report.AuthorId.ShouldBe(seed.ProfileId);
         report.IsNegative.ShouldBe(negative);
+        // A clean decision needs no moderator action; only a rejection stays pending review.
+        report.IsResolved.ShouldBe(!negative);
         report.ContentType.ShouldBe(kind == ContentDeletionTargetKind.Post ? ContentTypes.Post : ContentTypes.Comment);
         var receipt = await verify.AiModerationDecisions.SingleAsync(r => r.TargetId == seed.Id);
         receipt.ReportId.ShouldBe(report.Id);
@@ -144,6 +159,55 @@ public sealed partial class ModerationContentTransitionTests
             clock.GetUtcNow().AddMinutes(reason == "expired" ? 0 : 1), handler, db, fakeAi);
         fakeAi.Inputs.ShouldBeEmpty();
         await AssertNoAiDecision(kind, seed.Id);
+    }
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post, "author", true)]
+    [InlineData(ContentDeletionTargetKind.Comment, "author", false)]
+    [InlineData(ContentDeletionTargetKind.Comment, "ancestry", true)]
+    [InlineData(ContentDeletionTargetKind.Comment, "ancestry", false)]
+    public async Task AiConsumersDoNotReviewWorkTheDecisionCannotApplyUntilItBecomesEligible(ContentDeletionTargetKind kind,
+        string blocker, bool negative)
+    {
+        var seed = await SeedAsync(kind);
+        var generation = await ReadGenerationAsync(kind, seed.Id);
+        await SetBlockedAsync(true);
+        await using var db = database.CreateContext();
+        var clock = new ModerationTestClock();
+        var expires = clock.GetUtcNow().AddMinutes(1);
+        var fakeAi = new TestDetector(negative);
+        var (handler, _) = CreateAi(db, clock, fakeAi);
+
+        // Every periodic redelivery of an ineligible revision is a cheap no-op, not another AI review.
+        await DeliverAi(kind, seed.Id, generation, expires, handler, db, fakeAi);
+        await DeliverAi(kind, seed.Id, generation, expires, handler, db, fakeAi);
+        fakeAi.Inputs.ShouldBeEmpty();
+        await SetBlockedAsync(false);
+        await AssertNoAiDecision(kind, seed.Id);
+
+        // No terminal receipt is written: the same revision is reviewed once its author or ancestry is available again.
+        await DeliverAi(kind, seed.Id, generation, expires, handler, db, fakeAi);
+        fakeAi.Inputs.Count.ShouldBe(1);
+        await using var verify = database.CreateContext();
+        var receipt = await verify.AiModerationDecisions.SingleAsync(r => r.TargetId == seed.Id);
+        receipt.Generation.ShouldBe(generation);
+        (receipt.DeletionEventId is not null).ShouldBe(negative);
+
+        async Task SetBlockedAsync(bool blocked)
+        {
+            await using var updates = database.CreateContext();
+            if (blocker == "author")
+            {
+                (await updates.Profiles.IgnoreQueryFilters().Where(p => p.Id == seed.ProfileId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsDeleted, blocked))).ShouldBe(1);
+            }
+            else
+            {
+                // A fixture toggle of the ancestor's visibility (bypassing the audited-transition guard as superuser).
+                (await LegacyVisibility.WriteAsync(updates, () => updates.Posts.IgnoreQueryFilters().Where(p => p.Id == seed.PostId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsDeleted, blocked)))).ShouldBe(1);
+            }
+        }
     }
 
     [Theory]
@@ -295,7 +359,8 @@ public sealed partial class ModerationContentTransitionTests
         var command = new ModerationContentCommand(new TestContextFactory(database.ConnectionString),
             new SqlModerationMediaGate(), new ModerationTestObjectVerifier(), clock);
         return (new AuditedAiModerationHandler(AuditedAiModerationPipelineTests.Readiness(clock, enabled), db,
-            detector, command, new TestThresholds(), NullLogger<AuditedAiModerationHandler>.Instance), command);
+            detector, command, new TestThresholds(), NullLogger<AuditedAiModerationHandler>.Instance,
+            new AuditedPostEnrichmentMode(true), BrokerProxy.Create<IPublishEndpoint>()), command);
     }
 
     private static Task DeliverAi(ContentDeletionTargetKind kind, string id, long? generation, DateTimeOffset? expires,

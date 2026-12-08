@@ -201,8 +201,7 @@ public sealed partial class ModerationContentTransitionTests
         var generation = await ReadGenerationAsync(kind, seed.Id);
         var barrier = new BeforeTargetLock(pause: true);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var operation = Guid.NewGuid();
-        var pending = Command(interceptors: [barrier]).DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", operation, timeout.Token);
+        var pending = AiHideAsync(Command(interceptors: [barrier]), kind, seed.Id, generation, timeout.Token);
         try
         {
             await barrier.Reached.Task.WaitAsync(timeout.Token);
@@ -272,20 +271,19 @@ public sealed partial class ModerationContentTransitionTests
         var generation = await ReadGenerationAsync(kind, seed.Id);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
-        var gate = new PauseMediaGate();
+        var pause = new PauseBeforeSave();
         var barrier = new BeforeTargetLock();
-        var winner = Command(gate).DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", Guid.NewGuid(), ct);
+        var winner = AiHideAsync(Command(interceptors: [pause]), kind, seed.Id, generation, ct);
         Task<ModerationContentResult>? loser = null;
         try
         {
-            await gate.Reached.Task.WaitAsync(ct);
-            loser = Command(interceptors: [barrier]).DeleteAsync(kind, seed.Id, generation, Admin,
-                "other-code", Guid.NewGuid(), ct);
+            await pause.Reached.Task.WaitAsync(ct);
+            loser = AdminHideAsync(Command(interceptors: [barrier]), kind, seed.Id, generation, ct: ct);
             await barrier.Reached.Task.WaitAsync(ct);
         }
         finally
         {
-            gate.Resume.TrySetResult();
+            pause.Resume.TrySetResult();
         }
         var applied = await winner;
         applied.Status.ShouldBe(ModerationContentStatus.Applied);
@@ -312,7 +310,7 @@ public sealed partial class ModerationContentTransitionTests
         var operation = Guid.NewGuid();
         var failure = await Should.ThrowAsync<InvalidOperationException>(() => restore
             ? command.RestoreAsync(kind, seed.Id, original!.Value, Admin, "reviewed", operation)
-            : command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", operation));
+            : AdminHideAsync(command, kind, seed.Id, generation, operation));
         failure.ShouldBeSameAs(interceptor.Failure);
         var attempted = interceptor.AuditEventId.ShouldNotBeNull();
 
@@ -339,7 +337,7 @@ public sealed partial class ModerationContentTransitionTests
         var operation = Guid.NewGuid();
         var result = restore
             ? await command.RestoreAsync(kind, seed.Id, deletion!.Value, Admin, "reviewed", operation)
-            : await command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", operation);
+            : await AdminHideAsync(command, kind, seed.Id, generation, operation);
         result.Status.ShouldBe(ModerationContentStatus.Applied);
         interceptor.CommitCount.ShouldBe(1);
         await using var verify = database.CreateContext();
@@ -360,17 +358,16 @@ public sealed partial class ModerationContentTransitionTests
         var command = Command();
         var generation = await ReadGenerationAsync(kind, seed.Id);
         await EditAsync(kind, seed.Id);
-        var firstOperation = Guid.NewGuid();
-        (await command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", firstOperation))
+        (await AiHideAsync(command, kind, seed.Id, generation))
             .Status.ShouldBe(ModerationContentStatus.StaleGeneration);
-        var first = await command.DeleteAsync(kind, seed.Id, ++generation, Ai, "policy-code", firstOperation);
+        var first = await AiHideAsync(command, kind, seed.Id, ++generation);
         first.Status.ShouldBe(ModerationContentStatus.Applied);
         var firstDeletion = first.EventId.ShouldNotBeNull();
-        (await command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", firstOperation))
+        (await AiHideAsync(command, kind, seed.Id, generation))
             .ShouldBe(new ModerationContentResult(ModerationContentStatus.Replayed, firstDeletion));
-        (await command.DeleteAsync(kind, seed.Id, generation, Ai, "other-code", firstOperation))
+        (await command.ApplyAiDecisionAsync(kind, seed.Id, generation, DateTimeOffset.UtcNow.AddMinutes(2), Ai, false, new()))
             .Status.ShouldBe(ModerationContentStatus.OperationConflict);
-        (await command.DeleteAsync(kind, seed.Id, generation, Admin, "policy-code", Guid.NewGuid()))
+        (await AdminHideAsync(command, kind, seed.Id, generation))
             .Status.ShouldBe(ModerationContentStatus.AlreadyDeleted);
 
         var restoreOperation = Guid.NewGuid();
@@ -378,9 +375,9 @@ public sealed partial class ModerationContentTransitionTests
             .Status.ShouldBe(ModerationContentStatus.StaleDeletion);
         var restored = await command.RestoreAsync(kind, seed.Id, firstDeletion, Admin, "reviewed", restoreOperation);
         restored.Status.ShouldBe(ModerationContentStatus.Applied);
-        (await command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", firstOperation))
+        (await AiHideAsync(command, kind, seed.Id, generation))
             .Status.ShouldBe(ModerationContentStatus.StaleGeneration);
-        (await command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", Guid.NewGuid()))
+        (await AdminHideAsync(command, kind, seed.Id, generation))
             .Status.ShouldBe(ModerationContentStatus.StaleGeneration);
         await EditAsync(kind, seed.Id);
         (await command.RestoreAsync(kind, seed.Id, firstDeletion, Admin, "reviewed", restoreOperation))
@@ -432,17 +429,17 @@ public sealed partial class ModerationContentTransitionTests
             await db.SaveChangesAsync();
             if (kind == ContentDeletionTargetKind.Post)
             {
-                await db.Posts.Where(c => c.Id == seed.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.IsDeleted, true));
+                await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, seed.Id);
             }
             else
             {
-                await db.Comments.Where(c => c.Id == seed.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.IsDeleted, true));
+                await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Comment, seed.Id);
             }
         }
 
         (await Command().RestoreAsync(kind, seed.Id, deletion, Admin, "reviewed", Guid.NewGuid()))
             .Status.ShouldBe(ModerationContentStatus.NotRestorable);
-        (await Command().DeleteAsync(kind, seed.Id, await ReadGenerationAsync(kind, seed.Id), Ai, "policy-code", Guid.NewGuid()))
+        (await AiHideAsync(Command(), kind, seed.Id, await ReadGenerationAsync(kind, seed.Id)))
             .Status.ShouldBe(ModerationContentStatus.AlreadyDeleted);
         await using var verify = database.CreateContext();
         (await TargetAsync(verify, kind, seed.Id)).IsDeleted.ShouldBeTrue();
@@ -535,16 +532,15 @@ public sealed partial class ModerationContentTransitionTests
     [Theory]
     [InlineData(ContentDeletionTargetKind.Post, false)]
     [InlineData(ContentDeletionTargetKind.Comment, true)]
-    public async Task NewTransitionsRequireMediaApprovalEvenWhenNoAttachments(ContentDeletionTargetKind kind, bool denied)
+    public async Task HideCommitsWithoutMediaApprovalButRestoreStillRequiresIt(ContentDeletionTargetKind kind, bool denied)
     {
         var seed = await SeedAsync(kind);
         var generation = await ReadGenerationAsync(kind, seed.Id);
         var command = new ModerationContentCommand(new TestContextFactory(database.ConnectionString),
             denied ? new TestMediaGate(false) : null);
-        var deleteOperation = Guid.NewGuid();
-        (await command.DeleteAsync(kind, seed.Id, generation, Ai, "policy-code", deleteOperation))
-            .Status.ShouldBe(ModerationContentStatus.MediaUnavailable);
-        var deletion = await DeleteAsync(kind, seed.Id);
+        var hidden = await AiHideAsync(command, kind, seed.Id, generation);
+        hidden.Status.ShouldBe(ModerationContentStatus.Applied);
+        var deletion = hidden.EventId!.Value;
         var restoreOperation = Guid.NewGuid();
         (await command.RestoreAsync(kind, seed.Id, deletion, Admin, "reviewed", restoreOperation))
             .Status.ShouldBe(ModerationContentStatus.MediaUnavailable);
@@ -618,8 +614,9 @@ public sealed partial class ModerationContentTransitionTests
         await using var before = database.CreateContext();
         var metadata = await ReadMetadataAsync(before, kind, seed.Id);
         var version = await ReadGenerationAsync(kind, seed.Id);
-        var deleteOperation = Guid.NewGuid();
-        var deleted = await Command().DeleteAsync(kind, seed.Id, version, hideByAdmin ? Admin : Ai, "policy-code", deleteOperation);
+        var deleted = hideByAdmin
+            ? await AdminHideAsync(Command(), kind, seed.Id, version)
+            : await AiHideAsync(Command(), kind, seed.Id, version);
         var deletion = deleted.EventId.ShouldNotBeNull();
         var restoreOperation = Guid.NewGuid();
 
@@ -637,7 +634,7 @@ public sealed partial class ModerationContentTransitionTests
         target.ModerationGeneration.ShouldBe(version + 1);
         var history = await verify.ContentDeletionAuditEvents.Where(e => e.TargetId == seed.Id).ToListAsync();
         history.Count.ShouldBe(2);
-        history.Single(e => e.Id == deletion).OperationId.ShouldBe(deleteOperation);
+        history.Single(e => e.Id == deletion).ActorType.ShouldBe(hideByAdmin ? ContentDeletionActorType.Admin : ContentDeletionActorType.Ai);
         var restore = history.Single(e => e.Id == restored.EventId);
         restore.Action.ShouldBe(ContentDeletionAction.Restore);
         restore.ActorType.ShouldBe(ContentDeletionActorType.Admin);
@@ -667,13 +664,13 @@ public sealed partial class ModerationContentTransitionTests
         switch (block)
         {
             case "post":
-                await updates.Posts.Where(p => p.Id == seed.PostId).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsDeleted, true));
+                await LegacyVisibility.HideAsync(updates, ContentDeletionTargetKind.Post, seed.PostId!);
                 break;
             case "job":
                 await updates.JobPostings.Where(j => j.Id == seed.JobId).ExecuteUpdateAsync(s => s.SetProperty(j => j.IsDeleted, true));
                 break;
             case "grandparent":
-                await updates.Comments.Where(c => c.Id == seed.GrandparentId).ExecuteUpdateAsync(s => s.SetProperty(c => c.IsDeleted, true));
+                await LegacyVisibility.HideAsync(updates, ContentDeletionTargetKind.Comment, seed.GrandparentId!);
                 break;
             case "other-thread":
                 var other = await SeedAsync(kind);
@@ -713,10 +710,18 @@ public sealed partial class ModerationContentTransitionTests
     private async Task<Guid> DeleteAsync(ContentDeletionTargetKind kind, string target)
     {
         var generation = await ReadGenerationAsync(kind, target);
-        var deleted = await Command().DeleteAsync(kind, target, generation, Ai, "policy-code", Guid.NewGuid());
+        var deleted = await AiHideAsync(Command(), kind, target, generation);
         deleted.Status.ShouldBe(ModerationContentStatus.Applied);
         return deleted.EventId.ShouldNotBeNull();
     }
+
+    private static Task<ModerationContentResult> AiHideAsync(ModerationContentCommand command, ContentDeletionTargetKind kind,
+        string id, long generation, CancellationToken ct = default) =>
+        ModerationTestHides.AiAsync(command, kind, id, generation, Ai, ct);
+
+    private Task<ModerationContentResult> AdminHideAsync(ModerationContentCommand command, ContentDeletionTargetKind kind,
+        string id, long generation, Guid? operation = null, TrustedModerationActor? actor = null, CancellationToken ct = default) =>
+        ModerationTestHides.AdminAsync(database, command, kind, id, generation, actor ?? Admin, operation, ct);
 
     [Theory]
     [InlineData("post", false)]
@@ -781,18 +786,24 @@ public sealed partial class ModerationContentTransitionTests
         var caller = actor == ContentDeletionActorType.Ai
             ? TrustedModerationActor.FromConfiguredAi("system-or-admin")
             : TrustedModerationActor.FromAuthorizedAdmin("system-or-admin");
-        var result = await Command().DeleteAsync(kind, seed.Id, version, caller, "policy-code", operation);
+        var result = actor == ContentDeletionActorType.Ai
+            ? await ModerationTestHides.AiAsync(Command(), kind, seed.Id, version, caller)
+            : await AdminHideAsync(Command(), kind, seed.Id, version, operation, caller);
         result.Status.ShouldBe(ModerationContentStatus.Applied);
 
         await using var verify = database.CreateContext();
-        var e = await verify.ContentDeletionAuditEvents.SingleAsync(e => e.OperationId == operation);
-        result.EventId.ShouldBe(e.Id);
+        var e = await verify.ContentDeletionAuditEvents.SingleAsync(e => e.Id == result.EventId);
+        if (actor == ContentDeletionActorType.Admin)
+        {
+            e.OperationId.ShouldBe(operation);
+        }
         e.TargetKind.ShouldBe(kind);
         e.TargetId.ShouldBe(seed.Id);
         e.Action.ShouldBe(ContentDeletionAction.Delete);
         e.ActorType.ShouldBe(actor);
         e.ActorId.ShouldBe("system-or-admin");
-        e.Reason.ShouldBe("policy-code");
+        e.Reason.ShouldBe(actor == ContentDeletionActorType.Ai
+            ? "ai.community-guidelines" : ContentDeletionAuditEvent.ManualReportDeletionReasonCode);
         e.OccurredAt!.Value.Kind.ShouldBe(DateTimeKind.Utc);
         var target = await TargetAsync(verify, kind, seed.Id);
         target.IsDeleted.ShouldBeTrue();
@@ -902,6 +913,30 @@ public sealed partial class ModerationContentTransitionTests
             await Resume.Task.WaitAsync(cancellationToken);
             return true;
         }
+    }
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post)]
+    [InlineData(ContentDeletionTargetKind.Comment)]
+    public async Task TransitionsStampTheInjectedTimeProvider(ContentDeletionTargetKind kind)
+    {
+        var seed = await SeedAsync(kind);
+        var generation = await ReadGenerationAsync(kind, seed.Id);
+        var clock = new ModerationTestClock { Now = new DateTimeOffset(2031, 4, 5, 6, 7, 8, TimeSpan.Zero) };
+        var command = new ModerationContentCommand(new TestContextFactory(database.ConnectionString), new TestMediaGate(),
+            new TestObjectVerifier(), clock);
+        var hidden = await command.ApplyAiDecisionAsync(kind, seed.Id, generation, clock.Now.AddMinutes(1), Ai, true, new());
+        hidden.Status.ShouldBe(ModerationContentStatus.Applied);
+        var hiddenAt = clock.Now.UtcDateTime;
+        clock.Now = clock.Now.AddHours(1);
+        var restored = await command.RestoreAsync(kind, seed.Id, hidden.EventId!.Value, Admin, "reviewed", Guid.NewGuid());
+        restored.Status.ShouldBe(ModerationContentStatus.Applied);
+
+        await using var verify = database.CreateContext();
+        (await verify.ContentDeletionAuditEvents.SingleAsync(e => e.Id == hidden.EventId)).OccurredAt.ShouldBe(hiddenAt);
+        (await verify.ContentDeletionAuditEvents.SingleAsync(e => e.Id == restored.EventId)).OccurredAt
+            .ShouldBe(clock.Now.UtcDateTime);
+        (await verify.ModerationReports.SingleAsync(r => r.ContentId == seed.Id)).LastModified.ShouldBe(clock.Now.UtcDateTime);
     }
 
     [Theory]

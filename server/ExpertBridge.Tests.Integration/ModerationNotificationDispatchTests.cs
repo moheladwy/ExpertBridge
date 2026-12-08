@@ -84,12 +84,12 @@ public sealed class ModerationNotificationDispatchTests(PostgresFixture database
         var generation = kind == ContentDeletionTargetKind.Post ? post.ModerationGeneration : comment.ModerationGeneration;
         var command = new ModerationContentCommand(new ContextFactory(database.ConnectionString, []), new SqlModerationMediaGate());
         var moderator = TrustedModerationActor.FromAuthorizedAdmin("internal-moderator");
-        var initial = await command.DeleteAsync(kind, id, generation, TrustedModerationActor.FromConfiguredAi("internal-ai"),
-            "ai-policy", Guid.NewGuid());
+        var initial = await ModerationTestHides.AiAsync(command, kind, id, generation,
+            TrustedModerationActor.FromConfiguredAi("internal-ai"));
         Assert.Equal(ModerationContentStatus.Applied, initial.Status);
         var restore = await command.RestoreAsync(kind, id, initial.EventId!.Value, moderator, "appeal-approved", Guid.NewGuid());
         Assert.Equal(ModerationContentStatus.Applied, restore.Status);
-        var second = await command.DeleteAsync(kind, id, generation + 1, moderator, "re-reviewed", Guid.NewGuid());
+        var second = await ModerationTestHides.AdminAsync(database, command, kind, id, generation + 1, moderator);
         Assert.Equal(ModerationContentStatus.Applied, second.Status);
 
         var hub = new RecordingHub();

@@ -1,5 +1,6 @@
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Worker.Services;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ExpertBridge.Worker.PeriodicJobs;
 
@@ -29,22 +30,26 @@ internal sealed class AuditedPostEnrichmentWorker(IServiceScopeFactory scopes, T
 
 internal static class AuditedPostEnrichmentWorkerRegistration
 {
-    /// <summary>Startup-only gate; durable intents may accumulate without any model calls while off.</summary>
+    /// <summary>
+    ///     Startup-only gate; durable intents may accumulate without any model calls while off. While off (the default),
+    ///     regular Posts are enriched by the generation-checked legacy route instead; while on, that route is inert.
+    /// </summary>
     public static IServiceCollection AddAuditedPostEnrichment(this IServiceCollection services, IConfiguration configuration)
     {
-        const string section = "AuditedPostEnrichment";
-        if (configuration.GetValue<bool>($"{section}:Enabled") &&
-            configuration.GetValue<bool>($"{section}:ContentSchemaVerified") &&
-            configuration.GetValue<bool>($"{section}:LegacyWorkersQuiesced"))
+        var mode = AuditedPostEnrichmentMode.FromConfiguration(configuration);
+        var enabled = mode.IsEnabled;
+        services.TryAddSingleton(mode);
+        services.AddScoped<IPostTagModel, PostTagModel>();
+        services.AddScoped<LegacyPostEnrichment>();
+        if (enabled)
         {
-            services.AddScoped<IAuditedPostTagger, AuditedPostTagger>();
             services.AddScoped<AuditedPostEnrichmentDispatcher>();
             services.AddHostedService<AuditedPostEnrichmentWorker>();
         }
         return services;
     }
 
-    private sealed class AuditedPostTagger(AiPostTaggingService model) : IAuditedPostTagger
+    private sealed class PostTagModel(AiPostTaggingService model) : IPostTagModel
     {
         public Task<PostCategorizerResponse?> GenerateTagsAsync(string title, string body) =>
             model.GeneratePostTagsAsync(title, body, []);

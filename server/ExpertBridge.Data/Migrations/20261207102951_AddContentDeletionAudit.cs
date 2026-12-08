@@ -90,37 +90,25 @@ namespace ExpertBridge.Data.Migrations
                         onDelete: ReferentialAction.Restrict);
                 });
 
-            migrationBuilder.CreateIndex(
-                name: "IX_Posts_CurrentDeletionEventId",
-                table: "Posts",
-                column: "CurrentDeletionEventId");
+            // Existing rows are validated separately (20261207102952_ValidateContentDeletionAuditState) without
+            // holding this transaction's ACCESS EXCLUSIVE lock for a full scan; new writes are checked at once.
+            migrationBuilder.Sql("""
+                ALTER TABLE "Posts" ADD CONSTRAINT "CK_Posts_DeletionAuditState" CHECK (
+                    ("CurrentDeletionEventId" IS NULL AND "DeletedBy" IS NULL AND "DeletedByActorId" IS NULL
+                        AND "DeletionReason" IS NULL)
+                    OR ("IsDeleted" AND "CurrentDeletionEventId" IS NOT NULL AND "DeletedBy" IS NOT NULL
+                        AND "DeletedBy" IN (1, 2, 3) AND "DeletedByActorId" IS NOT NULL
+                        AND length(btrim("DeletedByActorId")) > 0 AND "DeletedAt" IS NOT NULL)) NOT VALID;
+                """);
 
-            migrationBuilder.CreateIndex(
-                name: "IX_Posts_DeletedBy_DeletedAt",
-                table: "Posts",
-                columns: new[] { "DeletedBy", "DeletedAt" },
-                filter: "\"IsDeleted\"");
-
-            migrationBuilder.AddCheckConstraint(
-                name: "CK_Posts_DeletionAuditState",
-                table: "Posts",
-                sql: "(\"CurrentDeletionEventId\" IS NULL AND \"DeletedBy\" IS NULL AND \"DeletedByActorId\" IS NULL\n    AND \"DeletionReason\" IS NULL)\nOR (\"IsDeleted\" AND \"CurrentDeletionEventId\" IS NOT NULL AND \"DeletedBy\" IS NOT NULL\n    AND \"DeletedBy\" IN (1, 2, 3) AND \"DeletedByActorId\" IS NOT NULL\n    AND length(btrim(\"DeletedByActorId\")) > 0 AND \"DeletedAt\" IS NOT NULL)");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_Comments_CurrentDeletionEventId",
-                table: "Comments",
-                column: "CurrentDeletionEventId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_Comments_DeletedBy_DeletedAt",
-                table: "Comments",
-                columns: new[] { "DeletedBy", "DeletedAt" },
-                filter: "\"IsDeleted\"");
-
-            migrationBuilder.AddCheckConstraint(
-                name: "CK_Comments_DeletionAuditState",
-                table: "Comments",
-                sql: "(\"CurrentDeletionEventId\" IS NULL AND \"DeletedBy\" IS NULL AND \"DeletedByActorId\" IS NULL\n    AND \"DeletionReason\" IS NULL)\nOR (\"IsDeleted\" AND \"CurrentDeletionEventId\" IS NOT NULL AND \"DeletedBy\" IS NOT NULL\n    AND \"DeletedBy\" IN (1, 2, 3) AND \"DeletedByActorId\" IS NOT NULL\n    AND length(btrim(\"DeletedByActorId\")) > 0 AND \"DeletedAt\" IS NOT NULL)");
+            migrationBuilder.Sql("""
+                ALTER TABLE "Comments" ADD CONSTRAINT "CK_Comments_DeletionAuditState" CHECK (
+                    ("CurrentDeletionEventId" IS NULL AND "DeletedBy" IS NULL AND "DeletedByActorId" IS NULL
+                        AND "DeletionReason" IS NULL)
+                    OR ("IsDeleted" AND "CurrentDeletionEventId" IS NOT NULL AND "DeletedBy" IS NOT NULL
+                        AND "DeletedBy" IN (1, 2, 3) AND "DeletedByActorId" IS NOT NULL
+                        AND length(btrim("DeletedByActorId")) > 0 AND "DeletedAt" IS NOT NULL)) NOT VALID;
+                """);
 
             migrationBuilder.CreateIndex(
                 name: "IX_ContentDeletionAuditEvents_OperationId",
@@ -140,21 +128,15 @@ namespace ExpertBridge.Data.Migrations
                 table: "ContentDeletionAuditEvents",
                 columns: new[] { "TargetKind", "TargetId", "OccurredAt", "Id" });
 
-            migrationBuilder.AddForeignKey(
-                name: "FK_Comments_ContentDeletionAuditEvents_CurrentDeletionEventId",
-                table: "Comments",
-                column: "CurrentDeletionEventId",
-                principalTable: "ContentDeletionAuditEvents",
-                principalColumn: "Id",
-                onDelete: ReferentialAction.Restrict);
+            migrationBuilder.Sql("""
+                ALTER TABLE "Comments" ADD CONSTRAINT "FK_Comments_ContentDeletionAuditEvents_CurrentDeletionEventId"
+                    FOREIGN KEY ("CurrentDeletionEventId") REFERENCES "ContentDeletionAuditEvents" ("Id") ON DELETE RESTRICT NOT VALID;
+                """);
 
-            migrationBuilder.AddForeignKey(
-                name: "FK_Posts_ContentDeletionAuditEvents_CurrentDeletionEventId",
-                table: "Posts",
-                column: "CurrentDeletionEventId",
-                principalTable: "ContentDeletionAuditEvents",
-                principalColumn: "Id",
-                onDelete: ReferentialAction.Restrict);
+            migrationBuilder.Sql("""
+                ALTER TABLE "Posts" ADD CONSTRAINT "FK_Posts_ContentDeletionAuditEvents_CurrentDeletionEventId"
+                    FOREIGN KEY ("CurrentDeletionEventId") REFERENCES "ContentDeletionAuditEvents" ("Id") ON DELETE RESTRICT NOT VALID;
+                """);
 
             // An existing hide is evidence of state, not evidence of an actor. A missing time remains unknown.
             migrationBuilder.Sql("""
@@ -249,25 +231,17 @@ namespace ExpertBridge.Data.Migrations
             migrationBuilder.DropTable(
                 name: "ContentDeletionAuditEvents");
 
-            migrationBuilder.DropIndex(
-                name: "IX_Posts_CurrentDeletionEventId",
-                table: "Posts");
+            migrationBuilder.Sql("DROP INDEX IF EXISTS \"IX_Posts_CurrentDeletionEventId\";");
 
-            migrationBuilder.DropIndex(
-                name: "IX_Posts_DeletedBy_DeletedAt",
-                table: "Posts");
+            migrationBuilder.Sql("DROP INDEX IF EXISTS \"IX_Posts_DeletedBy_DeletedAt\";");
 
             migrationBuilder.DropCheckConstraint(
                 name: "CK_Posts_DeletionAuditState",
                 table: "Posts");
 
-            migrationBuilder.DropIndex(
-                name: "IX_Comments_CurrentDeletionEventId",
-                table: "Comments");
+            migrationBuilder.Sql("DROP INDEX IF EXISTS \"IX_Comments_CurrentDeletionEventId\";");
 
-            migrationBuilder.DropIndex(
-                name: "IX_Comments_DeletedBy_DeletedAt",
-                table: "Comments");
+            migrationBuilder.Sql("DROP INDEX IF EXISTS \"IX_Comments_DeletedBy_DeletedAt\";");
 
             migrationBuilder.DropCheckConstraint(
                 name: "CK_Comments_DeletionAuditState",

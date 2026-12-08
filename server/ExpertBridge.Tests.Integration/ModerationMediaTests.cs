@@ -50,9 +50,9 @@ public class ModerationMediaTests(PostgresFixture database)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ModerationHideRejectsAnExistingPurgeReservation(bool confirmed)
+    [InlineData("ai", false)]
+    [InlineData("admin", true)]
+    public async Task HideWithAReservedKeyCommitsAsLostMediaThatCanNeverBeRestored(string actor, bool confirmed)
     {
         var key = Guid.NewGuid().ToString();
         string id;
@@ -68,14 +68,102 @@ public class ModerationMediaTests(PostgresFixture database)
             await db.SaveChangesAsync();
         }
 
+        var verifier = new FakeObjectVerifier([key]);
+        var hidden = await HideAsync(Command(verifier), actor, ContentDeletionTargetKind.Post, id);
+        Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
+        await using (var verify = database.CreateContext())
+        {
+            Assert.Equal(hidden.EventId, await verify.Posts.IgnoreQueryFilters().Where(p => p.Id == id && p.IsDeleted)
+                .Select(p => p.CurrentDeletionEventId).SingleAsync());
+            Assert.True(await verify.ModerationTransitionIntents.AnyAsync(i => i.AuditEventId == hidden.EventId));
+            // An unknown manifest is the durable "attachment lost" marker; it never protects the reserved key.
+            Assert.False(await verify.ContentDeletionMediaManifests.AnyAsync(m => m.DeletionEventId == hidden.EventId));
+        }
+
+        if (confirmed)
+        {
+            // A consistent tombstone has already retired every attachment row using its key.
+            await using var db = database.CreateContext();
+            await db.PostMedias.Where(m => m.Key == key).ExecuteUpdateAsync(s => s.SetProperty(m => m.IsDeleted, true));
+        }
+        else
+        {
+            using var s3 = new FakeS3();
+            await CleanAsync(s3);
+            Assert.Contains(key, s3.RequestedKeys);
+        }
+
         var operation = Guid.NewGuid();
-        var command = new ModerationContentCommand(new FixtureContextFactory(database), new SqlModerationMediaGate(),
-            new FakeObjectVerifier([key]));
-        var result = await command.DeleteAsync(ContentDeletionTargetKind.Post, id, 1, Ai, "policy", operation);
-        Assert.Equal(ModerationContentStatus.MediaUnavailable, result.Status);
-        await using var verify = database.CreateContext();
-        Assert.True(await verify.Posts.AnyAsync(p => p.Id == id));
-        Assert.False(await verify.ContentDeletionAuditEvents.AnyAsync(e => e.OperationId == operation));
+        Assert.Equal(ModerationContentStatus.MediaUnavailable, (await Command(verifier).RestoreAsync(
+            ContentDeletionTargetKind.Post, id, hidden.EventId!.Value, Admin, "reviewed", operation)).Status);
+        await using var final = database.CreateContext();
+        Assert.False(await final.Posts.AnyAsync(p => p.Id == id));
+        Assert.False(await final.ContentDeletionAuditEvents.AnyAsync(e => e.OperationId == operation));
+    }
+
+    [Theory]
+    [InlineData("ai", "missing", ContentDeletionTargetKind.Post)]
+    [InlineData("ai", "no-verifier", ContentDeletionTargetKind.Comment)]
+    [InlineData("ai", "thread-busy", ContentDeletionTargetKind.Post)]
+    [InlineData("ai", "thread-busy", ContentDeletionTargetKind.Comment)]
+    [InlineData("admin", "missing", ContentDeletionTargetKind.Comment)]
+    [InlineData("admin", "no-verifier", ContentDeletionTargetKind.Post)]
+    [InlineData("admin", "thread-busy", ContentDeletionTargetKind.Comment)]
+    public async Task AiAndAdminHideSucceedWhenMediaIsUnverifiableButRestoreIsBlocked(string actor, string condition,
+        ContentDeletionTargetKind kind)
+    {
+        var thread = await SeedThreadAsync(kind);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = deadline.Token;
+        var verifier = condition == "no-verifier" ? null : new FakeObjectVerifier(condition == "missing" ? [] : thread.Keys);
+        var command = Command(verifier);
+        await using var writer = database.CreateContext();
+        await using var busy = condition == "thread-busy" ? await writer.Database.BeginTransactionAsync(ct) : null;
+        if (busy is not null)
+        {
+            // A concurrent writer owns a descendant row, both attachment rows and the direct object key.
+            await writer.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM \"Comments\" WHERE \"Id\" = {thread.DescendantId} FOR UPDATE", ct);
+            await writer.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM \"PostMedias\" WHERE \"Key\" = ANY({thread.Keys}) FOR UPDATE", ct);
+            await writer.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM \"CommentMedias\" WHERE \"Key\" = ANY({thread.Keys}) FOR UPDATE", ct);
+            await writer.Database.ExecuteSqlAsync($"SELECT lock_media_object_key({thread.DirectKey})", ct);
+        }
+
+        var hidden = await HideAsync(command, actor, kind, thread.Id, ct);
+        Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
+        // A hide never waits on or probes storage; only a restore re-verifies the objects it would expose.
+        Assert.Empty(verifier?.Checks ?? []);
+        await using (var verify = database.CreateContext())
+        {
+            var current = kind == ContentDeletionTargetKind.Post
+                ? await verify.Posts.IgnoreQueryFilters().Where(p => p.Id == thread.Id && p.IsDeleted)
+                    .Select(p => p.CurrentDeletionEventId).SingleAsync(ct)
+                : await verify.Comments.IgnoreQueryFilters().Where(c => c.Id == thread.Id && c.IsDeleted)
+                    .Select(c => c.CurrentDeletionEventId).SingleAsync(ct);
+            Assert.Equal(hidden.EventId, current);
+            Assert.True(await verify.ModerationTransitionIntents.AnyAsync(i => i.AuditEventId == hidden.EventId, ct));
+            var manifest = await verify.ContentDeletionMediaManifests.SingleAsync(m => m.DeletionEventId == hidden.EventId, ct);
+            var direct = System.Text.Json.JsonSerializer.Deserialize<ModerationAttachment[]>(manifest.Attachments)!;
+            Assert.Equal(thread.DirectKey, Assert.Single(direct).Key);
+        }
+
+        var blocked = Guid.NewGuid();
+        Assert.Equal(ModerationContentStatus.MediaUnavailable, (await command.RestoreAsync(kind, thread.Id,
+            hidden.EventId!.Value, Admin, "reviewed", blocked, ct)).Status);
+        if (busy is not null)
+        {
+            await busy.RollbackAsync(ct);
+        }
+        await using (var verify = database.CreateContext())
+        {
+            Assert.False(await verify.ContentDeletionAuditEvents.AnyAsync(e => e.OperationId == blocked, ct));
+        }
+
+        // The unverified hide stays restorable once every object it would expose verifies under the restore locks.
+        Assert.Equal(ModerationContentStatus.Applied, (await Command(new FakeObjectVerifier(thread.Keys)).RestoreAsync(
+            kind, thread.Id, hidden.EventId.Value, Admin, "reviewed", Guid.NewGuid(), ct)).Status);
     }
 
     [Theory]
@@ -85,7 +173,7 @@ public class ModerationMediaTests(PostgresFixture database)
     {
         var thread = await SeedThreadAsync(kind);
         var command = Command(new FakeObjectVerifier(thread.Keys));
-        var hidden = await command.DeleteAsync(kind, thread.Id, 1, Ai, "policy", Guid.NewGuid());
+        var hidden = await HideAsync(command, "ai", kind, thread.Id);
         Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
 
         using var s3 = new FakeS3();
@@ -144,7 +232,7 @@ public class ModerationMediaTests(PostgresFixture database)
         const ContentDeletionTargetKind kind = ContentDeletionTargetKind.Post;
         var thread = await SeedThreadAsync(kind);
         var command = Command(new FakeObjectVerifier(thread.Keys));
-        var hidden = await command.DeleteAsync(kind, thread.Id, 1, Ai, "policy", Guid.NewGuid());
+        var hidden = await HideAsync(command, "ai", kind, thread.Id);
         Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
         await using (var db = database.CreateContext())
         {
@@ -170,7 +258,7 @@ public class ModerationMediaTests(PostgresFixture database)
         var thread = await SeedThreadAsync(kind);
         var verifier = new FakeObjectVerifier(thread.Keys);
         var command = Command(verifier);
-        var hidden = await command.DeleteAsync(kind, thread.Id, 1, Ai, "policy", Guid.NewGuid());
+        var hidden = await HideAsync(command, "ai", kind, thread.Id);
         Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -218,7 +306,7 @@ public class ModerationMediaTests(PostgresFixture database)
     {
         const ContentDeletionTargetKind kind = ContentDeletionTargetKind.Post;
         var thread = await SeedThreadAsync(kind);
-        var hide = await Command(new FakeObjectVerifier(thread.Keys)).DeleteAsync(kind, thread.Id, 1, Ai, "policy", Guid.NewGuid());
+        var hide = await HideAsync(Command(new FakeObjectVerifier(thread.Keys)), "ai", kind, thread.Id);
         Assert.Equal(ModerationContentStatus.Applied, hide.Status);
         var owner = new OwnerDeleteContentCommand(new FixtureContextFactory(database));
         Assert.Equal(OwnerDeleteContentResult.NoContent,
@@ -252,12 +340,14 @@ public class ModerationMediaTests(PostgresFixture database)
         {
             var profile = NewAuthor();
             var live = NewPost(profile);
-            var hidden = NewPost(profile, hidden: true);
+            var hidden = NewPost(profile);
             var descendant = new Comment { Author = profile, AuthorId = profile.Id, Post = hidden, Content = "descendant" };
             db.AddRange(new PostMedia { Post = live, Key = liveKey, Name = "live", Type = "image/png" },
                 new CommentMedia { Comment = descendant, Key = descendantKey, Name = "descendant", Type = "image/png" },
                 ExpiredGrant(liveKey), ExpiredGrant(descendantKey), ExpiredGrant(orphanKey));
             await db.SaveChangesAsync();
+            // A pre-audit hide: inserting already-hidden content without a deletion event is rejected.
+            Assert.Equal(1, await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, hidden.Id));
         }
 
         using var s3 = new FakeS3();
@@ -341,7 +431,7 @@ public class ModerationMediaTests(PostgresFixture database)
     {
         const ContentDeletionTargetKind kind = ContentDeletionTargetKind.Post;
         var thread = await SeedThreadAsync(kind);
-        var hidden = await Command(new FakeObjectVerifier(thread.Keys)).DeleteAsync(kind, thread.Id, 1, Ai, "policy", Guid.NewGuid());
+        var hidden = await HideAsync(Command(new FakeObjectVerifier(thread.Keys)), "ai", kind, thread.Id);
         Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
 
         // The direct object still exists; approval must cover descendant objects too.
@@ -360,7 +450,7 @@ public class ModerationMediaTests(PostgresFixture database)
         const ContentDeletionTargetKind kind = ContentDeletionTargetKind.Post;
         var thread = await SeedThreadAsync(kind);
         var newKey = Guid.NewGuid().ToString();
-        var hidden = await Command(new FakeObjectVerifier(thread.Keys)).DeleteAsync(kind, thread.Id, 1, Ai, "policy", Guid.NewGuid());
+        var hidden = await HideAsync(Command(new FakeObjectVerifier(thread.Keys)), "ai", kind, thread.Id);
         Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -391,12 +481,13 @@ public class ModerationMediaTests(PostgresFixture database)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ModerationFailsClosedWithoutWaitingForAnAttachmentOrGrantWriter(bool updateAttachment)
+    public async Task HideDoesNotWaitForAnAttachmentOrGrantWriterButRestoreFailsClosed(bool updateAttachment)
     {
         const ContentDeletionTargetKind kind = ContentDeletionTargetKind.Post;
         var thread = await SeedThreadAsync(kind);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var command = Command(new FakeObjectVerifier(thread.Keys));
+        ModerationContentResult hidden;
         await using (var db = database.CreateContext())
         await using (var tx = await db.Database.BeginTransactionAsync(deadline.Token))
         {
@@ -405,12 +496,14 @@ public class ModerationMediaTests(PostgresFixture database)
                     setters => setters.SetProperty(m => m.Name, "updated"), deadline.Token)
                 : await db.MediaGrants.Where(g => g.Key == thread.DirectKey).ExecuteUpdateAsync(
                     setters => setters.SetProperty(g => g.GrantedAt, DateTime.UtcNow), deadline.Token));
-            Assert.Equal(ModerationContentStatus.MediaUnavailable, (await command.DeleteAsync(kind, thread.Id, 1, Ai,
-                "policy", Guid.NewGuid(), deadline.Token)).Status);
+            hidden = await HideAsync(command, "ai", kind, thread.Id, deadline.Token);
+            Assert.Equal(ModerationContentStatus.Applied, hidden.Status);
+            Assert.Equal(ModerationContentStatus.MediaUnavailable, (await command.RestoreAsync(kind, thread.Id,
+                hidden.EventId!.Value, Admin, "reviewed", Guid.NewGuid(), deadline.Token)).Status);
             await tx.CommitAsync(deadline.Token);
         }
-        Assert.Equal(ModerationContentStatus.Applied, (await command.DeleteAsync(kind, thread.Id, 1, Ai, "policy",
-            Guid.NewGuid(), deadline.Token)).Status);
+        Assert.Equal(ModerationContentStatus.Applied, (await command.RestoreAsync(kind, thread.Id, hidden.EventId!.Value,
+            Admin, "reviewed", Guid.NewGuid(), deadline.Token)).Status);
     }
 
     [Fact]
@@ -477,10 +570,13 @@ public class ModerationMediaTests(PostgresFixture database)
         {
             db.Add(new CommentMedia { Comment = comment, Key = directKey, Name = "direct", Type = "image/png" });
         }
+        var shared = NewPost(profile);
         db.AddRange(new CommentMedia { Comment = descendant, Key = descendantKey, Name = "descendant", Type = "image/png" },
-            new PostMedia { Post = NewPost(profile, hidden: true), Key = descendantKey, Name = "shared", Type = "image/png" },
+            new PostMedia { Post = shared, Key = descendantKey, Name = "shared", Type = "image/png" },
             ExpiredGrant(directKey), ExpiredGrant(descendantKey));
         await db.SaveChangesAsync();
+        // A pre-audit hidden post sharing the key: inserted visible, then hidden like a legacy release.
+        Assert.Equal(1, await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, shared.Id));
         return new(kind == ContentDeletionTargetKind.Post ? post.Id : comment.Id, profile.User.Id, directKey, descendant.Id, descendantKey);
     }
 
@@ -492,13 +588,21 @@ public class ModerationMediaTests(PostgresFixture database)
     private ModerationContentCommand Command(IModerationMediaObjectVerifier? verifier, IModerationMediaGate? gate = null) =>
         new(new FixtureContextFactory(database), gate ?? new SqlModerationMediaGate(), verifier);
 
+    // Production entry points: the versioned AI decision and the Admin report-detail delete.
+    private Task<ModerationContentResult> HideAsync(ModerationContentCommand command, string actor,
+        ContentDeletionTargetKind kind, string id, CancellationToken ct = default) => actor == "ai"
+        ? ModerationTestHides.AiAsync(command, kind, id, 1, Ai, ct)
+        : ModerationTestHides.AdminAsync(database, command, kind, id, 1, Admin, ct: ct);
+
     private sealed class FakeObjectVerifier(IEnumerable<string> available) : IModerationMediaObjectVerifier
     {
         private readonly HashSet<string> _available = new(available, StringComparer.Ordinal);
         public Func<IReadOnlyList<string>, CancellationToken, Task>? OnCheck { get; set; }
+        public List<IReadOnlyList<string>> Checks { get; } = [];
 
         public async Task<bool> AllExistAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
         {
+            Checks.Add(keys);
             if (OnCheck is not null)
             {
                 await OnCheck(keys, cancellationToken);
@@ -596,8 +700,8 @@ public class ModerationMediaTests(PostgresFixture database)
         };
     }
 
-    private static Post NewPost(Profile profile, bool hidden = false) =>
-        new() { Author = profile, AuthorId = profile.Id, Title = "title", Content = "content", IsDeleted = hidden };
+    private static Post NewPost(Profile profile) =>
+        new() { Author = profile, AuthorId = profile.Id, Title = "title", Content = "content" };
 
     private static MediaGrant ExpiredGrant(string key) =>
         new() { Key = key, OnHold = true, GrantedAt = DateTime.UtcNow.AddHours(-2) };

@@ -103,10 +103,6 @@ namespace ExpertBridge.Api.Services;
 ///         - Skip/Take pattern
 ///         - Simpler client implementation
 ///         - May have consistency issues on updates
-///         **3. No Pagination (GetAllPostsAsync):**
-///         - Returns entire dataset
-///         - For admin dashboards, analytics
-///         - Performance concern for large datasets
 ///         **Voting System with Tag Inheritance:**
 ///         <code>
 /// User upvotes post about "C#" and "Azure"
@@ -453,24 +449,6 @@ public sealed class PostService
     private sealed record PostRank(string PostId, double Score);
 
     /// <summary>
-    ///     Retrieves all posts with full metadata (no pagination).
-    /// </summary>
-    /// <param name="currentMaybeUserProfileId">Optional profile ID for vote status.</param>
-    /// <returns>Complete list of all posts ordered by creation date.</returns>
-    /// <remarks>
-    ///     **Warning:** Performance concern for large datasets. Use pagination methods for production.
-    ///     **Use Cases:** Admin dashboards, analytics, data exports.
-    ///     Includes full eager loading of all navigation properties.
-    /// </remarks>
-    public async Task<List<PostResponse>> GetAllPostsAsync(string? currentMaybeUserProfileId)
-    {
-        return await _dbContext.Posts
-            .FullyPopulatedPostQuery()
-            .SelectPostResponseFromFullPost(currentMaybeUserProfileId)
-            .ToListAsync();
-    }
-
-    /// <summary>
     ///     Retrieves AI-recommended posts using cursor-based pagination (stateless, scalable).
     /// </summary>
     /// <param name="userProfile">Optional user profile for personalized recommendations.</param>
@@ -699,42 +677,49 @@ public sealed class PostService
             throw new ValidationException(validationResult.Errors);
         }
 
-        var post = await _dbContext.Posts.FindAsync(postId);
-        if (post == null)
+        var notFound = $"Post with id={postId} was not found for editing.";
+        // Hold the visible post and its public author until commit, as comment edits do. A hide that commits first
+        // makes the post unavailable (404) instead of failing the tracked save on its deletion concurrency tokens.
+        var generation = await ContentVisibilityLocks.CommitAsync(_dbContext, async () =>
         {
-            throw new PostNotFoundException($"Post with id={postId} was not found for editing.");
-        }
+            if (!await _dbContext.PublicPosts().AnyAsync(p => p.Id == postId) ||
+                !await ContentVisibilityLocks.LockPublicThreadAsync(_dbContext, postId, null, exclusivePost: true))
+                throw new PostNotFoundException(notFound);
 
-        if (post.AuthorId != editorProfile.Id)
-        {
-            _logger.LogWarning("User {EditorProfileId} attempted to edit post {PostId} owned by {AuthorId}.",
-                editorProfile.Id, post.Id, post.AuthorId);
-            throw new ForbiddenAccessException($"User {editorProfile.Id} is not authorized to edit post {postId}.");
-        }
+            var post = await _dbContext.Posts.AsTracking().SingleAsync(p => p.Id == postId);
+            if (post.AuthorId != editorProfile.Id)
+            {
+                _logger.LogWarning("User {EditorProfileId} attempted to edit post {PostId} owned by {AuthorId}.",
+                    editorProfile.Id, post.Id, post.AuthorId);
+                throw new ForbiddenAccessException($"User {editorProfile.Id} is not authorized to edit post {postId}.");
+            }
 
-        var changed = false;
-        if (!string.IsNullOrWhiteSpace(request.Title) && post.Title != request.Title.Trim())
-        {
-            post.Title = request.Title.Trim();
-            changed = true;
-        }
+            var changed = false;
+            if (!string.IsNullOrWhiteSpace(request.Title) && post.Title != request.Title.Trim())
+            {
+                post.Title = request.Title.Trim();
+                changed = true;
+            }
 
-        if (!string.IsNullOrWhiteSpace(request.Content) && post.Content != request.Content.Trim())
-        {
-            post.Content = request.Content.Trim();
-            changed = true;
-        }
+            if (!string.IsNullOrWhiteSpace(request.Content) && post.Content != request.Content.Trim())
+            {
+                post.Content = request.Content.Trim();
+                changed = true;
+            }
 
-        if (changed)
-        {
+            if (!changed) return (long?)null;
             post.UpdatedAt = DateTime.UtcNow; // Update the last modified time
             await _dbContext.SaveChangesAsync();
+            return post.ModerationGeneration;
+        });
 
+        if (generation is { } revision)
+        {
             // Both the title and body are reviewed. The worker reads text at this exact saved generation.
             await _publishEndpoint.Publish(new PostProcessingPipelineMessage
             {
-                PostId = post.Id,
-                ModerationGeneration = post.ModerationGeneration,
+                PostId = postId,
+                ModerationGeneration = revision,
                 ModerationExpiresAt = DateTimeOffset.UtcNow + AuditedModerationWork.Lifetime,
                 IsJobPosting = false,
                 IsSafeContent = false

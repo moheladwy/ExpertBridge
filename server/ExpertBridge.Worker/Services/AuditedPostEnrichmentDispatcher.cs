@@ -1,24 +1,27 @@
 using ExpertBridge.Application.EmbeddingService;
+using ExpertBridge.Contract.Messages;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.ContentDeletion;
-using ExpertBridge.Core.Entities.ManyToManyRelationships.PostTags;
 using ExpertBridge.Core.Entities.Posts;
-using ExpertBridge.Core.Entities.Tags;
 using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Pgvector;
 
 namespace ExpertBridge.Worker.Services;
 
-internal interface IAuditedPostTagger
+public interface IPostTagModel
 {
     Task<PostCategorizerResponse?> GenerateTagsAsync(string title, string body);
 }
 
-/// <summary>Delivers the audited Post outbox directly to the models. The legacy broker routes are JobPosting-only.</summary>
+/// <summary>
+///     Delivers the audited Post outbox directly to the models. Registered only when audited enrichment is enabled, in
+///     which case the legacy broker routes (<see cref="LegacyPostEnrichment" />) are inert for regular Posts.
+/// </summary>
 internal sealed class AuditedPostEnrichmentDispatcher(IDbContextFactory<ExpertBridgeDbContext> contexts,
-    IAuditedPostTagger tagger, IEmbeddingService embeddings, TimeProvider clock,
+    IPostTagModel tagger, IEmbeddingService embeddings, IPublishEndpoint publisher, TimeProvider clock,
     ILogger<AuditedPostEnrichmentDispatcher> logger)
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
@@ -99,11 +102,17 @@ internal sealed class AuditedPostEnrichmentDispatcher(IDbContextFactory<ExpertBr
         };
 
         await using var strategyDb = await contexts.CreateDbContextAsync(ct);
-        await strategyDb.Database.CreateExecutionStrategy().ExecuteAsync(
+        var interestsChangedFor = await strategyDb.Database.CreateExecutionStrategy().ExecuteAsync(
             token => CommitAsync(claim, result, token), ct);
+        if (interestsChangedFor is not null)
+        {
+            // After commit only. Duplicates are harmless: the consumer recomputes the profile's interest embedding.
+            await publisher.Publish(new UserInterestsUpdatedMessage { UserProfileId = interestsChangedFor }, ct);
+        }
     }
 
-    private async Task CommitAsync(Claim claim, ModelResult result, CancellationToken ct)
+    /// <returns>The author profile whose interests were written with the committed tags, otherwise null.</returns>
+    private async Task<string?> CommitAsync(Claim claim, ModelResult result, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -125,9 +134,10 @@ internal sealed class AuditedPostEnrichmentDispatcher(IDbContextFactory<ExpertBr
                 AND "LeaseToken" = {claim.LeaseToken} AND "CompletedAt" IS NULL AND "AvailableAt" > {now}
             FOR UPDATE
             """).SingleOrDefaultAsync(ct);
-        if (lease != claim.LeaseToken) return;
+        if (lease != claim.LeaseToken) return null;
 
         var eligible = EligiblePost(db, claim, now);
+        string? interestsChangedFor = null;
         if (liveAuthor)
         {
             var tags = result.Tags;
@@ -138,11 +148,13 @@ internal sealed class AuditedPostEnrichmentDispatcher(IDbContextFactory<ExpertBr
 
             if (updated == 1 && tags is not null)
             {
-                await SavePostTagsAsync(db, claim.PostId, tags, ct);
+                await PostTagWriter.SaveAsync(db, claim.PostId, profile!, tags, ct);
+                interestsChangedFor = profile;
             }
         }
         await AcknowledgeAsync(CurrentLease(db, claim), ct);
         await transaction.CommitAsync(ct);
+        return interestsChangedFor;
     }
 
     private static IQueryable<Post> EligiblePost(ExpertBridgeDbContext db, Claim claim, DateTime now)
@@ -171,38 +183,6 @@ internal sealed class AuditedPostEnrichmentDispatcher(IDbContextFactory<ExpertBr
         var now = clock.GetUtcNow().UtcDateTime;
         return lease.ExecuteUpdateAsync(set => set.SetProperty(w => w.CompletedAt, now)
             .SetProperty(w => w.AvailableAt, (DateTime?)null).SetProperty(w => w.LeaseToken, (Guid?)null), ct);
-    }
-
-    private static async Task SavePostTagsAsync(ExpertBridgeDbContext db, string postId, PostCategorizerResponse result,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(result.Language) || result.Language.Length > 20 || result.Tags is not { Count: <= 50 } ||
-            result.Tags.Any(t => t is null || string.IsNullOrWhiteSpace(t.EnglishName) ||
-                t.EnglishName.Length > TagEntityConstraints.MaxNameLength ||
-                string.IsNullOrWhiteSpace(t.ArabicName) || t.ArabicName.Length > TagEntityConstraints.MaxNameLength ||
-                string.IsNullOrWhiteSpace(t.Description) || t.Description.Length > TagEntityConstraints.MaxDescriptionLength))
-        {
-            throw new RemoteServiceCallFailedException("Invalid post categorization response.");
-        }
-
-        var english = result.Tags.Select(t => t.EnglishName).ToArray();
-        var arabic = result.Tags.Select(t => t.ArabicName).ToArray();
-        var known = await db.Tags.Where(t => english.Contains(t.EnglishName) || arabic.Contains(t.ArabicName))
-            .ToListAsync(ct);
-        var linked = (await db.PostTags.Where(t => t.PostId == postId).Select(t => t.TagId).ToArrayAsync(ct)).ToHashSet();
-        foreach (var raw in result.Tags.OrderBy(t => t.EnglishName, StringComparer.Ordinal))
-        {
-            var tag = known.Find(t => t.EnglishName == raw.EnglishName) ?? known.Find(t => t.ArabicName == raw.ArabicName);
-            if (tag is null)
-            {
-                tag = new Tag { EnglishName = raw.EnglishName, ArabicName = raw.ArabicName, Description = raw.Description };
-                db.Tags.Add(tag);
-                known.Add(tag);
-            }
-            if (linked.Add(tag.Id)) db.PostTags.Add(new PostTag { PostId = postId, TagId = tag.Id });
-        }
-        // This intentionally does not write profile interests or publish the legacy cross-aggregate message.
-        await db.SaveChangesAsync(ct);
     }
 
     private sealed record Claim(string PostId, long Generation, PostEnrichmentKind Kind, Guid LeaseToken, DateTime AvailableAt);

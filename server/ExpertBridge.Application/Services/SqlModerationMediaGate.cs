@@ -6,7 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ExpertBridge.Application.Services;
 
-/// <summary>Coordinates with cleanup and activation using PostgreSQL; deliberately not registered in any host.</summary>
+/// <summary>
+/// Coordinates a restore with cleanup and activation using PostgreSQL. Registered by the Admin and Worker hosts;
+/// hides never consult it, so purge or lock state cannot keep content public.
+/// </summary>
 public sealed class SqlModerationMediaGate : IModerationMediaGate
 {
     /// <inheritdoc />

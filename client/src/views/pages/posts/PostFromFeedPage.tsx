@@ -8,6 +8,7 @@ import { Navigate } from "react-router-dom";
 import FullPostWithComments from "../../components/common/posts/FullPostWithComments";
 import { useEffect } from "react";
 import toast from "react-hot-toast";
+import { ownerDeleteErrorMessage } from "@/lib/util/ownerDeleteError";
 import { Skeleton } from "@/views/components/ui/skeleton";
 
 const PostFromFeedPage: React.FC = () => {
@@ -24,7 +25,7 @@ const PostFromFeedPage: React.FC = () => {
 			navigate("/home");
 		}
 		if (deleteResult.isError) {
-			toast.error("An error occurred while deleting you post.");
+			toast.error(ownerDeleteErrorMessage(deleteResult.error, "An error occurred while deleting your post."));
 			console.log(deleteResult.error);
 		}
 	}, [

@@ -1,10 +1,13 @@
 using System.Data.Common;
 using ExpertBridge.Application.EmbeddingService;
 using ExpertBridge.Application.Services;
+using ExpertBridge.Contract.Messages;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.ContentDeletion;
+using ExpertBridge.Core.Entities.ManyToManyRelationships.UserInterests;
 using ExpertBridge.Core.Entities.Posts;
 using ExpertBridge.Core.Entities.Profiles;
+using ExpertBridge.Core.Entities.Tags;
 using ExpertBridge.Core.Entities.Users;
 using ExpertBridge.Data.DatabaseContexts;
 using ExpertBridge.Worker.Services;
@@ -47,6 +50,32 @@ public sealed class PostEnrichmentDispatchTests(PostgresFixture database) : ICla
         (await verify.PostTags.Where(t => t.PostId == post.Id).Select(t => t.Tag.EnglishName).ToArrayAsync())
             .ShouldBe(["dispatch-test"]);
         (await verify.PostEnrichmentWork.CountAsync(w => w.PostId == post.Id && w.CompletedAt != null)).ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommittedTagsBecomeTheAuthorsInterestsAndRefreshTheirEmbedding(bool alreadyInterested)
+    {
+        var post = await QueueCleanPostAsync();
+        var tagName = $"interest-{post.Id}";
+        if (alreadyInterested)
+        {
+            await using var setup = database.CreateContext();
+            var tag = new Tag { EnglishName = tagName, ArabicName = $"تصنيف {tagName}", Description = "Category" };
+            setup.UserInterests.Add(new UserInterest { ProfileId = post.AuthorId, Tag = tag });
+            await setup.SaveChangesAsync();
+        }
+        var publisher = BrokerProxy.Create<IPublishEndpoint>();
+        await Dispatcher(new TagModel(englishName: tagName), new EmbeddingModel(), publisher).DispatchPendingAsync(default);
+
+        await using var verify = database.CreateContext();
+        (await verify.Posts.SingleAsync(p => p.Id == post.Id)).IsTagged.ShouldBeTrue();
+        (await verify.UserInterests.Where(i => i.ProfileId == post.AuthorId).Select(i => i.Tag.EnglishName).ToArrayAsync())
+            .ShouldBe([tagName]);
+        // Published after commit, once for the tag effect (the embedding effect does not change interests).
+        ((BrokerProxy)(object)publisher).Published.OfType<UserInterestsUpdatedMessage>().Select(m => m.UserProfileId)
+            .ShouldBe([post.AuthorId]);
     }
 
     [Fact]
@@ -139,6 +168,7 @@ public sealed class PostEnrichmentDispatchTests(PostgresFixture database) : ICla
         saved.IsDeleted.ShouldBe(hide);
         (await verify.PostTags.AnyAsync(t => t.PostId == post.Id)).ShouldBeFalse();
         (await verify.Tags.AnyAsync(t => t.EnglishName == "stale-result")).ShouldBeFalse();
+        (await verify.UserInterests.AnyAsync(i => i.ProfileId == post.AuthorId)).ShouldBeFalse();
     }
 
     [Fact]
@@ -223,13 +253,14 @@ public sealed class PostEnrichmentDispatchTests(PostgresFixture database) : ICla
         saved.IsSafeContent.ShouldBeFalse();
         (await verify.AiModerationDecisions.CountAsync(d => d.TargetId == post.Id)).ShouldBe(1);
         (await verify.ContentDeletionAuditEvents.CountAsync(a => a.TargetId == post.Id)).ShouldBe(2);
+        (await verify.UserInterests.CountAsync(i => i.ProfileId == post.AuthorId)).ShouldBe(1);
     }
 
     private async Task ChangePostAsync(Post post, bool hide, CancellationToken ct)
     {
         if (hide)
         {
-            (await Command().DeleteAsync(Kind, post.Id, post.ModerationGeneration, Admin, "reviewed", Guid.NewGuid(), ct))
+            (await ModerationTestHides.AdminAsync(database, Command(), Kind, post.Id, post.ModerationGeneration, Admin, ct: ct))
                 .Status.ShouldBe(ModerationContentStatus.Applied);
         }
         else
@@ -268,7 +299,12 @@ public sealed class PostEnrichmentDispatchTests(PostgresFixture database) : ICla
     private ModerationContentCommand Command() => new(new TestContextFactory(database), new SqlModerationMediaGate(), clock: clock);
 
     private AuditedPostEnrichmentDispatcher Dispatcher(TagModel tags, EmbeddingModel vectors, params IInterceptor[] interceptors) =>
-        new(new TestContextFactory(database, interceptors), tags, vectors, clock, NullLogger<AuditedPostEnrichmentDispatcher>.Instance);
+        Dispatcher(tags, vectors, BrokerProxy.Create<IPublishEndpoint>(), interceptors);
+
+    private AuditedPostEnrichmentDispatcher Dispatcher(TagModel tags, EmbeddingModel vectors, IPublishEndpoint publisher,
+        params IInterceptor[] interceptors) =>
+        new(new TestContextFactory(database, interceptors), tags, vectors, publisher, clock,
+            NullLogger<AuditedPostEnrichmentDispatcher>.Instance);
 
     private sealed class TestContextFactory(PostgresFixture fixture, params IInterceptor[] interceptors)
         : IDbContextFactory<ExpertBridgeDbContext>
@@ -325,7 +361,7 @@ public sealed class PostEnrichmentDispatchTests(PostgresFixture database) : ICla
         }
     }
 
-    private sealed class TagModel(Func<Task>? pause = null, string englishName = "dispatch-test") : IAuditedPostTagger
+    private sealed class TagModel(Func<Task>? pause = null, string englishName = "dispatch-test") : IPostTagModel
     {
         public List<(string Title, string Body)> Inputs { get; } = [];
 

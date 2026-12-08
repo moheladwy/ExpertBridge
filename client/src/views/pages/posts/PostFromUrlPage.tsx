@@ -7,6 +7,7 @@ import FullPostWithComments from "../../components/common/posts/FullPostWithComm
 import { useEffect } from "react";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
 import toast from "react-hot-toast";
+import { ownerDeleteErrorMessage } from "@/lib/util/ownerDeleteError";
 import { Skeleton } from "@/views/components/ui/skeleton";
 
 const PostFromUrlPage: React.FC = () => {
@@ -31,7 +32,7 @@ const PostFromUrlPage: React.FC = () => {
 			navigate("/home");
 		}
 		if (deleteResult.isError) {
-			toast.error("An error occurred while deleting you post.");
+			toast.error(ownerDeleteErrorMessage(deleteResult.error, "An error occurred while deleting your post."));
 			console.log(deleteResult.error);
 		}
 	}, [

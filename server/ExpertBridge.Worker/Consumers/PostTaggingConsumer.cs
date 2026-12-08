@@ -35,20 +35,25 @@ public sealed class PostTaggingConsumer : IConsumer<TagPostMessage>
     /// </summary>
     private readonly TaggingService _taggingService;
 
+    private readonly LegacyPostEnrichment _legacy;
+
     /// <summary>
     ///     Initializes a new instance of the <see cref="PostTaggingConsumer" /> class.
     /// </summary>
     /// <param name="logger">The logger instance for diagnostic logging.</param>
     /// <param name="aiPostTaggingService">The AI service for generating post tags.</param>
     /// <param name="taggingService">The service for persisting tags to posts.</param>
+    /// <param name="legacy">Generation-checked regular Post tagging while audited enrichment is off.</param>
     public PostTaggingConsumer(
         ILogger<PostTaggingConsumer> logger,
         AiPostTaggingService aiPostTaggingService,
-        TaggingService taggingService)
+        TaggingService taggingService,
+        LegacyPostEnrichment legacy)
     {
         _logger = logger;
         _aiPostTaggingService = aiPostTaggingService;
         _taggingService = taggingService;
+        _legacy = legacy;
     }
 
     /// <summary>
@@ -62,9 +67,20 @@ public sealed class PostTaggingConsumer : IConsumer<TagPostMessage>
     /// </remarks>
     public async Task Consume(ConsumeContext<TagPostMessage> context)
     {
-        // The audited Post outbox has its own generation-checked path. Never promote legacy Post payloads.
         if (!context.Message.IsJobPosting)
         {
+            // Regular Posts: generation-checked legacy route, inert while the audited outbox owns enrichment.
+            // Only the ID is used; the model reads the current revision from the database.
+            try
+            {
+                await _legacy.TagAsync(context.Message.PostId, context.CancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !context.CancellationToken.IsCancellationRequested)
+            {
+                // Retried by the periodic job. Provider exceptions can embed input/output; log metadata only.
+                _logger.LogWarning("Legacy tagging of post {PostId} remains retryable ({ErrorType})",
+                    context.Message.PostId, ex.GetType().Name);
+            }
             return;
         }
         try

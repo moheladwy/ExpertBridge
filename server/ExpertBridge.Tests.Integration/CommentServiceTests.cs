@@ -8,6 +8,7 @@ using ExpertBridge.Application.Helpers;
 using ExpertBridge.Contract.Requests.CreateComment;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.Comments;
+using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Entities.CommentVotes;
 using ExpertBridge.Core.Entities.JobPostings;
 using ExpertBridge.Core.Entities.Media.CommentMedia;
@@ -85,8 +86,7 @@ public sealed class CommentServiceTests
         await using (var db = _db.CreateContext())
         {
             // Seed a legacy hidden reply to exercise ancestry without invoking the audited write command.
-            (await db.Comments.Where(c => c.Id == s.Id("r0-1"))
-                .ExecuteUpdateAsync(set => set.SetProperty(c => c.IsDeleted, true))).ShouldBe(1);
+            (await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Comment, s.Id("r0-1"))).ShouldBe(1);
         }
 
         // Act
@@ -227,7 +227,7 @@ public sealed class CommentServiceTests
             switch (invalidity)
             {
                 case "deleted-parent":
-                    await write.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(set => set.SetProperty(c => c.IsDeleted, true));
+                    await LegacyVisibility.HideAsync(write, ContentDeletionTargetKind.Comment, parent);
                     break;
                 case "deleted-parent-user":
                 case "banned-parent-profile":
@@ -557,7 +557,7 @@ public sealed class CommentServiceTests
     private async Task HideRootAsync(string id)
     {
         await using var db = _db.CreateContext();
-        (await db.Comments.Where(c => c.Id == id).ExecuteUpdateAsync(u => u.SetProperty(c => c.IsDeleted, true))).ShouldBe(1);
+        (await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Comment, id)).ShouldBe(1);
     }
 
     private static CommentService CreateService(ExpertBridgeDbContext db, MassTransit.IPublishEndpoint? publisher = null)

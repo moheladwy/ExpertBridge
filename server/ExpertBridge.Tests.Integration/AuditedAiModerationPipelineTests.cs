@@ -18,7 +18,7 @@ public sealed class AuditedAiModerationPipelineTests
     {
         var publisher = BrokerProxy.Create<IPublishEndpoint>();
         var consumer = new PostProcessingPipelineConsumer(NullLogger<PostProcessingPipelineConsumer>.Instance, publisher,
-            Readiness(TimeProvider.System));
+            Readiness(TimeProvider.System), new AuditedPostEnrichmentMode(true));
         var message = new PostProcessingPipelineMessage
         {
             PostId = "target", Title = "title", Content = "body", AuthorId = "author",
@@ -45,7 +45,7 @@ public sealed class AuditedAiModerationPipelineTests
         var expires = clock.GetUtcNow().AddMinutes(expired ? 0 : 1);
         var publisher = BrokerProxy.Create<IPublishEndpoint>();
         var consumer = new PostProcessingPipelineConsumer(NullLogger<PostProcessingPipelineConsumer>.Instance, publisher,
-            Readiness(clock, enabled));
+            Readiness(clock, enabled), new AuditedPostEnrichmentMode(true));
         await consumer.Consume(BrokerProxy.Create<ConsumeContext<PostProcessingPipelineMessage>>(new PostProcessingPipelineMessage
         {
             PostId = "target", Title = "do not forward", Content = "do not forward", IsJobPosting = false,

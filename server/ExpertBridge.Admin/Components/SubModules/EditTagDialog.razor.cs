@@ -1,9 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using ExpertBridge.Data.DatabaseContexts;
+using ExpertBridge.Admin.Services;
 using Microsoft.AspNetCore.Components;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Caching.Hybrid;
 using Radzen;
 
@@ -23,7 +23,9 @@ public partial class EditTagDialog
 
     [Parameter] public string Description { get; set; } = string.Empty;
 
-    [Inject] private ExpertBridgeDbContext DbContext { get; set; } = default!;
+    [Inject] private AdminTagManagement Tags { get; set; } = default!;
+
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
 
     [Inject] private HybridCache Cache { get; set; } = default!;
 
@@ -43,22 +45,14 @@ public partial class EditTagDialog
                 return;
             }
 
-            // Find the tag
-            var tag = await DbContext.Tags
-                .FirstOrDefaultAsync(t => t.Id == TagId);
-
-            if (tag == null)
+            // The service rechecks the operator grant: a circuit keeps its principal after routing authorization.
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var result = await Tags.UpdateAsync(caller, TagId, EnglishName, ArabicName, Description);
+            if (result != AdminTagResult.Done)
             {
-                errorMessage = "Tag not found.";
+                errorMessage = result == AdminTagResult.Denied ? "Access denied." : "Tag not found.";
                 return;
             }
-
-            // Update the tag
-            tag.EnglishName = EnglishName.Trim();
-            tag.ArabicName = string.IsNullOrWhiteSpace(ArabicName) ? null : ArabicName.Trim();
-            tag.Description = string.IsNullOrWhiteSpace(Description) ? null! : Description.Trim();
-
-            await DbContext.SaveChangesAsync();
 
             // Clear the cache
             await Cache.RemoveAsync("AllPostTags");

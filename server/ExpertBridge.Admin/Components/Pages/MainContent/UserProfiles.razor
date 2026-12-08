@@ -53,7 +53,11 @@
         </RadzenStack>
     </RadzenCard>
 
-    @if (isLoading)
+    @if (accessDenied)
+    {
+        <RadzenAlert AlertStyle="AlertStyle.Danger" Shade="Shade.Lighter">Access denied.</RadzenAlert>
+    }
+    else if (isLoading)
     {
         <RadzenStack AlignItems="AlignItems.Center" Gap="1rem" Style="padding: 3rem;">
             <RadzenProgressBarCircular Value="100" ShowValue="false" Mode="ProgressBarMode.Indeterminate"

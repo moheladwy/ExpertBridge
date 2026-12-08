@@ -40,7 +40,6 @@ internal sealed class AdminReportedContentDelete(AdminModerationAccess access, A
             ModerationContentStatus.NotFound or ModerationContentStatus.AlreadyDeleted or
                 ModerationContentStatus.AuthorUnavailable or ModerationContentStatus.AncestryUnavailable =>
                 new(409, "target_unavailable"),
-            ModerationContentStatus.MediaUnavailable => new(409, "media_unavailable"),
             ModerationContentStatus.ReportStateConflict => new(409, "report_state_conflict"),
             ModerationContentStatus.OperationConflict => new(409, "operation_conflict"),
             _ => throw new InvalidOperationException($"Unexpected manual deletion outcome: {outcome.Status}")

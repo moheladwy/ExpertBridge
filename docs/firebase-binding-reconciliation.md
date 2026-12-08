@@ -2,6 +2,21 @@
 
 Use this process only for an existing ExpertBridge account with no trusted Firebase binding. New accounts are provisioned by the API. Do not run a bulk backfill. The transition is deliberately irreversible in the normal workflow: a bad binding could give the wrong account permission to delete somebody else's content.
 
+## Cutover fallback and rollout gate
+
+Until legacy accounts are reconciled, the API setting `OwnerDelete:AllowVerifiedEmailFallback` (environment variable `OwnerDelete__AllowVerifiedEmailFallback`, default `true`) lets an **unbound** caller delete their own posts and comments when the validated Firebase token has `email_verified=true` and its `email` claim matches exactly one user, compared case-insensitively over **all** users including deleted ones; that user must not be deleted, must store exactly the same email (ordinal), must have an active profile and no binding, and if its legacy `ProviderId` is set it must equal the token subject. The deletion still goes through the audited owner command with that user's `User.Id`. A bound identity always uses its binding and never this fallback; a match that is bound to another identity, ambiguous (including a deleted or case-variant twin), deleted, inexact, has a different legacy `ProviderId`, or is missing gets `401` with `code: account_verification_required`. The fallback never creates a binding and is not ownership evidence for this procedure. It does trust Firebase's current verified email for that one action, so keep the window short.
+
+Measure what is left before turning the fallback off (read-only; returns counts only, no identities):
+
+```sh
+psql -X -q -f deployment/postgresql/unbound-active-users.sql
+```
+
+- `unbound_active_users`: active users with an active profile and no binding. These users depend on the fallback to delete.
+- `unbound_ambiguous_email_users`: the subset whose email is shared (case-insensitively) with any other user, deleted users included. The fallback already rejects them; they need this reviewed reconciliation.
+
+Track both after each reconciliation batch. Set `OwnerDelete__AllowVerifiedEmailFallback=false` and restart the API only when `unbound_active_users` is `0`, or when every remaining account is knowingly accepted as unable to delete (they then receive `401`, and the client asks them to contact support). An integration test runs this exact file against the migrated schema.
+
 ## Independent approval first
 
 1. Verify the canonical issuer and subject through approved Firebase project tooling. Independently establish that this identity owns the specific ExpertBridge `User.Id` and current `Profile.Id` using trusted historical linkage or an approved account recovery/re-link. A current token, matching email, or existing `ProviderId` alone is not ownership evidence. Do not copy tokens or raw evidence into change logs.
@@ -32,7 +47,7 @@ After the operator and reviewer confirm the check and approved tuple, apply the 
 EB_BINDING_MODE=apply psql -X -q -f deployment/postgresql/firebase-binding-reconcile.sql
 ```
 
-The script inserts the binding only if eligible, within one serializable transaction, and reads back the exact row after commit. It never rewrites an existing binding, changes user/account data, or discloses the subject in its receipt. Retain the `bound` or `already_bound` receipt and named database login in the restricted change record. If connection outcome is ambiguous, run `check` again with the same approved tuple and record the verified state; don't issue a new approval for a different identity. A failed or unresolved binding stays closed for audited DELETE. Correcting a bad binding or replacing a recovered Firebase account needs a separate reviewed process; never disable the immutable-binding guards as a shortcut.
+The script inserts the binding only if eligible, within one serializable transaction, and reads back the exact row after commit. It never rewrites an existing binding, changes user/account data, or discloses the subject in its receipt. Retain the `bound` or `already_bound` receipt and named database login in the restricted change record. If connection outcome is ambiguous, run `check` again with the same approved tuple and record the verified state; don't issue a new approval for a different identity. A failed or unresolved binding gives no binding-based access; that account can delete only through the email fallback while it is enabled and its verified email is unambiguous. Correcting a bad binding or replacing a recovered Firebase account needs a separate reviewed process; never disable the immutable-binding guards as a shortcut.
 
 The local harness uses disposable PostgreSQL 18 with synthetic account, identity, and approval data. It does not verify production grants, real ownership evidence, Firebase, or any live record:
 

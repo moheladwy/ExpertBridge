@@ -32,6 +32,26 @@ public sealed class FirebaseIdentityBindingSchemaTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task EveryContentTriggerFunctionPinsItsSearchPath()
+    {
+        // Trigger functions created by the content migrations (not by extensions) must not resolve names via the
+        // caller's search_path. (The per-row SQL helper has_public_comment_ancestry schema-qualifies its tables instead.)
+        await using var db = database.CreateContext();
+        var unpinned = await db.Database.SqlQuery<string>($"""
+            SELECT p.proname AS "Value" FROM pg_proc p
+            WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype = 'trigger'::regtype
+                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+                AND NOT EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, ARRAY[]::text[])) c WHERE c LIKE 'search_path=%')
+            ORDER BY 1
+            """).ToListAsync();
+        unpinned.ShouldBeEmpty();
+        (await db.Database.SqlQuery<string>($"""
+            SELECT array_to_string(proconfig, ',') AS "Value" FROM pg_proc
+            WHERE proname = 'reject_firebase_identity_binding_change' AND pronamespace = 'public'::regnamespace
+            """).SingleAsync()).ShouldBe("search_path=pg_catalog");
+    }
+
+    [Fact]
     public async Task DatabaseCannotModifyOrRemoveAnEstablishedBindingThroughOrdinaryDml()
     {
         var (first, second, _) = await SeedAsync();

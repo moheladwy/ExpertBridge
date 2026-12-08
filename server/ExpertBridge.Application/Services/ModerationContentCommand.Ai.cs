@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -28,6 +29,38 @@ public sealed partial class ModerationContentCommand
         }
         var decision = new AiDecision(isNegative, expiresAt, scores);
         return ExecuteAsync(new(kind, targetId, actor, reason, operationId, generation, null, decision), cancellationToken);
+    }
+
+    /// <summary>Cheap pre-check, before calling AI, that a decision could commit for this exact unprocessed revision.</summary>
+    /// <remarks>
+    /// Uses the same author and ancestry predicates the decision rechecks under its locks. Nothing is recorded for an
+    /// ineligible revision: it stays unprocessed and becomes eligible again, at the same generation, once its author or
+    /// ancestors are available again (an ancestor restore does not advance a descendant's generation).
+    /// </remarks>
+    public async Task<bool> CanApplyAiDecisionAsync(ContentDeletionTargetKind kind, string targetId, long generation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetId);
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async ct =>
+        {
+            // Short read-only transaction: the shared predicates take FOR SHARE locks, released on rollback.
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+            var target = await (kind switch
+            {
+                ContentDeletionTargetKind.Post => db.Posts.IgnoreQueryFilters().Where(p => p.Id == targetId &&
+                        p.ModerationGeneration == generation && !p.IsDeleted && !p.IsProcessed)
+                    .Select(p => new ContentVisibilityLocks.CommentState(p.AuthorId, null, null, null)),
+                ContentDeletionTargetKind.Comment => db.Comments.IgnoreQueryFilters().Where(c => c.Id == targetId &&
+                        c.ModerationGeneration == generation && !c.IsDeleted && !c.IsProcessed)
+                    .Select(c => new ContentVisibilityLocks.CommentState(c.AuthorId, c.PostId, c.JobPostingId, c.ParentCommentId)),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind))
+            }).AsNoTracking().SingleOrDefaultAsync(ct);
+            return target is not null &&
+                await ContentVisibilityLocks.LockLiveAuthorAsync(db, target.AuthorId, ct, false) is not null &&
+                (kind == ContentDeletionTargetKind.Post ||
+                    await ContentVisibilityLocks.HasLiveAncestryAsync(db, targetId, target, ct, false));
+        }, cancellationToken);
     }
 
     private static Guid DecisionOperationId(ContentDeletionTargetKind kind, string targetId, long generation)
@@ -81,10 +114,12 @@ public sealed partial class ModerationContentCommand
             throw new DbUpdateConcurrencyException("Locked moderation content no longer matched the AI decision.");
         }
         var contentType = operation.Kind == ContentDeletionTargetKind.Post ? ContentTypes.Post : ContentTypes.Comment;
+        // Only a rejection awaits moderator review. A clean decision is recorded already resolved so the queue does
+        // not grow with every passing revision; it can still be the reviewed basis of a manual Admin deletion.
         var report = new ModerationReport
         {
             ContentType = contentType, ContentId = operation.TargetId, AuthorId = target.AuthorId,
-            ReportedBy = ReportedBy.Ai, IsNegative = decision.IsNegative, IsResolved = false,
+            ReportedBy = ReportedBy.Ai, IsNegative = decision.IsNegative, IsResolved = !decision.IsNegative,
             Reason = decision.IsNegative ? "Your content does not follow our Community Guidelines." : "No issues.",
             IdentityAttack = decision.Scores.IdentityAttack, Obscene = decision.Scores.Obscene, Insult = decision.Scores.Insult,
             SevereToxicity = decision.Scores.SevereToxicity, SexualExplicit = decision.Scores.SexualExplicit,

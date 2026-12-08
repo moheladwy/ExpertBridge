@@ -1,3 +1,4 @@
+using System.Data.Common;
 using ExpertBridge.Api.Services;
 using ExpertBridge.Application.Services;
 using ExpertBridge.Contract.Messages;
@@ -8,9 +9,11 @@ using ExpertBridge.Contract.Requests.EditPost;
 using ExpertBridge.Core.Entities.Comments;
 using ExpertBridge.Core.Entities.ContentDeletion;
 using ExpertBridge.Core.Entities.Posts;
+using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Notifications;
 using ExpertBridge.Worker.PeriodicJobs.CommentsModeration;
 using ExpertBridge.Worker.PeriodicJobs.PostModeration;
+using ExpertBridge.Worker.Services;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -113,7 +116,7 @@ public sealed partial class ModerationContentTransitionTests
         var clock = new ModerationTestClock();
         var readiness = AuditedAiModerationPipelineTests.Readiness(clock, enabled);
         IJob job = kind == ContentDeletionTargetKind.Post
-            ? new PostsModerationPeriodicWorker(db, publisher, readiness)
+            ? new PostsModerationPeriodicWorker(db, publisher, readiness, new AuditedPostEnrichmentMode(true))
             : new CommentsModerationPeriodicWorker(db, publisher, readiness);
         await job.Execute(BrokerProxy.Create<IJobExecutionContext>());
         var all = ((BrokerProxy)(object)publisher).Published;
@@ -137,6 +140,117 @@ public sealed partial class ModerationContentTransitionTests
         }
         await using var verify = database.CreateContext();
         Flags(await TargetAsync(verify, kind, legacy.Id)).ShouldBe((true, false));
+    }
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post, "author-deleted")]
+    [InlineData(ContentDeletionTargetKind.Comment, "author-deleted")]
+    [InlineData(ContentDeletionTargetKind.Comment, "thread-hidden")]
+    [InlineData(ContentDeletionTargetKind.Comment, "parent-hidden")]
+    public async Task PeriodicModerationDoesNotResendTargetsThePrecheckWouldDefer(ContentDeletionTargetKind kind, string reason)
+    {
+        var eligible = await SeedAsync(kind);
+        var blocked = await SeedAsync(kind);
+        switch (reason)
+        {
+            case "author-deleted":
+                await using (var setup = database.CreateContext())
+                {
+                    (await setup.Profiles.Where(p => p.Id == blocked.ProfileId)
+                        .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, true))).ShouldBe(1);
+                }
+                break;
+            case "thread-hidden":
+                (await ModerationTestHides.AdminAsync(database, Command(), ContentDeletionTargetKind.Post, blocked.PostId,
+                    await ReadGenerationAsync(ContentDeletionTargetKind.Post, blocked.PostId), Admin))
+                    .Status.ShouldBe(ModerationContentStatus.Applied);
+                break;
+            default:
+                (await ModerationTestHides.AdminAsync(database, Command(), ContentDeletionTargetKind.Comment, blocked.ParentId,
+                    await ReadGenerationAsync(ContentDeletionTargetKind.Comment, blocked.ParentId), Admin))
+                    .Status.ShouldBe(ModerationContentStatus.Applied);
+                break;
+        }
+        var blockedGeneration = await ReadGenerationAsync(kind, blocked.Id);
+        // The handler's pre-check (kept as defense) would defer this revision without calling AI.
+        (await Command().CanApplyAiDecisionAsync(kind, blocked.Id, blockedGeneration)).ShouldBeFalse();
+
+        await using var db = database.CreateContext();
+        var publisher = BrokerProxy.Create<IPublishEndpoint>();
+        var readiness = AuditedAiModerationPipelineTests.Readiness(new ModerationTestClock());
+        IJob job = kind == ContentDeletionTargetKind.Post
+            ? new PostsModerationPeriodicWorker(db, publisher, readiness, new AuditedPostEnrichmentMode(true))
+            : new CommentsModerationPeriodicWorker(db, publisher, readiness);
+        await job.Execute(BrokerProxy.Create<IJobExecutionContext>());
+
+        var sent = ((BrokerProxy)(object)publisher).Published.Select(message => message switch
+        {
+            DetectInappropriatePostMessage p => p.PostId,
+            DetectInappropriateCommentMessage c => c.CommentId,
+            _ => throw new InvalidOperationException("Unexpected message.")
+        }).ToHashSet();
+        sent.ShouldContain(eligible.Id);
+        sent.ShouldNotContain(blocked.Id);
+    }
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post)]
+    [InlineData(ContentDeletionTargetKind.Comment)]
+    public async Task EditRacingACommittedHideReturnsNotFoundInsteadOfAConcurrencyFailure(ContentDeletionTargetKind kind)
+    {
+        var seed = await SeedAsync(kind);
+        var generation = await ReadGenerationAsync(kind, seed.Id);
+        var hide = new AfterFirstUnlockedTargetRead(kind, async () =>
+            (await Command().ApplyAiDecisionAsync(kind, seed.Id, generation, DateTimeOffset.UtcNow.AddMinutes(2), Ai, true,
+                new())).Status.ShouldBe(ModerationContentStatus.Applied));
+        await using var db = new TestContextFactory(database.ConnectionString, [hide]).CreateDbContext();
+        var author = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == seed.ProfileId);
+        var publisher = BrokerProxy.Create<IPublishEndpoint>();
+        var notifications = new NotificationFacade(publisher);
+        var tags = new TaggingService(db, publisher);
+
+        // The edit reads the visible row, then a hide commits before the edit writes.
+        if (kind == ContentDeletionTargetKind.Post)
+        {
+            var service = new PostService(db, null!, tags, notifications, NullLogger<PostService>.Instance, null!, publisher,
+                new CreatePostRequestValidator(), new EditPostRequestValidator());
+            await Should.ThrowAsync<PostNotFoundException>(() =>
+                service.EditPostAsync(seed.Id, new EditPostRequest { Content = "Edited after the hide." }, author));
+        }
+        else
+        {
+            var service = new CommentService(db, null!, notifications, tags, NullLogger<CommentService>.Instance, publisher,
+                new CreateCommentRequestValidator(), new EditCommentRequestValidator());
+            await Should.ThrowAsync<CommentNotFoundException>(() =>
+                service.EditCommentAsync(seed.Id, new EditCommentRequest { Content = "Edited after the hide." }, author));
+        }
+
+        hide.Fired.ShouldBeTrue();
+        ((BrokerProxy)(object)publisher).Published.ShouldBeEmpty();
+        await using var verify = database.CreateContext();
+        var target = await TargetAsync(verify, kind, seed.Id);
+        target.IsDeleted.ShouldBeTrue();
+        target.ModerationGeneration.ShouldBe(generation);
+        (await ReadMetadataAsync(verify, kind, seed.Id)).Body.ShouldBe("original body");
+    }
+
+    private sealed class AfterFirstUnlockedTargetRead(ContentDeletionTargetKind kind, Func<Task> competingWrite)
+        : DbCommandInterceptor
+    {
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command,
+            CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            var table = kind == ContentDeletionTargetKind.Post ? "FROM \"Posts\"" : "FROM \"Comments\"";
+            if (!Fired && command.CommandText.Contains(table, StringComparison.Ordinal) &&
+                !command.CommandText.Contains(" FOR ", StringComparison.Ordinal))
+            {
+                Fired = true;
+                await competingWrite();
+            }
+            return result;
+        }
     }
 
     private sealed class AfterInputSave(ContentDeletionTargetKind kind, Func<string, Task> concurrentEdit) : SaveChangesInterceptor

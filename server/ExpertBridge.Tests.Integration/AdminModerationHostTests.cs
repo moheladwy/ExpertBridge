@@ -159,6 +159,290 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         }
     }
 
+    [Theory]
+    [InlineData(null, null, null, HttpStatusCode.OK)]
+    [InlineData("https://admin.example.test", "same-origin", null, HttpStatusCode.OK)]
+    [InlineData("https://evil.example.test", null, null, HttpStatusCode.Forbidden)]
+    [InlineData("http://admin.example.test", null, null, HttpStatusCode.Forbidden)]
+    [InlineData("https://admin.example.test:8443", null, null, HttpStatusCode.Forbidden)]
+    [InlineData("https://admin.example.test", "cross-site", null, HttpStatusCode.Forbidden)]
+    [InlineData(null, "same-site", null, HttpStatusCode.Forbidden)]
+    [InlineData("null", null, null, HttpStatusCode.Forbidden)]
+    // Forwarded headers are not trusted by the Admin host, so they cannot make a foreign origin match.
+    [InlineData("https://evil.example.test", null, "evil.example.test", HttpStatusCode.Forbidden)]
+    public async Task CircuitNegotiationRequiresTheSameOriginEvenWithAValidCookie(string? origin, string? fetchSite,
+        string? forwardedHost, HttpStatusCode expected)
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        await LoginAsync(scope.ServiceProvider.GetRequiredService<UserManager<AdminAccount>>(), client);
+        using var response = await NegotiateCircuitAsync(client, origin, fetchSite, forwardedHost);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        if (expected == HttpStatusCode.OK)
+            Assert.Contains("connectionToken", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CircuitUsesTheConfiguredPublicOriginInsteadOfTheBackendHost()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        host.Set("PublicOrigin", "https://moderation.example.test");
+        using var client = CreateClient(host);
+        using var proxied = await NegotiateCircuitAsync(client, "https://moderation.example.test", "same-origin", null);
+        Assert.Equal(HttpStatusCode.OK, proxied.StatusCode);
+        using var backendHost = await NegotiateCircuitAsync(client, "https://admin.example.test", null, null);
+        Assert.Equal(HttpStatusCode.Forbidden, backendHost.StatusCode);
+        using var spoofed = await NegotiateCircuitAsync(client, "https://evil.example.test", null, "moderation.example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, spoofed.StatusCode);
+    }
+
+    [Fact]
+    public async Task CircuitWebSocketUpgradeRejectsAForeignOriginBeforeTheHandshake()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var (_, cookie) = await LoginWithCookieAsync(scope.ServiceProvider.GetRequiredService<UserManager<AdminAccount>>(), client);
+
+        async Task<string> TokenAsync()
+        {
+            using var negotiate = await NegotiateCircuitAsync(client, null, null, null);
+            Assert.Equal(HttpStatusCode.OK, negotiate.StatusCode);
+            using var json = JsonDocument.Parse(await negotiate.Content.ReadAsStringAsync());
+            return json.RootElement.GetProperty("connectionToken").GetString()!;
+        }
+        Task<System.Net.WebSockets.WebSocket> ConnectAsync(string origin, string token)
+        {
+            var sockets = host.Server.CreateWebSocketClient();
+            sockets.ConfigureRequest = request =>
+            {
+                request.Headers.Origin = origin;
+                request.Headers.Cookie = cookie;
+            };
+            return sockets.ConnectAsync(new Uri($"wss://admin.example.test/_blazor?id={Uri.EscapeDataString(token)}"),
+                CancellationToken.None);
+        }
+
+        var foreign = await Assert.ThrowsAsync<InvalidOperationException>(() => ConnectAsync("https://evil.example.test", "unused"));
+        Assert.Contains("403", foreign.Message, StringComparison.Ordinal);
+        using var socket = await ConnectAsync("https://admin.example.test", await TokenAsync());
+        Assert.Equal(System.Net.WebSockets.WebSocketState.Open, socket.State);
+    }
+
+    private static async Task<HttpResponseMessage> NegotiateCircuitAsync(HttpClient client, string? origin, string? fetchSite,
+        string? forwardedHost)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/_blazor/negotiate?negotiateVersion=1")
+        {
+            Content = new StringContent("")
+        };
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        if (fetchSite is not null) request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        if (forwardedHost is not null)
+        {
+            request.Headers.Add("X-Forwarded-Host", forwardedHost);
+            request.Headers.Add("X-Forwarded-Proto", "https");
+        }
+        return await client.SendAsync(request);
+    }
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/dashboard/content")]
+    [InlineData("/dashboard/tags")]
+    [InlineData("/posts")]
+    [InlineData("/comments")]
+    [InlineData("/job-posts")]
+    [InlineData("/post-tags")]
+    [InlineData("/user-profiles")]
+    public async Task AnonymousRequestsToOrdinaryAdminPagesRedirectToLogin(string path)
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("https://admin.example.test/Account/Login", response.Headers.Location?.ToString(), StringComparison.Ordinal);
+    }
+
+    private static readonly string[] DashboardPages =
+        ["/", "/dashboard/content", "/dashboard/tags", "/posts", "/comments", "/job-posts", "/post-tags", "/user-profiles"];
+
+    [Fact]
+    public async Task AccountPagesStayAnonymousAndEveryDashboardPageRequiresTheOperatorGrant()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        foreach (var path in new[] { "/Account/Login", "/Account/ForgotPassword", "/Error" })
+        {
+            using var anonymous = await client.GetAsync(new Uri(path, UriKind.Relative));
+            Assert.Equal(HttpStatusCode.OK, anonymous.StatusCode);
+        }
+
+        using var scope = host.Services.CreateScope();
+        // A confirmed, signed-in Identity account is account state only: it is not dashboard permission.
+        var account = await LoginAsync(scope.ServiceProvider.GetRequiredService<UserManager<AdminAccount>>(), client);
+        foreach (var path in DashboardPages.Append("/moderation-reports"))
+        {
+            using var denied = await client.GetAsync(new Uri(path, UriKind.Relative));
+            Assert.Equal(HttpStatusCode.Redirect, denied.StatusCode);
+            Assert.Contains("/Account/AccessDenied", denied.Headers.Location?.ToString(), StringComparison.Ordinal);
+            Assert.True(denied.Headers.CacheControl?.NoStore);
+        }
+
+        host.Set("ApprovedAdminIds:0", account.Id);
+        foreach (var path in DashboardPages)
+        {
+            using var page = await client.GetAsync(new Uri(path, UriKind.Relative));
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.True(page.Headers.CacheControl?.NoStore);
+        }
+
+        host.Set("ApprovedAdminIds:0", "");
+        using var revoked = await client.GetAsync(new Uri("/user-profiles", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.Redirect, revoked.StatusCode);
+        Assert.Contains("/Account/AccessDenied", revoked.Headers.Location?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SelfRegistrationIsDisabledByDefaultAndCreatesNoAccount()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        var login = await client.GetStringAsync(new Uri("/Account/Login", UriKind.Relative));
+        Assert.DoesNotContain("Account/Register", login, StringComparison.OrdinalIgnoreCase);
+
+        using var page = await client.GetAsync(new Uri("/Account/Register", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode); // A "registration disabled" page, not a form.
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.Contains("Ask an operator", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Input.Password", html, StringComparison.Ordinal);
+
+        var email = $"{Guid.NewGuid():N}@example.test";
+        using var post = await PostRegisterAsync(client, login, email);
+        Assert.NotEqual(HttpStatusCode.Redirect, post.StatusCode);
+        using var scope = host.Services.CreateScope();
+        Assert.Null(await scope.ServiceProvider.GetRequiredService<UserManager<AdminAccount>>().FindByEmailAsync(email));
+    }
+
+    [Fact]
+    public async Task ExplicitlyEnabledRegistrationNeverRendersASelfConfirmationLink()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        host.SetSetting("AdminIdentity:AllowSelfRegistration", "true");
+        using var client = CreateClient(host);
+        var form = await client.GetStringAsync(new Uri("/Account/Register", UriKind.Relative));
+        Assert.Contains("Input.Password", form, StringComparison.Ordinal);
+
+        var email = $"{Guid.NewGuid():N}@example.test";
+        using var post = await PostRegisterAsync(client, form, email);
+        Assert.Equal(HttpStatusCode.Redirect, post.StatusCode);
+        Assert.Contains("/Account/RegisterConfirmation", post.Headers.Location?.ToString(), StringComparison.Ordinal);
+        using var scope = host.Services.CreateScope();
+        var created = await scope.ServiceProvider.GetRequiredService<UserManager<AdminAccount>>().FindByEmailAsync(email);
+        Assert.NotNull(created);
+        Assert.False(created.EmailConfirmed);
+
+        // Unknown and existing unconfirmed addresses render the same operator instruction and no confirmation link.
+        foreach (var address in new[] { email, $"{Guid.NewGuid():N}@example.test" })
+        {
+            using var confirmation = await client.GetAsync(new Uri(
+                $"/Account/RegisterConfirmation?email={Uri.EscapeDataString(address)}", UriKind.Relative));
+            Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
+            var html = await confirmation.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("ConfirmEmail", html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("code=", html, StringComparison.Ordinal);
+            Assert.Contains("Ask an operator", html, StringComparison.Ordinal);
+        }
+    }
+
+    private static async Task<HttpResponseMessage> PostRegisterAsync(HttpClient client, string pageWithToken, string email)
+    {
+        var csrf = Regex.Match(pageWithToken, "name=\"__RequestVerificationToken\"[^>]+value=\"([^\"]+)\"",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Assert.True(csrf.Success);
+        var password = $"{Guid.NewGuid():N}Aa9!";
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["_handler"] = "register", ["__RequestVerificationToken"] = WebUtility.HtmlDecode(csrf.Groups[1].Value),
+            ["Input.Email"] = email, ["Input.Password"] = password, ["Input.ConfirmPassword"] = password
+        });
+        return await client.PostAsync(new Uri("/Account/Register", UriKind.Relative), content);
+    }
+
+    [Fact]
+    public async Task TagMutationsAndProfileReadsRecheckTheGrantForARetainedPrincipal()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var (account, principal) = await LoginModeratorAsync(host, client, services);
+        var (post, _) = await SeedAsync();
+        var keep = $"tag-{Guid.NewGuid():N}";
+        var remove = $"tag-{Guid.NewGuid():N}";
+        string profile;
+        await using (var seed = database.CreateContext())
+        {
+            seed.AddRange(new ExpertBridge.Core.Entities.Tags.Tag { Id = keep, EnglishName = keep, Description = "d" },
+                new ExpertBridge.Core.Entities.Tags.Tag { Id = remove, EnglishName = remove, Description = "d" });
+            await seed.SaveChangesAsync();
+            seed.Add(new ExpertBridge.Core.Entities.ManyToManyRelationships.PostTags.PostTag { PostId = post, TagId = remove });
+            await seed.SaveChangesAsync();
+            profile = await seed.Posts.Where(p => p.Id == post).Select(p => p.AuthorId).SingleAsync();
+        }
+
+        var tags = services.GetRequiredService<AdminTagManagement>();
+        var profiles = services.GetRequiredService<AdminUserProfiles>();
+        Assert.Contains(await profiles.ReadAsync(principal) ?? [], p => p.Id == profile);
+
+        host.Set("ApprovedAdminIds:0", ""); // Revoked while the circuit keeps the same principal.
+        Assert.Equal(AdminTagResult.Denied, await tags.DeleteAsync(principal, remove));
+        Assert.Equal(AdminTagResult.Denied, await tags.UpdateAsync(principal, keep, "renamed", null, null));
+        Assert.Null(await profiles.ReadAsync(principal));
+        await using (var verify = database.CreateContext())
+        {
+            Assert.True(await verify.Tags.AnyAsync(t => t.Id == remove));
+            Assert.Equal(keep, await verify.Tags.Where(t => t.Id == keep).Select(t => t.EnglishName).SingleAsync());
+        }
+
+        host.Set("ApprovedAdminIds:0", account.Id);
+        Assert.Equal(AdminTagResult.Done, await tags.UpdateAsync(principal, keep, " renamed ", " ", null));
+        Assert.Equal(AdminTagResult.Done, await tags.DeleteAsync(principal, remove));
+        Assert.Equal(AdminTagResult.NotFound, await tags.DeleteAsync(principal, remove));
+        await using var reloaded = database.CreateContext();
+        Assert.False(await reloaded.Tags.AnyAsync(t => t.Id == remove));
+        Assert.False(await reloaded.PostTags.AnyAsync(t => t.TagId == remove));
+        Assert.Equal("renamed", await reloaded.Tags.Where(t => t.Id == keep).Select(t => t.EnglishName).SingleAsync());
+    }
+
+    [Fact]
+    public async Task OrdinaryPostsPageListsOnlyEffectivelyPublicPostsNewestFirst()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        host.Set("ApprovedAdminIds:0", (await LoginAsync(scope.ServiceProvider.GetRequiredService<UserManager<AdminAccount>>(), client)).Id);
+        var (visible, _) = await SeedAsync();
+        var (banned, _) = await SeedAsync();
+        var marker = Guid.NewGuid().ToString("N");
+        await using (var db = database.CreateContext())
+        {
+            var future = DateTime.UtcNow.AddYears(10); // Ahead of every other fixture in the shared database.
+            Assert.Equal(1, await db.Posts.Where(p => p.Id == visible).ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.Title, $"public-{marker}").SetProperty(p => p.CreatedAt, future)));
+            Assert.Equal(1, await db.Posts.Where(p => p.Id == banned).ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.Title, $"banned-{marker}").SetProperty(p => p.CreatedAt, future.AddMinutes(1))));
+            var author = await db.Posts.Where(p => p.Id == banned).Select(p => p.AuthorId).SingleAsync();
+            Assert.Equal(1, await db.Profiles.Where(p => p.Id == author).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsBanned, true)));
+        }
+
+        var html = await client.GetStringAsync(new Uri("/posts", UriKind.Relative));
+        Assert.Contains($"public-{marker}", html, StringComparison.Ordinal);
+        Assert.DoesNotContain($"banned-{marker}", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task RealIdentityCookieRequiresCurrentGrantAndSecurityStamp()
     {
@@ -414,7 +698,7 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         using var client = CreateClient(host);
         using var scope = host.Services.CreateScope();
         var services = scope.ServiceProvider;
-        await LoginAsync(services.GetRequiredService<UserManager<AdminAccount>>(), client); // No moderator grant.
+        host.Set("ApprovedAdminIds:0", (await LoginAsync(services.GetRequiredService<UserManager<AdminAccount>>(), client)).Id);
         var (post, root) = await SeedAsync();
         var (otherPost, hiddenRoot) = await SeedAsync();
         var now = DateTime.UtcNow;
@@ -531,15 +815,19 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.True(response.Headers.CacheControl?.NoStore);
             var html = await response.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("private-body", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("private-body copied", html, StringComparison.Ordinal);
             return html;
         }
         const string action = "Restore audited content";
         Assert.DoesNotContain(action, await PageAsync(decoy.Id), StringComparison.Ordinal);
-        Assert.Contains(action, await PageAsync(reportId), StringComparison.Ordinal);
+        var hidden = await PageAsync(reportId);
+        Assert.Contains(action, hidden, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-body post", hidden, StringComparison.Ordinal);
         using var restored = await RestoreAsync(client, $"/api/admin/posts/{post}/restore", hide, token);
         Assert.Equal(HttpStatusCode.NoContent, restored.StatusCode);
-        Assert.DoesNotContain(action, await PageAsync(reportId), StringComparison.Ordinal);
+        var visible = await PageAsync(reportId);
+        Assert.DoesNotContain(action, visible, StringComparison.Ordinal);
+        Assert.Contains("private-body post", visible, StringComparison.Ordinal); // Public again, so previewed.
     }
 
     [Fact]
@@ -605,8 +893,8 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         var (post, comment) = await SeedAsync();
         await using var db = database.CreateContext();
         var author = await db.Posts.Where(p => p.Id == post).Select(p => p.AuthorId).SingleAsync();
-        await db.Posts.Where(p => p.Id == post).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true));
-        await db.Comments.Where(c => c.Id == comment).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true));
+        await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, post);
+        await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Comment, comment);
         var postReport = new ModerationReport { ContentId = post, ContentType = ContentTypes.Post, AuthorId = author,
             Reason = "private-body copied to legacy report", IsNegative = true };
         var commentReport = new ModerationReport { ContentId = comment, ContentType = ContentTypes.Comment, AuthorId = author,
@@ -644,7 +932,7 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         var token = await AntiforgeryAsync(client);
         var (post, _) = await SeedAsync();
         await using var db = database.CreateContext();
-        await db.Posts.Where(p => p.Id == post).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true));
+        await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, post);
         var (_, ownedComment) = await SeedAsync();
         var (aiDeletion, aiReport) = await HideWithReportAsync(services, ContentDeletionTargetKind.Comment, ownedComment);
         var authorUserId = await db.Comments.IgnoreQueryFilters().Where(c => c.Id == ownedComment)
@@ -803,7 +1091,8 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         host.Set("EnableManualDelete", "true");
         var html = await client.GetStringAsync(path);
         Assert.Contains(action, html, StringComparison.Ordinal);
-        Assert.DoesNotContain("private-body", html, StringComparison.Ordinal);
+        // The currently public target is previewed; the report's copied reason is not.
+        Assert.DoesNotContain("private-body copied", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Mark as Flagged Content", html, StringComparison.Ordinal);
     }
 
@@ -885,6 +1174,220 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         Assert.Equal(2, await reloaded.ContentDeletionAuditEvents.CountAsync(e => e.TargetId == target));
         var receipt = await reloaded.ContentDeletionAuditEvents.SingleAsync(e => e.RestoresDeletionEventId == deletionId);
         Assert.True(await reloaded.ModerationTransitionIntents.AnyAsync(i => i.AuditEventId == receipt.Id));
+    }
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post)]
+    [InlineData(ContentDeletionTargetKind.Comment)]
+    public async Task ResolvedCleanAiReportStillSupportsAReviewedManualDeleteAndRestore(ContentDeletionTargetKind kind)
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var (_, principal) = await LoginModeratorAsync(host, client, services);
+        var reports = services.GetRequiredService<ModerationReportService>();
+        var (post, comment) = await SeedAsync();
+        var target = kind == ContentDeletionTargetKind.Post ? post : comment;
+        var reportId = await CleanDecisionReportAsync(services, kind, target);
+        await using (var db = database.CreateContext())
+            Assert.True(await db.ModerationReports.Where(r => r.Id == reportId)
+                .Select(r => r.IsResolved && !r.IsNegative && r.ReportedBy == ReportedBy.Ai).SingleAsync());
+
+        var reviewed = await reports.ReadDeleteCandidateAsync(principal, reportId);
+        Assert.NotNull(reviewed);
+        Assert.Equal(204, (await services.GetRequiredService<AdminReportedContentDelete>().DeleteAsync(principal, reviewed)).StatusCode);
+        Assert.Null(await reports.ReadDeleteCandidateAsync(principal, reportId));
+        var restoring = await reports.ReadRestoreCandidateAsync(principal, reportId);
+        Assert.NotNull(restoring);
+        Assert.Equal(204, (await services.GetRequiredService<AdminContentRestore>().RestoreReportedAsync(principal, restoring)).StatusCode);
+        await using var verify = database.CreateContext();
+        Assert.True(await verify.ModerationReports.Where(r => r.Id == reportId).Select(r => r.IsResolved && !r.IsNegative).SingleAsync());
+        Assert.Equal(2, await verify.ContentDeletionAuditEvents.CountAsync(e => e.TargetId == target));
+    }
+
+    private async Task<string> CleanDecisionReportAsync(IServiceProvider services, ContentDeletionTargetKind kind, string id)
+    {
+        await using var db = database.CreateContext();
+        var generation = kind == ContentDeletionTargetKind.Post
+            ? await db.Posts.Where(p => p.Id == id).Select(p => p.ModerationGeneration).SingleAsync()
+            : await db.Comments.Where(c => c.Id == id).Select(c => c.ModerationGeneration).SingleAsync();
+        var result = await services.GetRequiredService<ModerationContentCommand>().ApplyAiDecisionAsync(kind, id, generation,
+            DateTimeOffset.UtcNow.AddMinutes(5), TrustedModerationActor.FromConfiguredAi("test-ai"), false,
+            new InappropriateLanguageDetectionResponse { Toxicity = 0.1 });
+        Assert.Equal(ModerationContentStatus.Applied, result.Status);
+        return await db.AiModerationDecisions.Where(d => d.TargetKind == kind && d.TargetId == id && d.Generation == generation)
+            .Select(d => d.ReportId).SingleAsync();
+    }
+
+    [Theory]
+    [InlineData(ContentDeletionTargetKind.Post)]
+    [InlineData(ContentDeletionTargetKind.Comment)]
+    public async Task PendingReportCanBeResolvedWithoutContentChangeWhileContentWritesAreOff(ContentDeletionTargetKind kind)
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var (account, cookie) = await LoginWithCookieAsync(services.GetRequiredService<UserManager<AdminAccount>>(), client);
+        host.Set("ApprovedAdminIds:0", account.Id); // No restore or manual-delete readiness flags.
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Headers.Cookie = cookie;
+        var principal = (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal!;
+        var reports = services.GetRequiredService<ModerationReportService>();
+        var resolve = services.GetRequiredService<AdminReportResolution>();
+        var (post, comment) = await SeedAsync();
+        var target = kind == ContentDeletionTargetKind.Post ? post : comment;
+        var report = await AddManualReportAsync(kind == ContentDeletionTargetKind.Post ? ContentTypes.Post : ContentTypes.Comment, target);
+        await using var db = database.CreateContext();
+        var generation = kind == ContentDeletionTargetKind.Post
+            ? await db.Posts.Where(p => p.Id == target).Select(p => p.ModerationGeneration).SingleAsync()
+            : await db.Comments.Where(c => c.Id == target).Select(c => c.ModerationGeneration).SingleAsync();
+
+        Assert.Null(await reports.ReadDeleteCandidateAsync(principal, report.Id));
+        var reviewed = await reports.ReadResolveCandidateAsync(principal, report.Id);
+        Assert.NotNull(reviewed);
+        Assert.Equal(1, await db.ModerationReports.Where(r => r.Id == report.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Toxicity, 0.95)));
+        var stale = await resolve.ResolveAsync(principal, reviewed);
+        Assert.Equal((409, "report_state_conflict"), (stale.StatusCode, stale.Code));
+        Assert.False(await db.ModerationReports.Where(r => r.Id == report.Id).Select(r => r.IsResolved).SingleAsync());
+
+        host.Set("ApprovedAdminIds:0", "");
+        Assert.Null(await reports.ReadResolveCandidateAsync(principal, report.Id));
+        Assert.Equal(403, (await resolve.ResolveAsync(principal, reviewed)).StatusCode);
+        Assert.Equal(403, (await resolve.ResolveAsync(new ClaimsPrincipal(), reviewed)).StatusCode);
+        host.Set("ApprovedAdminIds:0", account.Id);
+
+        var current = await reports.ReadResolveCandidateAsync(principal, report.Id);
+        Assert.NotNull(current);
+        Assert.NotEqual(reviewed.Revision, current.Revision);
+        Assert.Equal(204, (await resolve.ResolveAsync(principal, current)).StatusCode);
+        Assert.Equal(409, (await resolve.ResolveAsync(principal, current)).StatusCode);
+        Assert.Null(await reports.ReadResolveCandidateAsync(principal, report.Id));
+
+        await using var verify = database.CreateContext();
+        var resolved = await verify.ModerationReports.AsNoTracking().SingleAsync(r => r.Id == report.Id);
+        Assert.True(resolved.IsResolved);
+        Assert.False(resolved.IsNegative);
+        Assert.NotNull(resolved.LastModified);
+        Assert.Equal((report.Reason, 0.95), (resolved.Reason, resolved.Toxicity));
+        Assert.Equal(generation, kind == ContentDeletionTargetKind.Post
+            ? await verify.PublicPosts().Where(p => p.Id == target).Select(p => p.ModerationGeneration).SingleAsync()
+            : await verify.PublicComments().Where(c => c.Id == target).Select(c => c.ModerationGeneration).SingleAsync());
+        Assert.False(await verify.ContentDeletionAuditEvents.AnyAsync(e => e.TargetId == target));
+    }
+
+    [Fact]
+    public async Task ResolvingTheReportOfACurrentAiDeletionKeepsItsExactRestoreLink()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var (_, principal) = await LoginModeratorAsync(host, client, services);
+        var reports = services.GetRequiredService<ModerationReportService>();
+        var (post, _) = await SeedAsync();
+        var (hide, reportId) = await HideWithReportAsync(services, ContentDeletionTargetKind.Post, post);
+        var reviewed = await reports.ReadResolveCandidateAsync(principal, reportId);
+        Assert.NotNull(reviewed);
+        Assert.Equal(204, (await services.GetRequiredService<AdminReportResolution>().ResolveAsync(principal, reviewed)).StatusCode);
+        await using var db = database.CreateContext();
+        Assert.True(await db.ModerationReports.Where(r => r.Id == reportId).Select(r => r.IsResolved && r.IsNegative).SingleAsync());
+        Assert.Equal(hide, await db.Posts.IgnoreQueryFilters().Where(p => p.Id == post && p.IsDeleted)
+            .Select(p => p.CurrentDeletionEventId).SingleAsync());
+
+        // Resolution keeps the violation flag the AI restore link is keyed on, so the exact deletion stays restorable.
+        var restoring = await reports.ReadRestoreCandidateAsync(principal, reportId);
+        Assert.NotNull(restoring);
+        Assert.Equal(hide, restoring.DeletionEventId);
+        Assert.Equal(204, (await services.GetRequiredService<AdminContentRestore>().RestoreReportedAsync(principal, restoring)).StatusCode);
+        Assert.True(await db.ModerationReports.Where(r => r.Id == reportId).Select(r => r.IsResolved && !r.IsNegative).SingleAsync());
+        Assert.True(await db.PublicPosts().AnyAsync(p => p.Id == post));
+    }
+
+    [Fact]
+    public async Task ReportResolutionRejectsJobAndResolvedReportsAndSharesTheModeratorBudget()
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var (_, principal) = await LoginModeratorAsync(host, client, services);
+        var reports = services.GetRequiredService<ModerationReportService>();
+        var resolve = services.GetRequiredService<AdminReportResolution>();
+        var (post, _) = await SeedAsync();
+        await using var db = database.CreateContext();
+        var author = await db.Posts.Where(p => p.Id == post).Select(p => p.AuthorId).SingleAsync();
+        var job = new JobPosting { Title = "Job", Content = "Job", Area = "Remote", AuthorId = author };
+        var jobReport = new ModerationReport { ContentId = job.Id, ContentType = ContentTypes.JobPosting, AuthorId = author,
+            Reason = "flagged", IsNegative = true };
+        db.AddRange(job, jobReport);
+        await db.SaveChangesAsync();
+        var cleanReport = await CleanDecisionReportAsync(services, ContentDeletionTargetKind.Post, post);
+        Assert.Null(await reports.ReadResolveCandidateAsync(principal, jobReport.Id));
+        Assert.Null(await reports.ReadResolveCandidateAsync(principal, cleanReport));
+        var jobRevision = await db.Database.SqlQuery<string>($"""
+            SELECT xmin::text AS "Value" FROM "ModerationReports" WHERE "Id" = {jobReport.Id}
+            """).SingleAsync();
+        var forged = new AdminReportResolveCandidate(jobReport.Id, jobRevision);
+        Assert.Equal((409, "report_state_conflict"), ((await resolve.ResolveAsync(principal, forged)).StatusCode,
+            (await resolve.ResolveAsync(principal, forged)).Code));
+        Assert.False(await db.ModerationReports.Where(r => r.Id == jobReport.Id).Select(r => r.IsResolved).SingleAsync());
+        Assert.Equal(400, (await resolve.ResolveAsync(principal, forged with { Revision = "not-a-revision" })).StatusCode);
+
+        // Two attempts above plus eight more exhaust the shared ten-per-minute moderator budget.
+        for (var attempt = 0; attempt < 8; attempt++)
+            Assert.Equal(409, (await resolve.ResolveAsync(principal, forged)).StatusCode);
+        var limited = await resolve.ResolveAsync(principal, forged);
+        Assert.Equal((429, "moderation_rate_limited"), (limited.StatusCode, limited.Code));
+        Assert.NotNull(limited.RetryAfter);
+        Assert.Equal(429, (await services.GetRequiredService<AdminContentRestore>()
+            .RestoreAsync(principal, ContentDeletionTargetKind.Post, "missing", Guid.NewGuid())).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(ContentTypes.Post)]
+    [InlineData(ContentTypes.Comment)]
+    public async Task ReportPageOffersResolutionAndPreviewsOnlyCurrentlyPublicContent(ContentTypes type)
+    {
+        using var host = new AdminHost(database.ConnectionString);
+        using var client = CreateClient(host);
+        using var scope = host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        host.Set("ApprovedAdminIds:0", (await LoginAsync(services.GetRequiredService<UserManager<AdminAccount>>(), client)).Id);
+        var (post, comment) = await SeedAsync();
+        var marker = $"visible-preview-{Guid.NewGuid():N}";
+        await using var db = database.CreateContext();
+        Assert.Equal(1, type == ContentTypes.Post
+            ? await db.Posts.Where(p => p.Id == post).ExecuteUpdateAsync(s => s.SetProperty(p => p.Title, $"{marker}-title")
+                .SetProperty(p => p.Content, $"{marker}-body"))
+            : await db.Comments.Where(c => c.Id == comment).ExecuteUpdateAsync(s => s.SetProperty(c => c.Content, $"{marker}-body")));
+        var target = type == ContentTypes.Post ? post : comment;
+        var report = await AddManualReportAsync(type, target);
+        var path = new Uri($"/moderation-reports/{report.Id}", UriKind.Relative);
+        const string action = "Resolve without content change";
+
+        var visible = await client.GetStringAsync(path);
+        Assert.Contains(action, visible, StringComparison.Ordinal);
+        Assert.Contains($"{marker}-body", visible, StringComparison.Ordinal);
+        if (type == ContentTypes.Post) Assert.Contains($"{marker}-title", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-body copied", visible, StringComparison.Ordinal);
+
+        // Effective visibility, not the row flag: a banned author hides the item from the preview.
+        var author = report.AuthorId;
+        Assert.Equal(1, await db.Profiles.Where(p => p.Id == author).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsBanned, true)));
+        Assert.DoesNotContain(marker, await client.GetStringAsync(path), StringComparison.Ordinal);
+        Assert.Equal(1, await db.Profiles.Where(p => p.Id == author).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsBanned, false)));
+        var kind = type == ContentTypes.Post ? ContentDeletionTargetKind.Post : ContentDeletionTargetKind.Comment;
+        await HideAsync(services, kind, target, TrustedModerationActor.FromConfiguredAi("test-ai"));
+        var hidden = await client.GetStringAsync(path);
+        Assert.DoesNotContain(marker, hidden, StringComparison.Ordinal);
+        Assert.Contains(action, hidden, StringComparison.Ordinal);
+
+        var resolved = await AddManualReportAsync(type, target, resolved: true);
+        Assert.DoesNotContain(action, await client.GetStringAsync(new Uri($"/moderation-reports/{resolved.Id}", UriKind.Relative)),
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -970,8 +1473,7 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
     [InlineData(true)]
     public async Task ManualDeleteRejectsAReportEditEvenWithoutTimestampChange(bool concurrent)
     {
-        var gate = concurrent ? new PausingModerationGate(ContentDeletionAction.Delete) : null;
-        using var host = new AdminHost(database.ConnectionString, gate);
+        using var host = new AdminHost(database.ConnectionString);
         using var client = CreateClient(host);
         using var scope = host.Services.CreateScope();
         var (_, principal) = await LoginModeratorAsync(host, client, scope.ServiceProvider);
@@ -982,28 +1484,39 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         var reviewed = await reports.ReadDeleteCandidateAsync(principal, report.Id);
         Assert.NotNull(reviewed);
 
-        var attempt = concurrent ? delete.DeleteAsync(principal, reviewed) : null;
-        ModerationMediaTransition? inFlight = null;
-        try
+        Task<AdminDeleteResult>? attempt = null;
+        await using (var writer = database.CreateContext())
         {
-            if (gate is not null) inFlight = await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            await using var writer = database.CreateContext();
+            await using var tx = concurrent ? await writer.Database.BeginTransactionAsync() : null;
+            if (concurrent)
+            {
+                // Hold the author so the delete pauses after its pending-report check, inside its transaction.
+                await writer.Database.ExecuteSqlAsync($"""
+                    SELECT 1 FROM "Profiles" WHERE "Id" = {report.AuthorId} FOR UPDATE
+                    """);
+                attempt = delete.DeleteAsync(principal, reviewed);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await using var monitor = database.CreateContext();
+                while (!await monitor.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                        AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF p, u%') AS "Value"
+                    """).SingleAsync(deadline.Token))
+                {
+                    await Task.Delay(20, deadline.Token);
+                }
+            }
             Assert.Equal(1, await writer.ModerationReports.Where(r => r.Id == report.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(r => r.Toxicity, 0.9)));
+            if (tx is not null) await tx.CommitAsync();
         }
-        finally { gate?.Release.TrySetResult(); }
 
         var result = await (attempt ?? delete.DeleteAsync(principal, reviewed));
         Assert.Equal(409, result.StatusCode);
         Assert.Equal("report_state_conflict", result.Code);
         await using var verify = database.CreateContext();
         Assert.True(await verify.PublicPosts().AnyAsync(p => p.Id == post));
+        // No audit event means no intent or manifest could have been retained for the rolled-back attempt.
         Assert.False(await verify.ContentDeletionAuditEvents.AnyAsync(e => e.TargetId == post));
-        if (inFlight is not null)
-        {
-            Assert.False(await verify.ModerationTransitionIntents.AnyAsync(i => i.AuditEventId == inFlight.DeletionEventId));
-            Assert.False(await verify.ContentDeletionMediaManifests.AnyAsync(m => m.DeletionEventId == inFlight.DeletionEventId));
-        }
         Assert.True(await verify.ModerationReports.Where(r => r.Id == report.Id)
             .Select(r => !r.IsResolved && !r.IsNegative && r.Toxicity == 0.9 && r.LastModified == report.LastModified).SingleAsync());
         var refreshed = await reports.ReadDeleteCandidateAsync(principal, report.Id);
@@ -1038,8 +1551,8 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         {
             "generation" => await db.Comments.Where(c => c.Id == reply.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.Content, "edited reply")),
-            "hidden_parent" => await db.Comments.Where(c => c.Id == parent).ExecuteUpdateAsync(s => s.SetProperty(c => c.IsDeleted, true)),
-            "hidden_thread" => await db.Posts.Where(p => p.Id == post).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsDeleted, true)),
+            "hidden_parent" => await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Comment, parent),
+            "hidden_thread" => await LegacyVisibility.HideAsync(db, ContentDeletionTargetKind.Post, post),
             _ => await db.Profiles.Where(p => p.Id == author).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsBanned, true))
         };
         Assert.Equal(1, changed);
@@ -1144,19 +1657,20 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
         Assert.True(await owner.ModerationReports.Where(r => r.Id == report.Id).Select(r => r.IsResolved && !r.IsNegative).SingleAsync());
     }
 
-    private async Task<ModerationReport> AddManualReportAsync(ContentTypes kind, string targetId)
+    private async Task<ModerationReport> AddManualReportAsync(ContentTypes kind, string targetId, bool resolved = false)
     {
         await using var db = database.CreateContext();
-        return await AddManualReportAsync(db, kind, targetId);
+        return await AddManualReportAsync(db, kind, targetId, resolved);
     }
 
-    private static async Task<ModerationReport> AddManualReportAsync(ExpertBridgeDbContext db, ContentTypes kind, string targetId)
+    private static async Task<ModerationReport> AddManualReportAsync(ExpertBridgeDbContext db, ContentTypes kind, string targetId,
+        bool resolved = false)
     {
         var authorId = kind == ContentTypes.Post
-            ? await db.Posts.Where(p => p.Id == targetId).Select(p => p.AuthorId).SingleAsync()
-            : await db.Comments.Where(c => c.Id == targetId).Select(c => c.AuthorId).SingleAsync();
+            ? await db.Posts.IgnoreQueryFilters().Where(p => p.Id == targetId).Select(p => p.AuthorId).SingleAsync()
+            : await db.Comments.IgnoreQueryFilters().Where(c => c.Id == targetId).Select(c => c.AuthorId).SingleAsync();
         var report = new ModerationReport { ContentId = targetId, ContentType = kind, AuthorId = authorId,
-            Reason = "private-body copied to a manual report", ReportedBy = ReportedBy.User, Toxicity = 0.7 };
+            Reason = "private-body copied to a manual report", ReportedBy = ReportedBy.User, Toxicity = 0.7, IsResolved = resolved };
         db.ModerationReports.Add(report);
         await db.SaveChangesAsync();
         return report;
@@ -1190,7 +1704,9 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
             : await db.Comments.Where(c => c.Id == id).Select(c => c.ModerationGeneration).SingleAsync();
         var command = new ModerationContentCommand(services.GetRequiredService<IDbContextFactory<ExpertBridgeDbContext>>(),
             new SqlModerationMediaGate(), new FakeObjectVerifier());
-        var result = await command.DeleteAsync(kind, id, generation, actor, "test-policy", Guid.NewGuid());
+        var result = actor.Type == ContentDeletionActorType.Ai
+            ? await ModerationTestHides.AiAsync(command, kind, id, generation, actor)
+            : await ModerationTestHides.AdminAsync(database, command, kind, id, generation, actor);
         Assert.Equal(ModerationContentStatus.Applied, result.Status);
         return result.EventId!.Value;
     }
@@ -1313,6 +1829,8 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
             }).AddInMemoryCollection(s3 is null ? [] : FakeModerationS3.Settings).Build();
 
         internal void Set(string key, string? value) => _settings[$"AdminModeration:{key}"] = value;
+
+        internal void SetSetting(string key, string? value) => _settings[key] = value;
 
         internal void EnableRestore()
         {

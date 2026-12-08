@@ -13,6 +13,34 @@ internal sealed record ModerationMediaSnapshot(ModerationAttachment[] Direct, st
     public static async Task<string[]> ReadKeysAsync(ExpertBridgeDbContext db, ContentDeletionTargetKind kind, string id,
         CancellationToken ct) => (await ReadAsync(db, kind, id, await ReadThreadAsync(db, kind, id, ct), false, ct)).RequiredKeys;
 
+    /// <summary>The hidden target's own active attachments, or null when one of them is already lost.</summary>
+    /// <remarks>
+    /// A hide takes no thread, attachment or key locks and never probes storage, so a busy writer, cleaner or bucket
+    /// cannot keep harmful content public. The caller's target row lock blocks new attachment inserts until commit;
+    /// a restore re-verifies every exposed object and compares this manifest under its own locks. A reserved or
+    /// tombstoned key is never protected by a manifest: the absent manifest makes the deletion non-restorable.
+    /// </remarks>
+    public static async Task<ModerationAttachment[]?> ReadHideManifestAsync(ExpertBridgeDbContext db,
+        ContentDeletionTargetKind kind, string id, CancellationToken ct)
+    {
+        var rows = await (kind == ContentDeletionTargetKind.Post
+            ? db.Database.SqlQuery<AttachmentRow>($"""
+                SELECT "Id", "Key", "IsDeleted", "PostId" AS "ParentId"
+                FROM "PostMedias" WHERE "PostId" = {id} AND NOT "IsDeleted"
+                """)
+            : db.Database.SqlQuery<AttachmentRow>($"""
+                SELECT "Id", "Key", "IsDeleted", "CommentId" AS "ParentId"
+                FROM "CommentMedias" WHERE "CommentId" = {id} AND NOT "IsDeleted"
+                """)).ToArrayAsync(ct);
+        var keys = rows.Select(r => r.Key).ToArray();
+        if (keys.Any(string.IsNullOrWhiteSpace) ||
+            await db.MediaPurgeReservations.AnyAsync(r => keys.Contains(r.Key), ct))
+        {
+            return null;
+        }
+        return rows.OrderBy(r => r.Id, StringComparer.Ordinal).Select(r => new ModerationAttachment(r.Id, r.Key)).ToArray();
+    }
+
     public static async Task<ModerationMediaSnapshot?> LockAsync(ExpertBridgeDbContext db, ContentDeletionTargetKind kind,
         string id, CancellationToken ct)
     {

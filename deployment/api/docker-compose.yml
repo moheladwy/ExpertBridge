@@ -93,6 +93,9 @@ services:
       - ./FirebaseOAuthCredentialsExpertBridge.json:/ExpertBridgeApi/FirebaseOAuthCredentialsExpertBridge.json
       - expertbridge-api-logs:/ExpertBridgeApi/logs
     labels:
+      # Auto-updates of :latest are unsafe across content migrations: an image built from main refuses to start in
+      # Production until ExpertBridge.ContentMigrator and the runtime grants have run. Pause updates for the API,
+      # Admin and Worker and follow docs/issue-367-deletion-audit-and-restore-plan.md#merge-and-deploy-checklist.
       - "com.centurylinklabs.watchtower.enable=true"
     networks:
       - expert-bridge
@@ -119,6 +122,7 @@ services:
       ConnectionStrings__Seq: ${ConnectionStrings__Seq}
     restart: unless-stopped
     labels:
+      # See the API service: pause auto-updates and follow the #367 merge and deploy checklist before updating.
       - "com.centurylinklabs.watchtower.enable=true"
     volumes:
       - expertbridge-admin-logs:/ExpertBridgeAdmin/logs
@@ -183,6 +187,7 @@ services:
       Groq__Model: ${Groq__Model}
     restart: unless-stopped
     labels:
+      # See the API service: pause auto-updates and follow the #367 merge and deploy checklist before updating.
       - "com.centurylinklabs.watchtower.enable=true"
     networks:
       - expert-bridge

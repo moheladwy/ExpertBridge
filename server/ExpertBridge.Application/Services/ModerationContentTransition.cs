@@ -58,7 +58,7 @@ public enum ModerationContentStatus
     AuthorUnavailable,
     /// <summary>The owning post/job or a reply ancestor is invalid, hidden or has an inactive author.</summary>
     AncestryUnavailable,
-    /// <summary>The manifest, object verification, or transactional media protection could not be established.</summary>
+    /// <summary>The manifest, object verification, or transactional media protection for a restore could not be established.</summary>
     MediaUnavailable,
     /// <summary>This operation ID has already been used with different parameters.</summary>
     OperationConflict,
@@ -79,18 +79,19 @@ public sealed record ModerationMediaTransition(ContentDeletionTargetKind Kind, s
     ContentDeletionAction Action, Guid DeletionEventId, IReadOnlyList<ModerationAttachment> Attachments,
     IReadOnlyList<string> RequiredKeys);
 
-/// <summary>Validates durable media protection within the command's content transaction.</summary>
+/// <summary>Validates durable media protection for a restore within the command's content transaction.</summary>
 /// <remarks>
-/// Implementations must not commit, dispatch, or call storage inside the transaction.
+/// Implementations must not commit, dispatch, or call storage inside the transaction. A hide never consults the gate:
+/// it always commits and records only whether its direct attachments can be restored later.
 /// </remarks>
 public interface IModerationMediaGate
 {
-    /// <summary>Returns true only if the durable media protocol can safely allow the requested transition.</summary>
+    /// <summary>Returns true only if the durable media protocol can safely allow the requested restore.</summary>
     Task<bool> CanTransitionAsync(ExpertBridgeDbContext db, ModerationMediaTransition transition,
         CancellationToken cancellationToken);
 }
 
-/// <summary>Optional read-only object existence check, invoked before the content transaction begins.</summary>
+/// <summary>Optional read-only object existence check, invoked before a restore's content transaction begins.</summary>
 /// <remarks>
 /// Return false if any exact key is missing or cannot be verified in the coordinated bucket. Existence says nothing
 /// about bucket privacy, replacement, or lifecycle rules; those must be enforced independently before cutover.

@@ -27,7 +27,8 @@ public enum OwnerDeleteContentResult
 }
 
 /// <summary>Records an owner's privacy decision without rewriting the content or its dependents.</summary>
-public sealed class OwnerDeleteContentCommand(IDbContextFactory<ExpertBridgeDbContext> contextFactory)
+public sealed class OwnerDeleteContentCommand(IDbContextFactory<ExpertBridgeDbContext> contextFactory,
+    TimeProvider? clock = null)
 {
     private const int MaxWriteAttempts = 5;
 
@@ -115,7 +116,7 @@ public sealed class OwnerDeleteContentCommand(IDbContextFactory<ExpertBridgeDbCo
         {
             Id = Guid.NewGuid(), OperationId = operation.Id, TargetKind = operation.Kind,
             TargetId = operation.TargetId, ActorType = ContentDeletionActorType.User, ActorId = operation.UserId,
-            Action = ContentDeletionAction.Delete, OccurredAt = DateTime.UtcNow
+            Action = ContentDeletionAction.Delete, OccurredAt = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime
         };
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);

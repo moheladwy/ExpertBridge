@@ -14,6 +14,7 @@
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<ExternalLogin> Logger
+@inject IConfiguration Configuration
 
 <PageTitle>Register</PageTitle>
 
@@ -138,6 +139,12 @@
 
     private async Task OnValidSubmitAsync()
     {
+        if (!AdminSelfRegistration.IsAllowed(Configuration))
+        {
+            message = "Error: Self-service registration is disabled. Ask an operator to create your Admin account.";
+            return;
+        }
+
         if (externalLoginInfo is null)
         {
             RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information during confirmation.", HttpContext);

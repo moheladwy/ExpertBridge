@@ -1,10 +1,10 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Responses;
-using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Components.Authorization;
 
 namespace ExpertBridge.Admin.Components.Pages.MainContent;
 
@@ -29,10 +29,7 @@ public partial class UserProfiles : ComponentBase
     private string searchText = string.Empty;
     private int totalProfiles;
 
-    public UserProfiles(ExpertBridgeDbContext dbContext)
-    {
-        DbContext = dbContext;
-    }
+    private bool accessDenied;
 
     private int displayedProfileCount
     {
@@ -44,7 +41,11 @@ public partial class UserProfiles : ComponentBase
         get { return (int)Math.Ceiling((double)displayedProfileCount / pageSize); }
     }
 
-    [Inject] public ExpertBridgeDbContext DbContext { get; init; }
+    [Inject] private AdminUserProfiles Profiles { get; set; } = default!;
+
+    [Inject] private AdminModerationAccess Access { get; set; } = default!;
+
+    [Inject] private AuthenticationStateProvider AuthenticationState { get; set; } = default!;
 
     protected override async Task OnInitializedAsync()
     {
@@ -57,54 +58,43 @@ public partial class UserProfiles : ComponentBase
         try
         {
             isLoading = true;
+            var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var loaded = await Profiles.ReadAsync(caller);
+            if (loaded is null)
+            {
+                Deny();
+                return;
+            }
 
-            // Get total count
-            totalProfiles = await DbContext.Profiles
-                .AsNoTracking()
-                .Where(p => !p.IsDeleted)
-                .CountAsync();
-
-            // Load all profiles
-            profiles = await DbContext.Profiles
-                .AsNoTracking()
-                .Include(p => p.User)
-                .Include(p => p.ProfileSkills)
-                .ThenInclude(ps => ps.Skill)
-                .Include(p => p.Comments)
-                .ThenInclude(c => c.Votes)
-                .Where(p => !p.IsDeleted)
-                .OrderByDescending(p => p.CreatedAt)
-                .Select(p => new ProfileResponse
-                {
-                    Id = p.Id,
-                    UserId = p.UserId,
-                    CreatedAt = p.CreatedAt!.Value,
-                    Email = p.Email,
-                    FirstName = p.FirstName,
-                    LastName = p.LastName,
-                    IsBanned = p.IsBanned,
-                    JobTitle = p.JobTitle,
-                    Bio = p.Bio,
-                    PhoneNumber = p.PhoneNumber,
-                    ProfilePictureUrl = p.ProfilePictureUrl,
-                    Rating = p.Rating,
-                    RatingCount = p.RatingCount,
-                    Username = p.Username,
-                    IsOnboarded = p.User.IsOnboarded,
-                    Skills = p.ProfileSkills.Select(ps => ps.Skill.Name).ToList(),
-                    CommentsUpvotes = p.Comments.Sum(c => c.Votes.Count(v => v.IsUpvote)),
-                    CommentsDownvotes = p.Comments.Sum(c => c.Votes.Count(v => !v.IsUpvote)),
-                    Reputation = p.Comments.Sum(c => c.Votes.Count(v => v.IsUpvote)) -
-                                 p.Comments.Sum(c => c.Votes.Count(v => !v.IsUpvote))
-                })
-                .ToListAsync();
-
+            profiles = loaded;
+            totalProfiles = loaded.Count;
+            filteredProfiles = GetFilteredProfiles();
+            filteredCount = filteredProfiles.Count;
             UpdatePagedProfiles();
         }
         finally
         {
             isLoading = false;
         }
+    }
+
+    /// <summary>Paging and search reuse rows held in the circuit, so recheck the grant before showing more of them.</summary>
+    private async Task<bool> StillAuthorizedAsync()
+    {
+        var caller = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+        if (await Access.GetAuthorizedIdAsync(caller) is not null) return true;
+        Deny();
+        return false;
+    }
+
+    private void Deny()
+    {
+        accessDenied = true;
+        profiles = [];
+        filteredProfiles = [];
+        pagedProfiles = [];
+        totalProfiles = 0;
+        filteredCount = 0;
     }
 
     private List<ProfileResponse> GetFilteredProfiles()
@@ -125,8 +115,9 @@ public partial class UserProfiles : ComponentBase
         ).ToList();
     }
 
-    private void OnSearchChanged(string value)
+    private async Task OnSearchChanged(string value)
     {
+        if (!await StillAuthorizedAsync()) return;
         searchText = value;
         filteredProfiles = GetFilteredProfiles();
         filteredCount = filteredProfiles.Count;
@@ -134,11 +125,7 @@ public partial class UserProfiles : ComponentBase
         UpdatePagedProfiles();
     }
 
-    private void ClearSearch()
-    {
-        searchText = string.Empty;
-        OnSearchChanged(string.Empty);
-    }
+    private Task ClearSearch() => OnSearchChanged(string.Empty);
 
     private void UpdatePagedProfiles()
     {
@@ -149,14 +136,16 @@ public partial class UserProfiles : ComponentBase
             .ToList();
     }
 
-    private void OnPageChanged(int pageIndex)
+    private async Task OnPageChanged(int pageIndex)
     {
+        if (!await StillAuthorizedAsync()) return;
         currentPage = pageIndex;
         UpdatePagedProfiles();
     }
 
-    private void OnPageSizeChanged(object value)
+    private async Task OnPageSizeChanged(object value)
     {
+        if (!await StillAuthorizedAsync()) return;
         if (value is int newPageSize)
         {
             pageSize = newPageSize;

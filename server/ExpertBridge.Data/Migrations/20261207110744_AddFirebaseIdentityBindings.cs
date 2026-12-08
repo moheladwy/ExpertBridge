@@ -40,7 +40,7 @@ namespace ExpertBridge.Data.Migrations
             // Intentionally do not copy any legacy ProviderId or Email into this store.
             migrationBuilder.Sql("""
                 CREATE FUNCTION reject_firebase_identity_binding_change() RETURNS trigger
-                LANGUAGE plpgsql AS $$
+                LANGUAGE plpgsql SET search_path = pg_catalog AS $$
                 BEGIN
                     RAISE EXCEPTION 'Verified Firebase identity bindings are immutable' USING ERRCODE = '23514';
                 END;

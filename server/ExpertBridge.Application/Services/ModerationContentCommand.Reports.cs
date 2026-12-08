@@ -30,12 +30,14 @@ public sealed partial class ModerationContentCommand
             ExpectedReport: new(reportId, reportRevision)), cancellationToken);
     }
 
+    // A report can be the reviewed basis of a deletion while it is pending, or resolved as clean (an AI pass or a
+    // restored deletion). A report already resolved as a violation is never reused.
     private static Task<bool> IsPendingReportAsync(ExpertBridgeDbContext db, Operation operation, TargetState target,
         ReportRevision report, CancellationToken ct) => db.Database.SqlQuery<bool>($"""
         SELECT EXISTS (SELECT 1 FROM "ModerationReports"
             WHERE "Id" = {report.ReportId} AND xmin::text = {report.Revision}
                 AND "ContentType" = {ReportContentType(operation.Kind).ToString()} AND "ContentId" = {operation.TargetId}
-                AND "AuthorId" = {target.AuthorId} AND NOT "IsDeleted" AND NOT "IsResolved") AS "Value"
+                AND "AuthorId" = {target.AuthorId} AND NOT "IsDeleted" AND NOT ("IsResolved" AND "IsNegative")) AS "Value"
         """).SingleAsync(ct);
 
     private static async Task<DeletionReportLink?> ReadDeletionReportAsync(ExpertBridgeDbContext db, Guid deletion,
@@ -78,7 +80,7 @@ public sealed partial class ModerationContentCommand
             WHERE "Id" = {report.ReportId} AND xmin::text = {report.Revision}
                 AND "ContentType" = {ReportContentType(operation.Kind).ToString()} AND "ContentId" = {operation.TargetId}
                 AND "AuthorId" = {target.AuthorId} AND NOT "IsDeleted"
-                AND CASE WHEN {deleting} THEN NOT "IsResolved"
+                AND CASE WHEN {deleting} THEN NOT ("IsResolved" AND "IsNegative")
                     ELSE "IsNegative" AND (CASE WHEN {manualRestore} THEN "IsResolved"
                         ELSE "ReportedBy" = {ReportedBy.Ai.ToString()} END) END
             """, ct) == 1;

@@ -1,7 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using ExpertBridge.Contract.Queries;
+using ExpertBridge.Admin.Services;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Components;
@@ -14,21 +14,17 @@ public partial class Posts : ComponentBase
 {
     private readonly int pageSize = 4;
     private int count;
-    private int filteredCount;
-    private List<PostResponse>? filteredPosts;
+    private int loadVersion;
     private List<PostResponse> pagedPosts = [];
-
-    private List<PostResponse> posts = [];
 
     // Search properties
     private string searchText = string.Empty;
 
     [Inject] private IDbContextFactory<ExpertBridgeDbContext> DbFactory { get; set; } = default!;
 
-    private int displayedCount
-    {
-        get { return string.IsNullOrWhiteSpace(searchText) ? count : filteredCount; }
-    }
+    private int displayedCount => count;
+
+    private int filteredCount => count;
 
     private string pagingSummaryFormat
     {
@@ -36,77 +32,34 @@ public partial class Posts : ComponentBase
         {
             return string.IsNullOrWhiteSpace(searchText)
                 ? "Displaying page {0} of {1} <b>(total {2} posts)</b>"
-                : "Displaying page {0} of {1} <b>({2} posts found, {3} total)</b>";
+                : "Displaying page {0} of {1} <b>({2} posts found)</b>";
         }
     }
 
-    protected override async Task OnInitializedAsync()
-    {
-        await LoadPostsAsync();
-    }
+    protected override Task OnInitializedAsync() => LoadPageAsync(0);
 
-    private async Task LoadPostsAsync()
+    // Only the requested page of effectively public posts is read; the count and search run in PostgreSQL.
+    private async Task LoadPageAsync(int skip)
     {
+        var version = ++loadVersion;
         await using var db = await DbFactory.CreateDbContextAsync();
-        posts = await db.Posts.AsNoTracking()
-            .FullyPopulatedPostQuery()
-            .OrderByDescending(row => row.CreatedAt)
-            .SelectPostResponseFromFullPost(null)
-            .ToListAsync();
-        filteredPosts = GetFilteredPosts();
-        filteredCount = filteredPosts.Count;
-
-        count = posts.Count;
-        UpdatePaged(0, pageSize);
+        var page = await AdminPublicPosts.ReadPageAsync(db, searchText, skip, pageSize);
+        if (version != loadVersion) return;
+        pagedPosts = page.Items;
+        count = page.Total;
     }
 
-    private void UpdatePaged(int skip, int take)
-    {
-        var sourceList = string.IsNullOrWhiteSpace(searchText) ? posts : filteredPosts ?? posts;
-        pagedPosts = sourceList
-            .Skip(skip)
-            .Take(take)
-            .ToList();
-    }
+    private Task PageChanged(PagerEventArgs args) => LoadPageAsync(args.Skip);
 
-    private async Task PageChanged(PagerEventArgs args)
-    {
-        await LoadPostsAsync();
-        UpdatePaged(args.Skip, args.Top);
-    }
-
-    private List<PostResponse> GetFilteredPosts()
-    {
-        if (string.IsNullOrWhiteSpace(searchText))
-        {
-            return posts;
-        }
-
-        var filtered = posts.Where(p =>
-            (p.Id?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (p.Title?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (p.Content?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (p.Author?.Username?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (p.Author?.FirstName?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (p.Author?.LastName?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (p.Tags?.Any(t =>
-                (t.EnglishName?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (t.ArabicName?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false)
-            ) ?? false)
-        ).ToList();
-
-        return filtered;
-    }
-
-    private async Task OnSearchChanged(string value)
+    private Task OnSearchChanged(string value)
     {
         searchText = value;
-        await LoadPostsAsync();
+        return LoadPageAsync(0);
     }
 
-    private async Task ClearSearch()
+    private Task ClearSearch()
     {
         searchText = string.Empty;
-        await LoadPostsAsync();
+        return LoadPageAsync(0);
     }
 }

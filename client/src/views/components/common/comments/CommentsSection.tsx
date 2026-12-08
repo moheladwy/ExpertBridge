@@ -7,6 +7,7 @@ import { Paperclip, ArrowUpDown, XCircle, MessageCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import CommentCard from "./CommentCard";
 import toast from "react-hot-toast";
+import { ownerDeleteErrorMessage } from "@/lib/util/ownerDeleteError";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
 import useIsUserLoggedIn from "@/hooks/useIsUserLoggedIn";
 import defaultProfile from "@/assets/Profile-pic/ProfilePic.svg";
@@ -134,9 +135,9 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ postId }) => {
 		if (deleteResult.isSuccess) {
 			toast.success("Comment deleted successfully.");
 		} else if (deleteResult.isError) {
-			toast.error("An error occurred while deleting your comment.");
+			toast.error(ownerDeleteErrorMessage(deleteResult.error, "An error occurred while deleting your comment."));
 		}
-	}, [deleteResult.isSuccess, deleteResult.isError]);
+	}, [deleteResult.isSuccess, deleteResult.isError, deleteResult.error]);
 
 	const handleAttachClick = (e: React.MouseEvent<HTMLButtonElement>) => {
 		e.stopPropagation();

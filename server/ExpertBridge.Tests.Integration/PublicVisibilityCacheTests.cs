@@ -86,9 +86,11 @@ public sealed class PublicVisibilityCacheTests(PostgresFixture database)
             seed.AddRange(
                 new Comment { Id = root, AuthorId = fixture.SourceAuthor, PostId = fixture.SourceId, Content = "Root" },
                 new Comment { Id = child, AuthorId = fixture.SourceAuthor, PostId = fixture.SourceId, ParentCommentId = root, Content = "Reply" },
-                new Comment { Id = hiddenChild, AuthorId = fixture.SourceAuthor, PostId = fixture.SourceId, ParentCommentId = root, Content = "Private reply", IsDeleted = true },
+                new Comment { Id = hiddenChild, AuthorId = fixture.SourceAuthor, PostId = fixture.SourceId, ParentCommentId = root, Content = "Private reply" },
                 new CommentMedia { CommentId = child, Name = "reply", Key = media, Type = "image/png" });
             await seed.SaveChangesAsync();
+            // A pre-audit hide: inserting already-hidden content without a deletion event is rejected.
+            (await LegacyVisibility.HideAsync(seed, ContentDeletionTargetKind.Comment, hiddenChild)).ShouldBe(1);
         }
 
         await using var api = new ProfilePaginationApi(database);
@@ -211,8 +213,8 @@ public sealed class PublicVisibilityCacheTests(PostgresFixture database)
         var generation = kind == ContentDeletionTargetKind.Post
             ? await db.Posts.Where(p => p.Id == id).Select(p => p.ModerationGeneration).SingleAsync()
             : await db.Comments.Where(c => c.Id == id).Select(c => c.ModerationGeneration).SingleAsync();
-        var result = await Command().DeleteAsync(kind, id, generation,
-            TrustedModerationActor.FromAuthorizedAdmin("visibility-test-admin"), "visibility-test", Guid.NewGuid());
+        var result = await ModerationTestHides.AdminAsync(database, Command(), kind, id, generation,
+            TrustedModerationActor.FromAuthorizedAdmin("visibility-test-admin"));
         result.Status.ShouldBe(ModerationContentStatus.Applied);
         return result.EventId!.Value;
     }

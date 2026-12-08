@@ -65,7 +65,8 @@ public sealed class ContentDeletionAuditUpgradeTests
             INSERT INTO "Posts" ("Id", "AuthorId", "Title", "Content", "CreatedAt", "DeletedAt",
                 "IsDeleted", "IsProcessed", "IsSafeContent", "IsTagged")
             VALUES ('hidden-post', {profile.Id}, 'title', 'body', {recordedTime}, {recordedTime}, true, true, true, false),
-                   ('live-post', {profile.Id}, 'title', 'body', {recordedTime}, {recordedTime}, false, true, true, false);
+                   ('live-post', {profile.Id}, 'title', 'body', {recordedTime}, {recordedTime}, false, true, true, false),
+                   ('raw-hide-post', {profile.Id}, 'title', 'body', {recordedTime}, NULL, false, true, true, false);
             """);
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO "Comments" ("Id", "AuthorId", "PostId", "Content", "CreatedAt", "DeletedAt",
@@ -198,6 +199,29 @@ public sealed class ContentDeletionAuditUpgradeTests
             var error = await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteNonQueryAsync());
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, error.SqlState);
             Assert.DoesNotContain("append-only", error.MessageText, StringComparison.Ordinal); // Denied by ACL, not merely by the trigger.
+        }
+
+        // The runtime keeps ordinary UPDATE on content rows, but cannot hide or unhide outside the audited commands:
+        // not a raw hide, not un-hiding an owner deletion, and not un-hiding a legacy (unknown) hide.
+        foreach (var sql in new[]
+        {
+            """UPDATE public."Posts" SET "IsDeleted" = true, "DeletedAt" = now() WHERE "Id" = 'raw-hide-post'""",
+            """
+            UPDATE public."Posts" SET "IsDeleted" = false, "DeletedAt" = NULL, "DeletedBy" = NULL, "DeletedByActorId" = NULL,
+                "DeletionReason" = NULL, "CurrentDeletionEventId" = NULL WHERE "Id" = 'live-post'
+            """,
+            """UPDATE public."Posts" SET "IsDeleted" = false, "DeletedAt" = NULL WHERE "Id" = 'hidden-post'"""
+        })
+        {
+            await using var denied = new NpgsqlCommand(sql, login);
+            var error = await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteNonQueryAsync());
+            Assert.True(error.SqlState == PostgresErrorCodes.CheckViolation, $"{error.SqlState} {error.MessageText} for {sql}");
+        }
+        await using (var visibility = new NpgsqlCommand("""
+            SELECT string_agg("Id" || ':' || "IsDeleted", ',' ORDER BY "Id") FROM public."Posts"
+            """, login))
+        {
+            Assert.Equal("hidden-post:true,live-post:true,raw-hide-post:false", await visibility.ExecuteScalarAsync());
         }
     }
 

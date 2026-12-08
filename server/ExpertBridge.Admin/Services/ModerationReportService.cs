@@ -10,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ExpertBridge.Admin.Services;
 
-// Post/Comment reads only; their report writes belong exclusively to the audited moderation command.
+// Post/Comment reads, plus their candidates for the guarded Admin decisions. Content-changing report writes belong
+// exclusively to the audited moderation command; AdminReportResolution only resolves a pending report in place.
 internal sealed class ModerationReportService(AdminModerationAccess access, IDbContextFactory<ExpertBridgeDbContext> factory,
     AdminRestoreReadiness readiness)
 {
@@ -25,7 +26,7 @@ internal sealed class ModerationReportService(AdminModerationAccess access, IDbC
         // Never load bodies or attachments here, even when the candidate is currently visible.
         var report = db.Database.SqlQuery<PendingReport>($"""
             SELECT "Id" AS "ReportId", "ContentType", "ContentId", "AuthorId", xmin::text AS "Revision"
-            FROM "ModerationReports" WHERE "Id" = {reportId} AND NOT "IsDeleted" AND NOT "IsResolved"
+            FROM "ModerationReports" WHERE "Id" = {reportId} AND NOT "IsDeleted" AND NOT ("IsResolved" AND "IsNegative")
             """);
         var posts = from r in report
             where r.ContentType == ContentTypes.Post.ToString()
@@ -83,6 +84,20 @@ internal sealed class ModerationReportService(AdminModerationAccess access, IDbC
     }
 
     private sealed record PendingReport(string ReportId, string ContentType, string ContentId, string AuthorId, string Revision);
+
+    /// <summary>A pending Post/Comment report that can be resolved without a content change, with its reviewed revision.</summary>
+    internal async Task<AdminReportResolveCandidate?> ReadResolveCandidateAsync(ClaimsPrincipal caller, string reportId,
+        CancellationToken ct = default)
+    {
+        if (await access.GetAuthorizedIdAsync(caller, ct) is null || !AdminDeletedContent.IsValidId(reportId)) return null;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Database.SqlQuery<AdminReportResolveCandidate>($"""
+            SELECT "Id" AS "ReportId", xmin::text AS "Revision" FROM "ModerationReports"
+            WHERE "Id" = {reportId} AND "ContentType" IN ({ContentTypes.Post.ToString()}, {ContentTypes.Comment.ToString()})
+                AND NOT "IsDeleted" AND NOT "IsResolved"
+            """).SingleOrDefaultAsync(ct);
+    }
 
     internal async Task<JobReportChange> UpdateJobReportAsync(ClaimsPrincipal caller, ModerationReport expected, bool toggleFlag)
     {

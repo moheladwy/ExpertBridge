@@ -27,6 +27,7 @@ public sealed class PostProcessingPipelineConsumer : IConsumer<PostProcessingPip
     /// </summary>
     private readonly IPublishEndpoint _publishEndpoint;
     private readonly AuditedAiModerationReadiness _readiness;
+    private readonly AuditedPostEnrichmentMode _enrichment;
 
     /// <summary>
     ///     Initializes a new instance of the <see cref="PostProcessingPipelineConsumer" /> class.
@@ -34,14 +35,17 @@ public sealed class PostProcessingPipelineConsumer : IConsumer<PostProcessingPip
     /// <param name="logger">The logger instance for diagnostic logging.</param>
     /// <param name="publishEndpoint">The publish endpoint for sending messages to the broker.</param>
     /// <param name="readiness">The default-off audited Post readiness gate.</param>
+    /// <param name="enrichment">Whether the audited outbox, rather than the legacy routes, enriches regular Posts.</param>
     public PostProcessingPipelineConsumer(
         ILogger<PostProcessingPipelineConsumer> logger,
         IPublishEndpoint publishEndpoint,
-        AuditedAiModerationReadiness readiness)
+        AuditedAiModerationReadiness readiness,
+        AuditedPostEnrichmentMode enrichment)
     {
         _logger = logger;
         _publishEndpoint = publishEndpoint;
         _readiness = readiness;
+        _enrichment = enrichment;
     }
 
     /// <summary>
@@ -54,8 +58,20 @@ public sealed class PostProcessingPipelineConsumer : IConsumer<PostProcessingPip
         var post = context.Message;
         if (!post.IsJobPosting)
         {
-            if (_readiness.Actor is null ||
-                !_readiness.Accepts(post.PostId, post.ModerationGeneration, post.ModerationExpiresAt))
+            if (_readiness.Actor is null)
+            {
+                // AI moderation off (default): with audited enrichment also off, tags and embeddings still follow
+                // each saved revision. ID-only requests; the legacy route reads and re-checks the current revision.
+                if (!_enrichment.IsEnabled && !string.IsNullOrWhiteSpace(post.PostId))
+                {
+                    await _publishEndpoint.Publish(new TagPostMessage { PostId = post.PostId, IsJobPosting = false },
+                        context.CancellationToken);
+                    await _publishEndpoint.Publish(new EmbedPostMessage { PostId = post.PostId, IsJobPosting = false },
+                        context.CancellationToken);
+                }
+                return;
+            }
+            if (!_readiness.Accepts(post.PostId, post.ModerationGeneration, post.ModerationExpiresAt))
             {
                 return;
             }

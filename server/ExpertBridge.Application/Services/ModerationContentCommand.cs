@@ -15,23 +15,15 @@ using Npgsql;
 namespace ExpertBridge.Application.Services;
 
 /// <summary>Internal PostgreSQL moderation transitions and atomic AI decisions.</summary>
+/// <remarks>
+/// Hides enter only through <see cref="ApplyAiDecisionAsync" /> (versioned AI decision) and
+/// <see cref="DeleteReportedAsync" /> (Admin report review). A hide always commits; media state only decides whether
+/// the deletion can be restored later.
+/// </remarks>
 public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBridgeDbContext> contextFactory,
     IModerationMediaGate? mediaGate = null, IModerationMediaObjectVerifier? objectVerifier = null,
     TimeProvider? clock = null)
 {
-    /// <summary>Hide an active post or comment only at the generation actually reviewed by the trusted actor.</summary>
-    /// <remarks>The host must supply an authorized actor, a checked reason code, and a stable internal operation ID.</remarks>
-    public Task<ModerationContentResult> DeleteAsync(ContentDeletionTargetKind kind, string targetId,
-        long expectedGeneration, TrustedModerationActor actor, string reasonCode, Guid operationId,
-        CancellationToken cancellationToken = default)
-    {
-        Validate(kind, targetId, actor, reasonCode, operationId);
-        RejectReservedReason(reasonCode);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(expectedGeneration);
-        return ExecuteAsync(new Operation(kind, targetId, actor, reasonCode, operationId, expectedGeneration, null),
-            cancellationToken);
-    }
-
     /// <summary>Restore exactly the currently effective, eligible deletion, on behalf of an authorized Admin.</summary>
     public Task<ModerationContentResult> RestoreAsync(ContentDeletionTargetKind kind, string targetId,
         Guid expectedDeletionEventId, TrustedModerationActor actor, string reasonCode, Guid operationId,
@@ -82,8 +74,9 @@ public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBri
     private async Task<ModerationContentResult> TryTransitionAsync(Operation operation, CancellationToken ct)
     {
         await using var db = await contextFactory.CreateDbContextAsync(ct);
-        var verifiedKeys = operation.AiDecision is { IsNegative: false } || HasExpired(operation)
-            ? [] : await VerifyObjectsAsync(db, operation, ct);
+        // Only a restore exposes media again. A hide never probes storage, so it cannot be blocked by it.
+        var verifiedKeys = operation.Action == ContentDeletionAction.Restore
+            ? await VerifyObjectsAsync(db, operation, ct) : [];
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         var target = await LockTargetAsync(db, operation.Kind, operation.TargetId, ct);
         if (target is null)
@@ -165,27 +158,8 @@ public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBri
             await transaction.CommitAsync(ct);
             return new(ModerationContentStatus.Applied);
         }
-        if (mediaGate is null)
-        {
-            return new(ModerationContentStatus.MediaUnavailable);
-        }
 
-        ModerationMediaSnapshot? media;
-        try
-        {
-            media = await ModerationMediaSnapshot.LockAsync(db, operation.Kind, operation.TargetId, ct);
-        }
-        catch (Exception e) when (e.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
-        {
-            return new(ModerationContentStatus.MediaUnavailable);
-        }
-        if (media is null || !media.RequiredKeys.All(verifiedKeys.Contains) ||
-            (operation.ExpectedDeletionEventId is { } deletingEvent &&
-                !await AttachmentsMatchManifestAsync(db, deletingEvent, media.Direct, ct)))
-        {
-            return new(ModerationContentStatus.MediaUnavailable);
-        }
-        var occurredAt = DateTime.UtcNow;
+        var occurredAt = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var audit = new ContentDeletionAuditEvent
         {
             Id = Guid.NewGuid(), OperationId = operation.Id, TargetId = operation.TargetId, TargetKind = operation.Kind,
@@ -195,9 +169,13 @@ public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBri
             LinkedModerationReportId = operation.ReviewedDeleteReport?.ReportId,
             LinkedModerationReportRevision = operation.ReviewedDeleteReport?.Revision
         };
-        if (!await mediaGate.CanTransitionAsync(db, new(operation.Kind, operation.TargetId, audit.Action,
-                audit.RestoresDeletionEventId ?? audit.Id,
-                Array.AsReadOnly(media.Direct), Array.AsReadOnly(media.RequiredKeys)), ct))
+        ModerationAttachment[]? manifest = null;
+        if (operation.Action == ContentDeletionAction.Delete)
+        {
+            // A hide always commits. Media state only decides whether this deletion can be restored later.
+            manifest = await ModerationMediaSnapshot.ReadHideManifestAsync(db, operation.Kind, operation.TargetId, ct);
+        }
+        else if (!await CanRestoreMediaAsync(db, operation, verifiedKeys, ct))
         {
             return new(ModerationContentStatus.MediaUnavailable);
         }
@@ -207,11 +185,12 @@ public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBri
         {
             AuditEventId = audit.Id, RecipientUserId = recipient, ObservedGeneration = target.ModerationGeneration
         });
-        if (operation.Action == ContentDeletionAction.Delete)
+        if (manifest is not null)
         {
+            // No manifest is the durable "attachment lost" marker: restore of this deletion is never possible.
             db.ContentDeletionMediaManifests.Add(new ContentDeletionMediaManifest
             {
-                DeletionEventId = audit.Id, Attachments = JsonSerializer.Serialize(media.Direct)
+                DeletionEventId = audit.Id, Attachments = JsonSerializer.Serialize(manifest)
             });
         }
         try
@@ -282,14 +261,12 @@ public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBri
         // Avoid probing arbitrary stale or non-restorable targets. Repeat authoritative checks under locks later.
         var candidates = operation.Kind == ContentDeletionTargetKind.Post
             ? db.Posts.IgnoreQueryFilters().Where(p => p.Id == operation.TargetId).Select(p => new
-                { p.IsDeleted, p.DeletedBy, p.CurrentDeletionEventId, p.ModerationGeneration })
+                { p.IsDeleted, p.DeletedBy, p.CurrentDeletionEventId })
             : db.Comments.IgnoreQueryFilters().Where(c => c.Id == operation.TargetId).Select(c => new
-                { c.IsDeleted, c.DeletedBy, c.CurrentDeletionEventId, c.ModerationGeneration });
+                { c.IsDeleted, c.DeletedBy, c.CurrentDeletionEventId });
         var current = await candidates.SingleOrDefaultAsync(ct);
-        if (current is null || (operation.ExpectedDeletionEventId is { } deletion
-            ? !current.IsDeleted || current.CurrentDeletionEventId != deletion ||
-                current.DeletedBy is not (ContentDeletionActorType.Ai or ContentDeletionActorType.Admin)
-            : current.IsDeleted || current.ModerationGeneration != operation.ExpectedGeneration))
+        if (current is null || !current.IsDeleted || current.CurrentDeletionEventId != operation.ExpectedDeletionEventId ||
+            current.DeletedBy is not (ContentDeletionActorType.Ai or ContentDeletionActorType.Admin))
         {
             return [];
         }
@@ -305,6 +282,29 @@ public sealed partial class ModerationContentCommand(IDbContextFactory<ExpertBri
         }
         return await objectVerifier.AllExistAsync(Array.AsReadOnly(keys), ct)
             ? keys.ToHashSet(StringComparer.Ordinal) : [];
+    }
+
+    private async Task<bool> CanRestoreMediaAsync(ExpertBridgeDbContext db, Operation operation,
+        HashSet<string> verifiedKeys, CancellationToken ct)
+    {
+        if (mediaGate is null)
+        {
+            return false;
+        }
+        ModerationMediaSnapshot? media;
+        try
+        {
+            media = await ModerationMediaSnapshot.LockAsync(db, operation.Kind, operation.TargetId, ct);
+        }
+        catch (Exception e) when (e.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+        {
+            return false;
+        }
+        var deletion = operation.ExpectedDeletionEventId!.Value;
+        return media is not null && media.RequiredKeys.All(verifiedKeys.Contains) &&
+            await AttachmentsMatchManifestAsync(db, deletion, media.Direct, ct) &&
+            await mediaGate.CanTransitionAsync(db, new(operation.Kind, operation.TargetId, ContentDeletionAction.Restore,
+                deletion, Array.AsReadOnly(media.Direct), Array.AsReadOnly(media.RequiredKeys)), ct);
     }
 
     private async Task<ExecutionResult<ModerationContentResult>> VerifyCommitAsync(Operation operation, CancellationToken ct)

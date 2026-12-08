@@ -20,6 +20,7 @@ import { Textarea } from "@/views/components/ui/textarea";
 import { useEffect, useState } from "react";
 import JobPostingCommentCard from "./JobPostingCommentCard";
 import toast from "react-hot-toast";
+import { ownerDeleteErrorMessage } from "@/lib/util/ownerDeleteError";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
 import useIsUserLoggedIn from "@/hooks/useIsUserLoggedIn";
 import defaultProfile from "@/assets/Profile-pic/ProfilePic.svg";
@@ -142,9 +143,9 @@ const JobPostingCommentsSection: React.FC<JobCommentsSectionProps> = ({
 		if (deleteResult.isSuccess) {
 			toast.success("Comment deleted successfully.");
 		} else if (deleteResult.isError) {
-			toast.error("An error occurred while deleting your comment.");
+			toast.error(ownerDeleteErrorMessage(deleteResult.error, "An error occurred while deleting your comment."));
 		}
-	}, [deleteResult.isSuccess, deleteResult.isError]);
+	}, [deleteResult.isSuccess, deleteResult.isError, deleteResult.error]);
 
 	const handleAttachClick = (e: React.MouseEvent<HTMLButtonElement>) => {
 		e.stopPropagation();
