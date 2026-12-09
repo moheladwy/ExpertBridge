@@ -23,7 +23,8 @@ public sealed class NotificationAndApplicationMigrationTests
     private const string Current = "20261209120000_AddNotificationDeliveryReceipts";
     private const string RejectionAdded = "20261209121000_AddJobApplicationRejection";
     private const string RejectionValidated = "20261209122000_ValidateJobApplicationRejection";
-    private const string DisposablePassword = "receipt-fixture-only";
+    // Generated per run for the disposable runtime logins created by this fixture.
+    private static readonly string DisposablePassword = Guid.NewGuid().ToString("N");
 
     [Fact]
     public async Task Upgrade_PreservesLegacyInboxAndApplicationSourcesAndUpdatesReadinessGate()

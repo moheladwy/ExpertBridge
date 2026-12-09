@@ -30,7 +30,8 @@ public sealed class NotificationBrokerDeliveryTests(PostgresFixture database)
     private const string QueueName = "notification-sending-pipeline";
     private const string ErrorQueue = QueueName + "_error";
     private const string Username = "notification-test";
-    private const string Password = "disposable-broker-fixture";
+    // Generated per run: the disposable broker container never needs a stable secret.
+    private static readonly string Password = Guid.NewGuid().ToString("N");
 
     [Fact]
     public async Task ProductionEndpoint_RetriesTwiceThenDeadLettersTheOriginalReplayableEnvelope()

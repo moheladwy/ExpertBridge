@@ -441,7 +441,7 @@ const JobApplicationsPage: React.FC = () => {
 										<div className="mt-4 flex flex-wrap items-center gap-3">
 										<Badge variant="secondary">{status ?? "Status unavailable"}</Badge>
 										{status === "Hired" && application.jobId && (
-											<Link to={`/my-jobs/${application.jobId}`} className="underline" onClick={(event) => event.stopPropagation()}>
+											<Link to={`/my-jobs/${application.jobId}`} className="underline" onClick={(event) => { event.stopPropagation(); }}>
 												View job
 											</Link>
 										)}

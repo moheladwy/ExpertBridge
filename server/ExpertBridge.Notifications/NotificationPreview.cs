@@ -63,7 +63,8 @@ public static class NotificationPreview
     private static string Normalize(string text)
     {
         char[]? repaired = null;
-        for (var index = 0; index < text.Length;)
+        var index = 0;
+        while (index < text.Length)
         {
             if (Rune.DecodeFromUtf16(text.AsSpan(index), out var rune, out var units) == OperationStatus.Done &&
                 rune.Value != 0)
@@ -73,7 +74,8 @@ public static class NotificationPreview
             }
 
             repaired ??= text.ToCharArray();
-            repaired[index++] = '\uFFFD';
+            repaired[index] = '\uFFFD';
+            index++;
         }
 
         return repaired is null ? text : new string(repaired);
