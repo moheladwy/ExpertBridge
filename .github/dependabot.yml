@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # Client (npm). Scheduled version updates stay off (limit 0); Dependabot
+  # security updates still read the ignore and group rules below.
+  - package-ecosystem: "npm"
+    directory: "/client"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      # #453: react-router and react-router-dom must always move together.
+      # A split bump installs two router copies and blanks every page.
+      react-router:
+        applies-to: security-updates
+        patterns:
+          - "react-router"
+          - "react-router-dom"
+    ignore:
+      # Router major upgrades are a deliberate migration, not an automatic bump.
+      - dependency-name: "react-router"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-router-dom"
+        update-types: ["version-update:semver-major"]
