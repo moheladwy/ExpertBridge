@@ -140,6 +140,8 @@ public sealed class NotificationFacadeTests
             : prefix + offer.Title + suffix;
         request.Notifications.Single().Message.ShouldBe(expected);
         request.Notifications.Single().RecipientId.ShouldBe("worker-profile");
+        // The worker's offers live on the Received tab; the bare /offers route opens Sent.
+        request.Notifications.Single().ActionUrl.ShouldBe("/offers?tab=received");
     }
 
     [Fact]

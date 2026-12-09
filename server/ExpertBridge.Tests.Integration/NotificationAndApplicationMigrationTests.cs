@@ -251,15 +251,24 @@ public sealed class NotificationAndApplicationMigrationTests
             GRANT SELECT ("ItemOrdinal") ON public."NotificationDeliveryReceipts" TO receipt_admin;
             GRANT SELECT, INSERT ON public."NotificationDeliveryReceipts" TO receipt_api;
             """);
-        foreach (var (role, flag) in new[] { ("receipt_worker", "1"), ("receipt_api", "0"), ("receipt_admin", null) })
+        foreach (var (role, flag) in new[] { ("receipt_worker", "1"), ("receipt_api", "0"), ("receipt_admin", "0") })
         {
             var result = await container.ExecScriptAsync($"\\set runtime_role {role}\n"
-                + (flag is null ? "" : $"\\set notification_receipts_worker {flag}\n") + grants);
+                + $"\\set notification_receipts_worker {flag}\n" + grants);
             Assert.True(result.ExitCode == 0, result.Stderr);
             using var runtime = RuntimeHost(ConnectionFor(container, role, readOnly: true));
             await runtime.VerifyContentSchemaAtStartupAsync();
         }
 
+        (await ScalarAsync(dba, """
+            SELECT has_table_privilege('receipt_worker', 'public."NotificationDeliveryReceipts"', 'SELECT')
+               AND has_table_privilege('receipt_worker', 'public."NotificationDeliveryReceipts"', 'INSERT')
+            """)).ShouldBe(true);
+
+        // Omitting the flag fails before any change instead of silently revoking the Worker's receipt access.
+        var missingFlag = await container.ExecScriptAsync("\\set runtime_role receipt_worker\n" + grants);
+        missingFlag.ExitCode.ShouldNotBe(0);
+        missingFlag.Stderr.ShouldContain("notification_receipts_worker is required");
         (await ScalarAsync(dba, """
             SELECT has_table_privilege('receipt_worker', 'public."NotificationDeliveryReceipts"', 'SELECT')
                AND has_table_privilege('receipt_worker', 'public."NotificationDeliveryReceipts"', 'INSERT')

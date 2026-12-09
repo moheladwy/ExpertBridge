@@ -102,11 +102,11 @@ public sealed class NotificationSendingPipelineConsumerTests(PostgresFixture dat
     {
         var first = Guid.NewGuid().ToString("N");
         var second = Guid.NewGuid().ToString("N");
-        var countsVisibleDuringFanout = new List<int>();
+        var countsVisibleDuringFanout = new System.Collections.Concurrent.ConcurrentQueue<int>();
         var hub = new RecordingHub(async (recipient, _) =>
         {
             await using var read = database.CreateContext();
-            countsVisibleDuringFanout.Add(await read.Notifications.CountAsync(n => n.RecipientId == first || n.RecipientId == second));
+            countsVisibleDuringFanout.Enqueue(await read.Notifications.CountAsync(n => n.RecipientId == first || n.RecipientId == second));
             if (recipient == first)
             {
                 throw new IOException("Fixture: SignalR failed.");
@@ -116,14 +116,34 @@ public sealed class NotificationSendingPipelineConsumerTests(PostgresFixture dat
 
         await consumer.Consume(Envelope(Guid.NewGuid(), [Item(first), Item(second)]));
 
-        hub.Attempts.Select(a => a.Group).ShouldBe([first, second]);
+        // Recipients are sent concurrently under one deadline, so attempt order is not significant.
+        hub.Attempts.Select(a => a.Group).ShouldBe([first, second], ignoreOrder: true);
         countsVisibleDuringFanout.ShouldBe([2, 2]);
         await using var persisted = database.CreateContext();
         var ids = await persisted.Notifications.Where(n => n.RecipientId == first || n.RecipientId == second)
             .ToDictionaryAsync(n => n.RecipientId, n => n.Id);
-        hub.Attempts.Select(a => a.Notice.Id).ShouldBe([ids[first], ids[second]]);
+        hub.Attempts.Select(a => a.Notice.Id).ShouldBe([ids[first], ids[second]], ignoreOrder: true);
         var inbox = await new NotificationsService(persisted).GetAll(InboxUser(first));
         Assert.Single(inbox).Id.ShouldBe(ids[first]);
+    }
+
+    [Fact]
+    public async Task StalledRealtimeSend_CannotHoldConsumePastTheFanoutDeadline()
+    {
+        var stalled = Guid.NewGuid().ToString("N");
+        var later = new[] { Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N") };
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hub = new RecordingHub((recipient, _) => recipient == stalled ? never.Task : Task.CompletedTask);
+        var consumer = Consumer(hub, TimeSpan.FromMilliseconds(500));
+
+        var consume = consumer.Consume(Envelope(Guid.NewGuid(), [Item(stalled), Item(later[0]), Item(later[1])]));
+
+        (await Task.WhenAny(consume, Task.Delay(TimeSpan.FromSeconds(5)))).ShouldBe(consume,
+            "a stalled backplane send must not hold the delivery slot past the fanout deadline");
+        await consume; // The committed batch is acknowledged, not faulted for a realtime timeout.
+        hub.Attempts.Select(a => a.Group).ShouldBe([stalled, .. later], ignoreOrder: true);
+        await using var read = database.CreateContext();
+        (await read.Notifications.CountAsync(n => n.RecipientId == stalled || later.Contains(n.RecipientId))).ShouldBe(3);
     }
 
     [Fact]
@@ -318,6 +338,11 @@ public sealed class NotificationSendingPipelineConsumerTests(PostgresFixture dat
 
     private NotificationSendingPipelineConsumer Consumer(RecordingHub hub, params IInterceptor[] interceptors) =>
         Consumer(hub, () => CreateContext(database.ConnectionString, false, interceptors));
+
+    private NotificationSendingPipelineConsumer Consumer(RecordingHub hub, TimeSpan fanoutTimeout) =>
+        new(NullLogger<NotificationSendingPipelineConsumer>.Instance,
+            new NotificationDeliveryStore(new ContextFactory(() => CreateContext(database.ConnectionString, false))),
+            new RecipientRealtimePublisher(hub)) { RealtimeFanoutTimeout = fanoutTimeout };
 
     private static NotificationSendingPipelineConsumer Consumer(RecordingHub hub, Func<ExpertBridgeDbContext> context) =>
         new(NullLogger<NotificationSendingPipelineConsumer>.Instance,

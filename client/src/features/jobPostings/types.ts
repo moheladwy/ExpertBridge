@@ -100,6 +100,8 @@ export interface JobApplicationResponse {
 	offeredCost: number;
 	appliedAt: string;
 	jobId?: string | null;
+	/** Whether the linked job is visible to the viewer; a hidden job keeps Hired without a link. */
+	jobAvailable?: boolean;
 	status?: JobApplicationStatus;
 	applicant?: JobApplicant;
 }

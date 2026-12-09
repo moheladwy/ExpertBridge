@@ -48,6 +48,12 @@ public sealed class JobApplicationResponse
     /// <summary>Gets or sets the job ID when this application has been accepted.</summary>
     public string? JobId { get; set; }
 
+    /// <summary>
+    ///     Whether the linked job is visible to the viewer, so a client can link to it. A hired application keeps its
+    ///     <see cref="Status" /> even when its job is hidden.
+    /// </summary>
+    public bool JobAvailable { get; set; }
+
     /// <summary>The current application state.</summary>
     public JobApplicationStatus Status { get; set; }
 

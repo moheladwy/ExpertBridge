@@ -365,7 +365,7 @@ public sealed class JobServiceTests
         notice.RecipientId.ShouldBe(worker.Id);
         notice.SenderId.ShouldBe(hirer.Id);
         notice.Message.ShouldBe($"{hirer.FirstName} withdrew the offer for: {offer.Title}");
-        notice.ActionUrl.ShouldBe("/offers");
+        notice.ActionUrl.ShouldBe("/offers?tab=received");
         notice.IsRead.ShouldBeFalse();
     }
 

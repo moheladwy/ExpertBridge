@@ -369,6 +369,9 @@ public sealed partial class JobService
         return offers;
     }
 
+    private const string OfferAccepted = "accepted";
+    private const string OfferDeclined = "declined";
+
     /// <summary>
     ///     Updates the status of a job offer (accept or decline) by the contractor.
     /// </summary>
@@ -384,7 +387,8 @@ public sealed partial class JobService
     /// <remarks>
     ///     **Status Logic:**
     ///     - "accepted": Sets IsAccepted=true, IsDeclined=false
-    ///     - Other: Sets IsAccepted=false, IsDeclined=true
+    ///     - "declined": Sets IsDeclined=true
+    ///     - Any other value is rejected with a validation error before the offer is read or changed
     ///     **Authorization:**
     ///     Only the intended worker (WorkerId) can update the offer status.
     ///     Accepting routes through the same job creation path as <see cref="AcceptOfferAsync"/> so the accepted
@@ -406,7 +410,16 @@ public sealed partial class JobService
             throw new ValidationException(validationResult.Errors);
         }
 
-        if (request.Status == "accepted")
+        // The shared validator also serves job lifecycle labels; an offer response is only ever one of these two.
+        if (request.Status is not (OfferAccepted or OfferDeclined))
+        {
+            throw new ValidationException([
+                new FluentValidation.Results.ValidationFailure(nameof(request.Status),
+                    $"Status must be \"{OfferAccepted}\" or \"{OfferDeclined}\".")
+            ]);
+        }
+
+        if (request.Status == OfferAccepted)
         {
             await AcceptOfferAsync(worker, jobOfferId);
             var accepted = await WorkerOffers(_dbContext, worker.Id, jobOfferId).AsNoTracking()

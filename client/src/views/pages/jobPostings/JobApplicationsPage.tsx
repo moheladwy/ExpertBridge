@@ -28,9 +28,23 @@ import defaultProfile from "@/assets/Profile-pic/ProfilePic.svg";
 import TimeAgo from "@/views/components/custom/TimeAgo";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
 
-function applicationError(error: unknown, action: "hire" | "reject") {
+type ApplicationAction = "hire" | "reject";
+
+function serverMessage(data: unknown) {
+	if (!data || typeof data !== "object") return undefined;
+	// ProblemDetails uses `detail`; the API's 400 handler puts the user-facing reason in `message`.
+	const reason = "detail" in data && typeof data.detail === "string" ? data.detail
+		: "message" in data && typeof data.message === "string" ? data.message : undefined;
+	return reason?.trim() || undefined;
+}
+
+function applicationError(error: unknown, action: ApplicationAction) {
 	if (error && typeof error === "object" && "status" in error) {
 		if (error.status === 404) return "This application is no longer available.";
+		if (error.status === 400 && "data" in error) {
+			const reason = serverMessage(error.data);
+			if (reason) return reason;
+		}
 		if (error.status === 409 && "data" in error && error.data && typeof error.data === "object" && "code" in error.data) {
 			switch (error.data.code) {
 				case "application_already_hired": return "This applicant has already been hired.";
@@ -50,7 +64,9 @@ const JobApplicationsPage: React.FC = () => {
 	);
 	const inFlight = useRef(new Set<string>());
 	const confirmed = useRef(new Set<string>());
-	const [busyRows, setBusyRows] = useState<ReadonlySet<string>>(new Set());
+	const inFlightAction = useRef(new Map<string, ApplicationAction>());
+	const [busyRows, setBusyRows] = useState<ReadonlyMap<string, ApplicationAction>>(new Map());
+	const [announcement, setAnnouncement] = useState("");
 	const [rejectedRows, setRejectedRows] = useState<ReadonlySet<string>>(new Set());
 	const [actionErrors, setActionErrors] = useState<Record<string, string | undefined>>({});
 	const [acceptApplication] = useAcceptApplicationMutation();
@@ -137,13 +153,14 @@ const JobApplicationsPage: React.FC = () => {
 		}
 	};
 
-	const decide = async (application: JobApplicationResponse, action: "hire" | "reject") => {
+	const decide = async (application: JobApplicationResponse, action: ApplicationAction) => {
 		const { id, status, jobId } = application;
 		if (!jobPostingId || status !== "Pending" || jobId || confirmed.current.has(id) || inFlight.current.has(id)) return;
 		if (action === "reject" && !window.confirm("Reject this application? This cannot be undone.")) return;
 
 		inFlight.current.add(id);
-		setBusyRows(new Set(inFlight.current));
+		inFlightAction.current.set(id, action);
+		setBusyRows(new Map(inFlightAction.current));
 		setActionErrors((errors) => ({ ...errors, [id]: undefined }));
 		try {
 			if (action === "hire") {
@@ -153,12 +170,16 @@ const JobApplicationsPage: React.FC = () => {
 				await rejectApplication({ applicationId: id, jobPostingId }).unwrap();
 				confirmed.current.add(id);
 				setRejectedRows(new Set(confirmed.current));
+				setAnnouncement("Application rejected.");
+				// The clicked button is removed; keep keyboard focus on this row's status instead of losing it.
+				document.getElementById(`application-status-${id}`)?.focus();
 			}
 		} catch (error) {
 			setActionErrors((errors) => ({ ...errors, [id]: applicationError(error, action) }));
 		} finally {
 			inFlight.current.delete(id);
-			setBusyRows(new Set(inFlight.current));
+			inFlightAction.current.delete(id);
+			setBusyRows(new Map(inFlightAction.current));
 		}
 	};
 
@@ -264,6 +285,7 @@ const JobApplicationsPage: React.FC = () => {
 					</Card>
 				</div>
 
+				<p aria-live="polite" className="sr-only">{announcement}</p>
 				{applicationsError && <p role="status" className="mb-4 text-muted-foreground">
 					Could not refresh applications. Showing the last loaded list.
 				</p>}
@@ -290,7 +312,8 @@ const JobApplicationsPage: React.FC = () => {
 								application.offeredCost,
 								jobPosting.budget
 							);
-							const busy = busyRows.has(application.id);
+							const busyAction = busyRows.get(application.id);
+							const busy = busyAction !== undefined;
 							const status = application.jobId ? "Hired" : rejectedRows.has(application.id)
 								? "Rejected" : application.status;
 
@@ -439,22 +462,25 @@ const JobApplicationsPage: React.FC = () => {
 										</div>
 
 										<div className="mt-4 flex flex-wrap items-center gap-3">
-										<Badge variant="secondary">{status ?? "Status unavailable"}</Badge>
-										{status === "Hired" && application.jobId && (
+										<Badge id={`application-status-${application.id}`} tabIndex={-1} variant="secondary">
+											{status ?? "Status unavailable"}
+										</Badge>
+										{/* A hidden job's details route returns 404, so link only to a job the server reports available. */}
+										{status === "Hired" && application.jobId && application.jobAvailable && (
 											<Link to={`/my-jobs/${application.jobId}`} className="underline" onClick={(event) => { event.stopPropagation(); }}>
 												View job
 											</Link>
 										)}
 										{status === "Pending" && (
 											<>
-												<Button disabled={busy} onClick={(event) => {
+												<Button disabled={busy} aria-busy={busyAction === "hire" || undefined} onClick={(event) => {
 													event.stopPropagation();
 													void decide(application, "hire");
-												}}>Hire This Applicant</Button>
-												<Button variant="outline" disabled={busy} onClick={(event) => {
+												}}>{busyAction === "hire" ? "Hiring…" : "Hire This Applicant"}</Button>
+												<Button variant="outline" disabled={busy} aria-busy={busyAction === "reject" || undefined} onClick={(event) => {
 													event.stopPropagation();
 													void decide(application, "reject");
-												}}>Reject</Button>
+												}}>{busyAction === "reject" ? "Rejecting…" : "Reject"}</Button>
 											</>
 										)}
 									</div>

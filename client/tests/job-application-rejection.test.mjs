@@ -56,7 +56,9 @@ test('owner page renders lifecycle writes only for explicitly pending rows', asy
   }));
   await store.dispatch(apiSlice.util.upsertQueryData(endpoints.getJobApplications.name, 'primary', [
     { id: 'one', status: 'Pending' }, { id: 'two', status: 'Rejected' },
-    { id: 'three', status: 'Hired', jobId: 'new-job' }, { id: 'four', jobId: 'older-job' }, { id: 'five' },
+    { id: 'three', status: 'Hired', jobId: 'new-job', jobAvailable: true },
+    // A linked job that is hidden (its details route 404s) keeps the Hired state but offers no link.
+    { id: 'four', jobId: 'older-job', jobAvailable: false }, { id: 'five' },
   ].map((row) => ({ applicantId: row.id, jobPostingId: 'primary', offeredCost: 190, appliedAt: date, ...row }))));
   const markup = renderToStaticMarkup(element(Provider, { store },
     element(MemoryRouter, { initialEntries: ['/job/primary/applications'] }, element(Routes, {},
@@ -64,7 +66,8 @@ test('owner page renders lifecycle writes only for explicitly pending rows', asy
   assert.match(markup, />Rejected</);
   assert.match(markup, />Pending</);
   assert.match(markup, /href="\/my-jobs\/new-job"/);
-  assert.match(markup, /href="\/my-jobs\/older-job"/);
+  assert.doesNotMatch(markup, /href="\/my-jobs\/older-job"/);
+  assert.equal((markup.match(/>Hired</g) ?? []).length, 2);
   assert.equal((markup.match(/>Hire This Applicant</g) ?? []).length, 1);
   assert.equal((markup.match(/>Reject<\/button>/g) ?? []).length, 1);
 });
@@ -91,7 +94,10 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
     middleware: (middleware) => middleware().concat(apiSlice.middleware) });
   const mount = window.document.querySelector('main');
   const reactRoot = createRoot(mount);
+  const pending = [];
   t.after(async () => {
+    // Settle every held response first so a failed assertion cannot leave cleanup waiting forever.
+    for (const held of pending) held.resolve(Response.json({}, { status: 500 }));
     await act(async () => reactRoot.unmount());
     store.dispatch(apiSlice.util.resetApiState());
     globalThis.fetch = originalFetch;
@@ -102,18 +108,21 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   });
 
   const date = '2026-01-01T00:00:00.000Z';
-  const rows = ['one', 'two'].map((id) => ({ id, applicantId: id, jobPostingId: 'primary', offeredCost: 190,
+  const rows = ['one', 'two', 'three'].map((id) => ({ id, applicantId: id, jobPostingId: 'primary', offeredCost: 190,
     appliedAt: date, status: 'Pending', applicant: { firstName: id, lastName: 'Test', rating: 0 } }));
   const stale = deferred();
   const rejection = deferred();
+  const invalidHire = deferred();
   const failedRefresh = deferred();
   const refreshRequested = deferred();
+  pending.push(stale, rejection, failedRefresh, invalidHire);
   const patches = [];
   let listReads = 0;
   globalThis.fetch = async (request) => {
     const path = new URL(request.url).pathname;
     if (request.method === 'PATCH') {
       patches.push(path);
+      if (path.endsWith('/three/accept')) return invalidHire.promise;
       return path.endsWith('/reject') ? rejection.promise
         : Response.json({ code: 'application_rejected' }, { status: 409 });
     }
@@ -131,11 +140,15 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   const candidates = () => Array.from(mount.querySelectorAll('[data-slot="card"]')).filter((card) => card.textContent.includes('Test'));
   const button = (index, label) => Array.from(candidates()[index].querySelectorAll('button')).find((item) => item.textContent === label);
   const click = (item) => item.dispatchEvent(new window.Event('click', { bubbles: true }));
+  // Compare presence as a boolean: a failing assert on a linkedom node tries to inspect the whole DOM graph.
+  const has = (index, label) => button(index, label) !== undefined;
   await act(async () => reactRoot.render(element(Provider, { store },
     element(MemoryRouter, { initialEntries: ['/job/primary/applications'] }, element(Routes, {},
       element(Route, { path: '/job/:jobPostingId/applications', element: element(Page) }))))));
   await act(async () => { await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk())); });
-  assert.equal(candidates().length, 2);
+  assert.equal(candidates().length, 3);
+  let focused;
+  window.HTMLElement.prototype.focus = function focus() { focused = this; };
 
   let confirms = 0;
   window.confirm = () => { confirms++; return false; };
@@ -155,15 +168,24 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   });
   assert.equal(confirms, 2);
   assert.deepEqual(patches, ['/api/jobs/applications/one/reject']);
-  assert.equal(button(0, 'Reject').disabled, true);
+  // The in-flight action says so; both actions stay disabled until it settles.
+  assert.equal(has(0, 'Reject'), false);
+  assert.equal(button(0, 'Rejecting…')?.disabled, true);
+  assert.equal(button(0, 'Rejecting…')?.getAttribute('aria-busy'), 'true');
+  assert.equal(button(0, 'Hire This Applicant')?.disabled, true);
+  assert.equal(button(0, 'Hire This Applicant')?.getAttribute('aria-busy'), null);
 
   await act(async () => {
     rejection.resolve(new Response(null, { status: 204 }));
     await Promise.all(store.dispatch(apiSlice.util.getRunningMutationsThunk()));
   });
   assert.match(candidates()[0].textContent, /Rejected/);
-  assert.equal(button(0, 'Hire This Applicant'), undefined);
-  assert.equal(button(0, 'Reject'), undefined);
+  assert.equal(has(0, 'Hire This Applicant'), false);
+  assert.equal(has(0, 'Reject'), false);
+  // The clicked button is gone: move focus to the row's stable status and announce the outcome.
+  assert.equal(focused?.textContent, 'Rejected');
+  assert.equal(Boolean(focused && candidates()[0].contains(focused)), true, 'focus stays on the rejected row');
+  assert.match(mount.querySelector('[aria-live="polite"]')?.textContent ?? '', /Application rejected/);
   assert.equal(listReads, 2, 'older GET is still outstanding');
   await act(async () => {
     stale.resolve(Response.json(rows));
@@ -172,7 +194,7 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   });
   assert.equal(listReads, 3, 'rejection schedules list revalidation');
   assert.match(candidates()[0].textContent, /Rejected/);
-  assert.equal(button(0, 'Reject'), undefined);
+  assert.equal(has(0, 'Reject'), false);
   await act(async () => {
     const visibleToSubscribers = new Promise((resolve) => {
       const unsubscribe = store.subscribe(() => {
@@ -196,4 +218,16 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   });
   assert.deepEqual(patches, ['/api/jobs/applications/one/reject', '/api/jobs/applications/two/accept']);
   assert.match(candidates()[1].querySelector('[role="alert"]').textContent, /already rejected/);
+
+  // A 400 explains itself: show the server's message instead of the generic retry text.
+  await act(async () => { click(button(2, 'Hire This Applicant')); await turn(); });
+  assert.equal(button(2, 'Hiring…')?.getAttribute('aria-busy'), 'true');
+  const reason = 'The application has an offered cost with more than two decimal places and cannot be accepted.';
+  await act(async () => {
+    invalidHire.resolve(Response.json({ title: 'An error occurred while processing your request.', status: 400,
+      message: reason }, { status: 400 }));
+    await Promise.all(store.dispatch(apiSlice.util.getRunningMutationsThunk()));
+  });
+  assert.equal(candidates()[2].querySelector('[role="alert"]')?.textContent, reason);
+  assert.equal(button(2, 'Hire This Applicant')?.disabled, false);
 });

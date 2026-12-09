@@ -17,6 +17,15 @@ public sealed class NotificationSendingPipelineConsumer(
     NotificationDeliveryStore deliveryStore,
     RecipientRealtimePublisher realtimePublisher) : IConsumer<SendNotificationsRequestMessage>
 {
+    /// <summary>The single deadline shared by every realtime send after the batch has committed.</summary>
+    public static readonly TimeSpan DefaultRealtimeFanoutTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Upper bound on simultaneous backplane sends for one (possibly large) committed batch.</summary>
+    public const int MaxConcurrentRealtimeSends = 8;
+
+    /// <summary>Overrides <see cref="DefaultRealtimeFanoutTimeout"/>; tests shorten it.</summary>
+    internal TimeSpan RealtimeFanoutTimeout { get; init; } = DefaultRealtimeFanoutTimeout;
+
     /// <inheritdoc />
     public async Task Consume(ConsumeContext<SendNotificationsRequestMessage> context)
     {
@@ -36,15 +45,27 @@ public sealed class NotificationSendingPipelineConsumer(
         cancellationToken.ThrowIfCancellationRequested();
         var notifications = items.Select(MapNotification).ToArray();
         var persisted = await deliveryStore.PersistAsync(messageId, notifications, cancellationToken);
-        foreach (var notification in persisted)
-        {
-            await TrySendRealtimeAsync(notification);
-        }
+
+        // The batch is committed: one deadline (also ended by shutdown) bounds the whole best-effort fanout so a
+        // stalled backplane cannot hold this delivery slot, and nothing after this point faults the batch.
+        using var fanoutDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        fanoutDeadline.CancelAfter(RealtimeFanoutTimeout);
+        var deadline = fanoutDeadline.Token;
+        await Parallel.ForEachAsync(persisted,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentRealtimeSends },
+            async (notification, _) => await TrySendRealtimeAsync(notification, deadline));
     }
 
     [SuppressMessage("Design", "CA1031", Justification = "Realtime failures after commit must not retry the batch or block later recipients.")]
-    private async Task TrySendRealtimeAsync(Notification notification)
+    private async Task TrySendRealtimeAsync(Notification notification, CancellationToken deadline)
     {
+        if (deadline.IsCancellationRequested)
+        {
+            logger.LogWarning("Realtime delivery skipped for notification {NotificationId} after the fanout deadline",
+                notification.Id);
+            return;
+        }
+
         try
         {
             await realtimePublisher.SendNotificationAsync(notification.RecipientId, new NotificationResponse
@@ -57,7 +78,7 @@ public sealed class NotificationSendingPipelineConsumer(
                 IsRead = notification.IsRead,
                 Message = notification.Message,
                 RecipientId = notification.RecipientId
-            });
+            }, deadline);
         }
         catch (Exception failure)
         {

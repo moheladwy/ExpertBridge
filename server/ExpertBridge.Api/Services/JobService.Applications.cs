@@ -82,7 +82,9 @@ public sealed partial class JobService
                 var posting = application.JobPosting;
                 if (reject)
                 {
-                    application.RejectedAt = DateTime.UtcNow;
+                    // PostgreSQL stores microseconds; keep the tracked concurrency token equal to the saved value.
+                    var now = DateTime.UtcNow;
+                    application.RejectedAt = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
                     var notice = AddLifecycleNotice(db, hirerId, application.ApplicantId,
                         $"{posting.Author.FirstName} declined your application for: {posting.Title}", $"/job/{postingId}");
                     await db.SaveChangesAsync(ct);

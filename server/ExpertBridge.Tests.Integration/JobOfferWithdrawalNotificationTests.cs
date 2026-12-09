@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using ExpertBridge.Core.Entities.Chats;
 using ExpertBridge.Core.Entities.JobOffers;
 using ExpertBridge.Core.Entities.Jobs;
@@ -7,6 +8,7 @@ using ExpertBridge.Core.Entities.JobStatuses;
 using ExpertBridge.Core.Entities.Notifications;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Notifications;
+using MassTransit;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using static ExpertBridge.Tests.Integration.JobApplicationRejectionTests;
@@ -35,7 +37,7 @@ public sealed class JobOfferWithdrawalNotificationTests(PostgresFixture database
         notice.Message.ShouldEndWith("…");
         notice.Message.Length.ShouldBeLessThanOrEqualTo(Notification.MaxMessageLength);
         notice.SenderId.ShouldBe(row.Owner.Id);
-        notice.ActionUrl.ShouldBe("/offers");
+        notice.ActionUrl.ShouldBe("/offers?tab=received");
         notice.IsRead.ShouldBeFalse();
         notice.IconUrl.ShouldBeNull();
         using var replay = await owner.DeleteAsync(PathFor(row.Offer));
@@ -137,6 +139,70 @@ public sealed class JobOfferWithdrawalNotificationTests(PostgresFixture database
         (await db.Notifications.CountAsync(n => n.RecipientId == row.Worker.Id)).ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData("withdraw", "900.005", true)]
+    [InlineData("accept", "900.005", true)]
+    [InlineData("withdraw", "900.015", false)]
+    public async Task FractionalCentLegacyBudgetMatchesTheRoundedJobCost(string action, string budget, bool matches)
+    {
+        // JobOffers.Budget is unconstrained numeric; Jobs.ActualCost is numeric(18,2) and PostgreSQL rounds half away
+        // from zero when storing it.
+        var row = await SeedOfferAsync(database, budget: decimal.Parse(budget, System.Globalization.CultureInfo.InvariantCulture));
+        await using var db = database.CreateContext();
+        var legacy = new Job
+        {
+            Title = row.Offer.Title, Description = row.Offer.Description, ActualCost = 900.01m, Area = row.Offer.Area,
+            AuthorId = row.Owner.Id, WorkerId = row.Worker.Id, StartedAt = DateTime.UtcNow, Status = JobStatusEnum.Accepted,
+            Chat = new Chat { HirerId = row.Owner.Id, WorkerId = row.Worker.Id }, IsDeleted = true
+        };
+        db.Jobs.Add(legacy);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        (await db.JobOffers.Where(o => o.Id == row.Offer.Id).Select(o => o.Budget).SingleAsync()).ShouldBe(row.Offer.Budget);
+        await using var api = await JobLifecycleApi.StartAsync(database);
+        using var owner = Client(api.GetTestClient(), row.Owner);
+        using var worker = Client(api.GetTestClient(), row.Worker);
+
+        using var result = action == "withdraw"
+            ? await owner.DeleteAsync(PathFor(row.Offer))
+            : await CompeteAsync(worker, row.Offer, "direct");
+
+        if (!matches)
+        {
+            result.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+            return;
+        }
+        result.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await result.Content.ReadAsStringAsync()).ShouldContain("legacy job");
+        var offer = await db.JobOffers.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == row.Offer.Id);
+        offer.IsDeleted.ShouldBeFalse();
+        offer.JobId.ShouldBeNull();
+        (await db.Jobs.IgnoreQueryFilters().CountAsync(j => j.AuthorId == row.Owner.Id)).ShouldBe(1);
+        (await db.Notifications.CountAsync(n => n.RecipientId == row.Worker.Id)).ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("rejected")]
+    [InlineData("Accepted")]
+    [InlineData("pending")]
+    public async Task UnsupportedOfferStatusIsRejectedBeforeAnyChange(string status)
+    {
+        var row = await SeedOfferAsync(database);
+        var publisher = DispatchProxy.Create<IPublishEndpoint, RecordingPublishEndpoint>();
+        await using var api = await JobLifecycleApi.StartAsync(database, publisher: publisher);
+        using var worker = Client(api.GetTestClient(), row.Worker);
+
+        using var result = await worker.PatchAsJsonAsync($"{PathFor(row.Offer)}/status", new { status });
+
+        result.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        await using var db = database.CreateContext();
+        var offer = await db.JobOffers.AsNoTracking().SingleAsync(o => o.Id == row.Offer.Id);
+        offer.IsDeclined.ShouldBeFalse();
+        offer.IsAccepted.ShouldBeFalse();
+        offer.JobId.ShouldBeNull();
+        ((RecordingPublishEndpoint)(object)publisher).Published.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task WithdrawGuardsOwnershipAndHistoricalSelfOffers()
     {
@@ -185,13 +251,13 @@ public sealed class JobOfferWithdrawalNotificationTests(PostgresFixture database
     }
 
     internal static async Task<(Profile Owner, Profile Worker, JobOffer Offer)> SeedOfferAsync(PostgresFixture database,
-        bool self = false, string title = "Build a site")
+        bool self = false, string title = "Build a site", decimal budget = 900m)
     {
         var owner = CreateProfile("Hirer");
         var worker = self ? owner : CreateProfile("Worker");
         var offer = new JobOffer
         {
-            Title = title, Description = "Description", Budget = 900m, Area = "Remote",
+            Title = title, Description = "Description", Budget = budget, Area = "Remote",
             AuthorId = owner.Id, Author = owner, WorkerId = worker.Id, Worker = worker
         };
         await using var db = database.CreateContext();

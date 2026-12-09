@@ -82,6 +82,7 @@ public class NotificationsHub : Hub<INotificationClient>
 
 ```csharp
 using ExpertBridge.Notifications;
+using ExpertBridge.Notifications.Messaging;
 using ExpertBridge.Extensions.CORS;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -397,8 +398,11 @@ public static class NotificationExtensions
 
 ```typescript
 import * as signalR from "@microsoft/signalr";
+import { tokenManager } from "@/lib/services/TokenManager";
 
-// Both hubs require an authenticated connection.
+// Both hubs require an authenticated connection; supply the signed-in user's Firebase ID token.
+const getToken = async () => (await tokenManager.getToken()) ?? "";
+
 const connection = new signalR.HubConnectionBuilder()
     .withUrl("http://localhost:5000/api/notificationsHub", { accessTokenFactory: getToken })
     .withAutomaticReconnect()

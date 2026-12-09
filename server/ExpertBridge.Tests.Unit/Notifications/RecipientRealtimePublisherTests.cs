@@ -30,6 +30,24 @@ public sealed class RecipientRealtimePublisherTests
         clientProxy.Notification.ShouldBe(notification);
     }
 
+    [Fact]
+    public async Task SendNotificationAsync_StopsWaitingForAStalledBackplaneWhenCancelled()
+    {
+        var (publisher, _, clientProxy) = CreatePublisher();
+        clientProxy.Result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+        using var cancellation = new CancellationTokenSource();
+        var send = publisher.SendNotificationAsync("recipient-profile", new RealtimeNotificationResponse
+        {
+            Id = "notification-1", RecipientId = "recipient-profile", Message = "Stalled", CreatedAt = DateTime.UtcNow
+        }, cancellation.Token);
+
+        await cancellation.CancelAsync();
+
+        (await Task.WhenAny(send, Task.Delay(TimeSpan.FromSeconds(5)))).ShouldBe(send,
+            "a cancelled caller must not keep waiting for a stalled backplane send");
+        await Should.ThrowAsync<OperationCanceledException>(send);
+    }
+
     private static (RecipientRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)
         CreatePublisher()
     {
@@ -81,13 +99,14 @@ public class HubClientsProxy : DispatchProxy
 public class NotificationClientProxy : DispatchProxy
 {
     public RealtimeNotificationResponse? Notification { get; private set; }
+    public Task Result { get; set; } = Task.CompletedTask;
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         if (targetMethod?.Name == nameof(INotificationClient.ReceiveNotification))
         {
             Notification = (RealtimeNotificationResponse)args![0]!;
-            return Task.CompletedTask;
+            return Result;
         }
 
         throw new NotSupportedException($"Unexpected notification client call: {targetMethod?.Name}");

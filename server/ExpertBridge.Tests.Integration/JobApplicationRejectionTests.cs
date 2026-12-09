@@ -73,6 +73,30 @@ public sealed class JobApplicationRejectionTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task RejectedAtIsWrittenAtPostgreSqlMicrosecondPrecision()
+    {
+        var capture = new CaptureRejectedAt();
+        await using var api = await JobLifecycleApi.StartAsync(database, capture);
+        var rows = new List<JobApplication>();
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var row = await SeedAsync(database);
+            using var owner = Client(api.GetTestClient(), row.Owner);
+            using var rejected = await owner.PatchAsync(Route(row.Application.Id), null);
+            rejected.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+            rows.Add(row.Application);
+        }
+
+        // Like StartedAt, the tracked value must equal what PostgreSQL stores (timestamptz keeps microseconds).
+        capture.Values.Count.ShouldBe(3);
+        capture.Values.ShouldAllBe(value => value.Ticks % TimeSpan.TicksPerMicrosecond == 0);
+        await using var db = database.CreateContext();
+        var ids = rows.Select(r => r.Id).ToArray();
+        (await db.JobApplications.Where(a => ids.Contains(a.Id)).Select(a => a.RejectedAt!.Value).ToListAsync())
+            .ShouldBe(capture.Values, ignoreOrder: true);
+    }
+
+    [Fact]
     public async Task RejectionSchema_InstallsValidatedCheck()
     {
         await using var db = database.CreateContext();
@@ -124,6 +148,8 @@ public sealed class JobApplicationRejectionTests(PostgresFixture database)
         using var hired = await owner.PatchAsync(Route(row.Application.Id, "accept"), null);
         hired.StatusCode.ShouldBe(HttpStatusCode.OK);
         var jobId = (await hired.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        var visible = (await owner.GetFromJsonAsync<JsonElement>($"/api/jobpostings/{row.Posting.Id}/applications"))[0];
+        visible.GetProperty("jobAvailable").GetBoolean().ShouldBeTrue();
         await using var db = database.CreateContext();
         await db.Jobs.Where(j => j.Id == jobId).ExecuteUpdateAsync(set => set.SetProperty(j => j.IsDeleted, true));
         using var rejection = await owner.PatchAsync(Route(row.Application.Id), null);
@@ -133,6 +159,7 @@ public sealed class JobApplicationRejectionTests(PostgresFixture database)
         var listed = (await owner.GetFromJsonAsync<JsonElement>($"/api/jobpostings/{row.Posting.Id}/applications"))[0];
         listed.GetProperty("status").GetString().ShouldBe("Hired");
         listed.GetProperty("jobId").GetString().ShouldBe(jobId);
+        listed.GetProperty("jobAvailable").GetBoolean().ShouldBeFalse("the hidden job's details route returns 404");
         var checkedByDb = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlAsync($"""
             UPDATE public."JobApplications" SET "RejectedAt" = now() WHERE "Id" = {row.Application.Id}
             """));
@@ -351,6 +378,25 @@ public sealed class JobApplicationRejectionTests(PostgresFixture database)
         // Only the attempt that observes its own commit publishes; a provider retry is a terminal replay.
         ((RecordingPublishEndpoint)(object)publisher).Published.Count.ShouldBe(ambiguousCommit ? 0 : 1);
         if (ambiguousCommit) retry.Commits.ShouldBe(2);
+    }
+
+    private sealed class CaptureRejectedAt : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<DateTime> Values { get; } = new();
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            foreach (var entry in eventData.Context!.ChangeTracker.Entries<JobApplication>())
+            {
+                if (entry.Property(a => a.RejectedAt).IsModified && entry.Entity.RejectedAt is { } rejectedAt)
+                {
+                    Values.Enqueue(rejectedAt);
+                }
+            }
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 
     private static async Task AssertConflictAsync(HttpResponseMessage response, string code)

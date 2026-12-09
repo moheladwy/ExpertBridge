@@ -1614,6 +1614,7 @@ public sealed class AdminModerationHostTests(PostgresFixture database)
             GRANT UPDATE ("LastModified") ON "Profiles", "Users", "PostMedias", "CommentMedias" TO manual_admin_runtime;
             GRANT UPDATE ("IsResolved", "IsNegative", "LastModified") ON "ModerationReports" TO manual_admin_runtime;
             \set runtime_role {{loginRole}}
+            \set notification_receipts_worker 0
             {{grants}}
             """);
         Assert.True(provision.ExitCode == 0, provision.Stderr);

@@ -1,12 +1,13 @@
 -- Run with psql as an authorized DBA in the content database after the migration.
 -- Supply -v runtime_role=<actual content login>; repeat per API/Admin/Worker login.
 -- Existing content DML, connection and extension provisioning remain operator-managed.
--- Specify -v notification_receipts_worker=1 only for the login used by the notification consumer.
+-- Always supply -v notification_receipts_worker: 1 for the login used by the notification consumer, 0 for every
+-- other login. There is no default, so omitting it cannot silently revoke the Worker's receipt access.
+\set ON_ERROR_STOP on
 \if :{?notification_receipts_worker}
 \else
-    \set notification_receipts_worker 0
+    DO $$ BEGIN RAISE EXCEPTION 'notification_receipts_worker is required: pass -v notification_receipts_worker=1 for the notification Worker login or 0 for any other login'; END $$;
 \endif
-\set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL search_path = pg_catalog;
 

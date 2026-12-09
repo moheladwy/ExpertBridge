@@ -183,6 +183,32 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task StalledHubSendIsBoundedAndTheBrokerPublishStillHappens()
+    {
+        var row = await SeedChatAsync();
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var publisher = ChatPublishEndpoint.Create();
+        await using var api = await StartAsync(publisher, services =>
+            services.AddSingleton<IHubContext<MessagingHub, IMessagingClient>>(new FailingMessagingHubContext(() => never.Task)));
+        using var senderHttp = Client(api.GetTestClient(), row.Hirer);
+        var clock = Stopwatch.StartNew();
+
+        var post = senderHttp.PostAsJsonAsync("/api/messages", new { chatId = row.Chat.Id, content = "Stalled hub" });
+
+        (await Task.WhenAny(post, Task.Delay(TimeSpan.FromSeconds(20)))).ShouldBe(post,
+            "a stalled messaging-hub send must not hold the committed POST");
+        using var sent = await post;
+        clock.Stop();
+        sent.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await sent.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("content").GetString().ShouldBe("Stalled hub");
+        clock.Elapsed.ShouldBeGreaterThan(TimeSpan.FromSeconds(4));
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(15));
+        publisher.Batches.ShouldHaveSingleItem().Notifications.ShouldHaveSingleItem().RecipientId.ShouldBe(row.Worker.Id);
+        await using var db = database.CreateContext();
+        (await db.Messages.CountAsync(m => m.ChatId == row.Chat.Id)).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task StalledBrokerPublishIsCancelledAfterFiveSecondsWithoutFailingTheCommittedSend()
     {
         var row = await SeedChatAsync();
@@ -319,14 +345,22 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
 
         public static async Task<Participant> ConnectAsync(WebApplication api, Profile profile)
         {
-            var messaging = new Recorder(Build(api, MessagingHubPath, profile.Email));
-            var notifications = new Recorder(Build(api, NotificationsHubPath, profile.Email));
-            await messaging.Connection.StartAsync();
-            await notifications.Connection.StartAsync();
-            var participant = new Participant(profile, messaging, notifications);
-            // The handshake completes before OnConnectedAsync joins the profile group, so wait for a group frame.
-            await ControlAsync(api, participant, "ready", untilReceived: true);
-            return participant;
+            var participant = new Participant(profile, new Recorder(Build(api, MessagingHubPath, profile.Email)),
+                new Recorder(Build(api, NotificationsHubPath, profile.Email)));
+            try
+            {
+                await participant.Messaging.Connection.StartAsync();
+                await participant.Notifications.Connection.StartAsync();
+                // The handshake completes before OnConnectedAsync joins the profile group, so wait for a group frame.
+                await ControlAsync(api, participant, "ready", untilReceived: true);
+                return participant;
+            }
+            catch
+            {
+                // Do not leak a partially opened pair of connections when setup fails or times out.
+                await participant.DisposeAsync();
+                throw;
+            }
         }
 
         public static HubConnection Build(WebApplication api, string hub, string? email)
@@ -392,6 +426,12 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
                 if (await Task.WhenAny(both, Task.Delay(50, timeout.Token)) == both)
                 {
                     return;
+                }
+
+                // Task.WhenAny returns the cancelled delay without throwing, so end the loop explicitly.
+                if (timeout.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"The {tag} control frame did not reach both hub connections within 10 seconds.");
                 }
             } while (true);
         }
@@ -510,7 +550,8 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
         }
     }
 
-    private sealed class FailingMessagingHubContext :
+    /// <summary>A messaging backplane that throws by default, or runs <paramref name="receive"/> (e.g. a stall).</summary>
+    private sealed class FailingMessagingHubContext(Func<Task>? receive = null) :
         IHubContext<MessagingHub, IMessagingClient>, IHubClients<IMessagingClient>, IMessagingClient
     {
         IHubClients<IMessagingClient> IHubContext<MessagingHub, IMessagingClient>.Clients => this;
@@ -527,6 +568,7 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
         public IMessagingClient User(string userId) => throw new NotSupportedException();
         public IMessagingClient Users(IReadOnlyList<string> userIds) => throw new NotSupportedException();
 
-        public Task ReceiveMessage(Message message) => throw new InvalidOperationException("Messaging backplane unavailable.");
+        public Task ReceiveMessage(Message message) =>
+            receive?.Invoke() ?? throw new InvalidOperationException("Messaging backplane unavailable.");
     }
 }

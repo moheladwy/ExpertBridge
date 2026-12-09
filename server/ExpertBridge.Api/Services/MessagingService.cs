@@ -116,6 +116,7 @@ public sealed class MessagingService
 {
     /// <summary>Bounds the chat preview broker publish so an outage cannot hold an already-saved send.</summary>
     private static readonly TimeSpan PreviewPublishTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RealtimeSendTimeout = TimeSpan.FromSeconds(5);
 
     private readonly IValidator<CreateMessageRequest> _createMessageValidator;
     private readonly ExpertBridgeDbContext _dbContext;
@@ -167,7 +168,7 @@ public sealed class MessagingService
     ///     - Set IsConfirmationMessage = false (regular message)
     ///     - Save to database
     ///     **3. Post-Save Effects (independent, both awaited):**
-    ///     - Send the full message to the other participant's profile group on the messaging hub
+    ///     - Send the full message to the other participant's profile group on the messaging hub, waiting at most five seconds
     ///     - Publish the bounded inbox preview to the broker, cancelled after five seconds
     ///     - A failure of either effect is logged and does not fail the committed send or stop the other effect
     ///     - Return message response to sender
@@ -283,9 +284,10 @@ public sealed class MessagingService
     private async Task SendRealtimeMessageAsync(string messageId, string receiverId,
         Notifications.Models.Message realtimeMessage)
     {
+        using var timeout = new CancellationTokenSource(RealtimeSendTimeout);
         try
         {
-            await _messageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage);
+            await _messageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage, timeout.Token);
         }
         catch (Exception exception)
         {

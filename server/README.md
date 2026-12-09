@@ -752,8 +752,8 @@ EXPERTBRIDGE_CONTENT_MIGRATOR_CONNECTION="Host=localhost;Port=5432;Database=Expe
 
 Outside Development/Testing, the API, Admin and Worker refuse to start until every content migration is recorded.
 In deployed environments, also apply `ExpertBridge.ContentMigrator/content-runtime-grants.sql` to each runtime login
-after migrating. Pass `-v notification_receipts_worker=1` only for the login used by the notification consumer;
-other logins default to no access to the receipt table. The Admin Identity (`AdminDbContext`) and Worker Quartz
+after migrating. Always pass `-v notification_receipts_worker`: `1` for the login used by the notification consumer,
+`0` for every other login (no receipt-table access). The script fails before changing anything if the flag is omitted. The Admin Identity (`AdminDbContext`) and Worker Quartz
 databases still migrate at startup. See
 `docs/issue-367-deletion-audit-and-restore-plan.md` (Merge and deploy checklist) for the production order.
 

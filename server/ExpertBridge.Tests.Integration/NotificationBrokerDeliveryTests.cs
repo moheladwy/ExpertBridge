@@ -123,28 +123,32 @@ public sealed class NotificationBrokerDeliveryTests(PostgresFixture database)
         await using var rabbit = CreateRabbit();
         await rabbit.StartAsync(ct);
         var all = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid().ToString("N")).ToArray();
-        var active = new ConcurrentDictionary<string, byte>();
-        var twoActive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thirdEnteredEarly = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var probe = new SaveProbe(async (recipient, attempt, token) =>
+        var entered = all.ToDictionary(r => r, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var release = all.ToDictionary(r => r, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var events = new ConcurrentQueue<string>();
+        var gate = new object();
+        var active = 0;
+        var maxActive = 0;
+        var probe = new SaveProbe(async (recipient, _, token) =>
         {
-            active.TryAdd(recipient, 0);
-            if (active.Count == 2)
+            lock (gate)
             {
-                twoActive.TrySetResult();
+                active++;
+                maxActive = Math.Max(maxActive, active);
+                events.Enqueue($"enter:{recipient}");
             }
-            if (active.Count > 2)
-            {
-                thirdEnteredEarly.TrySetResult();
-            }
+            entered[recipient].TrySetResult();
             try
             {
-                await release.Task.WaitAsync(token);
+                await release[recipient].Task.WaitAsync(token);
             }
             finally
             {
-                active.TryRemove(recipient, out _);
+                lock (gate)
+                {
+                    active--;
+                    events.Enqueue($"exit:{recipient}");
+                }
             }
         });
         var hub = new RecordingHub();
@@ -152,20 +156,38 @@ public sealed class NotificationBrokerDeliveryTests(PostgresFixture database)
         var publisher = bus.Services.GetRequiredService<IBus>();
         try
         {
+            // The effective limit on the real endpoint, read from MassTransit's own probe of the running bus.
+            using (var probed = JsonSerializer.SerializeToDocument(publisher.GetProbeResult(ct).Results))
+            {
+                var endpoint = probed.RootElement.GetProperty("bus").GetProperty("host").GetProperty("receiveEndpoint")
+                    .EnumerateArray().Single(e => e.GetProperty("name").GetString() == QueueName);
+                endpoint.GetProperty("receiveTransport").GetProperty("concurrentMessageLimit").GetInt32().ShouldBe(2);
+            }
+
             await PublishAsync(publisher, [Item(all[0])], ct);
             await PublishAsync(publisher, [Item(all[1])], ct);
-            await twoActive.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            await Task.WhenAll(entered[all[0]].Task, entered[all[1]].Task).WaitAsync(TimeSpan.FromSeconds(15), ct);
             await PublishAsync(publisher, [Item(all[2])], ct);
-            // Negative observation while two real save invocations are proven to be blocked at the barrier.
-            (await Task.WhenAny(thirdEnteredEarly.Task, Task.Delay(400, ct))).ShouldNotBe(thirdEnteredEarly.Task);
-            active.Keys.ShouldBe(all[..2], ignoreOrder: true);
+            var firstHeld = events.TryPeek(out var first) ? first["enter:".Length..] : throw new InvalidOperationException();
+
+            // Releasing exactly one held delivery is what admits the third; the other stays held throughout.
+            release[firstHeld].TrySetResult();
+            await entered[all[2]].Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            var log = events.ToArray();
+            Array.IndexOf(log, $"enter:{all[2]}").ShouldBeGreaterThan(Array.IndexOf(log, $"exit:{firstHeld}"),
+                "the third delivery must start only after one of the two held deliveries finished");
+            maxActive.ShouldBe(2);
         }
         finally
         {
-            release.TrySetResult();
+            foreach (var gateToRelease in release.Values)
+            {
+                gateToRelease.TrySetResult();
+            }
         }
         await WaitUntilAsync(() => hub.Attempts.Count == 3, ct);
         hub.Attempts.Select(a => a.Group).ShouldBe(all, ignoreOrder: true);
+        maxActive.ShouldBe(2);
         await using var persisted = database.CreateContext();
         (await persisted.Notifications.CountAsync(n => all.Contains(n.RecipientId), ct)).ShouldBe(3);
     }

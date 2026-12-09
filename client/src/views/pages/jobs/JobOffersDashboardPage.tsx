@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader } from "@/views/components/ui/card";
 import {
 	Tabs,
@@ -57,22 +57,30 @@ const EmptyState = ({ type }: { type: "sent" | "received" }) => (
 	</div>
 );
 
-const JobOffersDashboardPage = () => {
-	const [activeTab, setActiveTab] = useState("sent");
+type OffersTab = "sent" | "received";
 
+const JobOffersDashboardPage = () => {
+	// Notices for the worker deep-link to ?tab=received; the URL is the source of truth for the open tab.
+	const [searchParams, setSearchParams] = useSearchParams();
+	const activeTab: OffersTab = searchParams.get("tab") === "received" ? "received" : "sent";
+	const setActiveTab = (tab: string) => {
+		setSearchParams({ tab: tab === "received" ? "received" : "sent" }, { replace: true });
+	};
+
+	// Revalidate on entry: an offer withdrawn since the last visit must not stay actionable from the cache.
 	const {
 		data: sentOffers = [],
 		isLoading: sentLoading,
 		error: sentError,
 		refetch: refetchMyOffers,
-	} = useGetMyJobOffersQuery(undefined);
+	} = useGetMyJobOffersQuery(undefined, { refetchOnMountOrArgChange: true });
 
 	const {
 		data: receivedOffers = [],
 		isLoading: receivedLoading,
 		error: receivedError,
 		refetch: refetchReceivedOffers,
-	} = useGetReceivedJobOffersQuery(undefined);
+	} = useGetReceivedJobOffersQuery(undefined, { refetchOnMountOrArgChange: true });
 
 	useRefetchOnLogin(refetchReceivedOffers);
 	useRefetchOnLogin(refetchMyOffers);

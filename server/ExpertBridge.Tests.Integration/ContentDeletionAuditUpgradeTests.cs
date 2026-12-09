@@ -128,7 +128,7 @@ public sealed class ContentDeletionAuditUpgradeTests
         var path = Path.Combine(AppContext.BaseDirectory, "content-runtime-grants.sql");
         Assert.True(File.Exists(path), "The explicit runtime-grants artifact is missing.");
         var script = await File.ReadAllTextAsync(path);
-        var grants = await container.ExecScriptAsync($"\\set runtime_role content_runtime\n{script}");
+        var grants = await container.ExecScriptAsync($"\\set runtime_role content_runtime\n\\set notification_receipts_worker 0\n{script}");
         Assert.True(grants.ExitCode == 0, grants.Stderr);
     }
 
@@ -140,6 +140,7 @@ public sealed class ContentDeletionAuditUpgradeTests
             CREATE ROLE unsafe_runtime LOGIN NOINHERIT;
             GRANT content_migrator TO unsafe_runtime;
             \set runtime_role unsafe_runtime
+            \set notification_receipts_worker 0
             {script}
             """);
         Assert.NotEqual(0, grants.ExitCode);

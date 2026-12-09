@@ -881,6 +881,43 @@ public sealed class CreateJobOfferRequestValidatorTests
         result.ShouldNotHaveAnyValidationErrors();
     }
 
+    [Theory]
+    [InlineData("12345.675")]
+    [InlineData("0.001")]
+    public async Task Should_Fail_When_Budget_Has_Fractional_Cents(string budget)
+    {
+        // Jobs store the agreed amount as numeric(18,2); a third decimal place would be silently rounded.
+        var request = new CreateJobOfferRequest
+        {
+            Title = "Developer",
+            Description = "Description",
+            Area = "550e8400-e29b-41d4-a716-446655440000",
+            Budget = decimal.Parse(budget, System.Globalization.CultureInfo.InvariantCulture),
+            WorkerId = "660e8400-e29b-41d4-a716-446655440001"
+        };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        result.ShouldHaveValidationErrorFor(x => x.Budget);
+    }
+
+    [Fact]
+    public async Task Should_Pass_With_Trailing_Zero_Decimal_Places()
+    {
+        var request = new CreateJobOfferRequest
+        {
+            Title = "Developer",
+            Description = "Description",
+            Area = "550e8400-e29b-41d4-a716-446655440000",
+            Budget = 12345.6700m,
+            WorkerId = "660e8400-e29b-41d4-a716-446655440001"
+        };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        result.ShouldNotHaveAnyValidationErrors();
+    }
+
     [Fact]
     public async Task Should_Pass_With_HTML_Entities_In_Description()
     {

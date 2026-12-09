@@ -40,7 +40,7 @@ public sealed partial class JobService
                 offer.IsDeleted = true;
                 offer.DeletedAt = DateTime.UtcNow;
                 var pendingNotice = offer.IsDeclined ? null : AddLifecycleNotice(db, hirer.Id, offer.WorkerId,
-                    $"{offer.Author.FirstName} withdrew the offer for: {offer.Title}", "/offers");
+                    $"{offer.Author.FirstName} withdrew the offer for: {offer.Title}", "/offers?tab=received");
                 await db.SaveChangesAsync(ct);
                 return pendingNotice;
             }, ct);
@@ -144,11 +144,16 @@ public sealed partial class JobService
         "A matching legacy job already exists. Contact support to reconcile the offer before retrying.");
 
     // Older versions created the job before the separate offer-status request, without a source link.
-    private static Task<bool> HasUnlinkedOfferContractAsync(ExpertBridgeDbContext db, JobOffer offer, CancellationToken ct) =>
-        db.Jobs.IgnoreQueryFilters().AnyAsync(j =>
+    private static Task<bool> HasUnlinkedOfferContractAsync(ExpertBridgeDbContext db, JobOffer offer, CancellationToken ct)
+    {
+        // Offer budgets are unconstrained numeric, but a job stores numeric(18,2), which PostgreSQL rounds half away
+        // from zero; compare against the amount the legacy job would actually have stored.
+        var storedCost = decimal.Round(offer.Budget, 2, MidpointRounding.AwayFromZero);
+        return db.Jobs.IgnoreQueryFilters().AnyAsync(j =>
             j.JobPostingId == null && j.AuthorId == offer.AuthorId && j.WorkerId == offer.WorkerId
             && j.Title == offer.Title && j.Description == offer.Description && j.Area == offer.Area
-            && j.ActualCost == offer.Budget && j.StartedAt != null && j.CreatedAt >= offer.CreatedAt
+            && j.ActualCost == storedCost && j.StartedAt != null && j.CreatedAt >= offer.CreatedAt
             && !db.JobOffers.IgnoreQueryFilters().Any(source => source.JobId == j.Id)
             && !db.JobApplications.IgnoreQueryFilters().Any(source => source.JobId == j.Id), ct);
+    }
 }

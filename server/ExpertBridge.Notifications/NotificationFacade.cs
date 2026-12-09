@@ -366,7 +366,8 @@ public sealed class NotificationFacade
             Message = NotificationPreview.Format(
                 $"{offer.Author.FirstName} wants to hire you: {offer.Title}",
                 $" ({offer.Budget.ToString("C2", CultureInfo.GetCultureInfo("en-US"))})"),
-            ActionUrl = "/offers",
+            // The worker receives offers; the bare /offers route opens the hirer's Sent tab.
+            ActionUrl = "/offers?tab=received",
             IconUrl = offer.Author.ProfilePictureUrl,
             IconActionUrl = $"/profile/{offer.AuthorId}",
             SenderId = offer.AuthorId
