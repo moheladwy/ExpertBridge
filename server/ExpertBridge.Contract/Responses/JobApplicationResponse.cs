@@ -3,6 +3,14 @@
 
 namespace ExpertBridge.Contract.Responses;
 
+/// <summary>Lifecycle state derived from the application's terminal markers.</summary>
+public enum JobApplicationStatus
+{
+    Pending,
+    Rejected,
+    Hired
+}
+
 /// <summary>
 ///     Represents the response DTO for job application information.
 /// </summary>
@@ -39,6 +47,9 @@ public sealed class JobApplicationResponse
 
     /// <summary>Gets or sets the job ID when this application has been accepted.</summary>
     public string? JobId { get; set; }
+
+    /// <summary>The current application state.</summary>
+    public JobApplicationStatus Status { get; set; }
 
     /// <summary>
     ///     Gets or sets the date and time when the application was submitted.

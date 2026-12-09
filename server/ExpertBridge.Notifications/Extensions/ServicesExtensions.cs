@@ -25,38 +25,8 @@ public static class ServicesExtensions
         return builder;
     }
 
-    /// <summary>
-    ///     Registers all notification-related services including SignalR, background workers, facades, and the notification
-    ///     channel pipeline.
-    /// </summary>
-    /// <param name="builder">The host application builder to configure services on.</param>
-    /// <returns>The updated host application builder with notification services registered.</returns>
-    /// <remarks>
-    ///     This extension method configures a complete notification infrastructure with the following components:
-    ///     **Infrastructure:**
-    ///     - SignalR: Enables real-time WebSocket communication for push notifications to connected clients
-    ///     **Background Services:**
-    ///     - NotificationSendingPipelineHandlerWorker: Hosted service that processes queued notifications, persists to
-    ///     database, and broadcasts via SignalR
-    ///     **Services:**
-    ///     - NotificationFacade: Scoped service providing high-level API for creating notifications from domain events
-    ///     **IPC (Inter-Process Communication):**
-    ///     - Unbounded Channel&lt;SendNotificationsRequestMessage&gt;: Thread-safe queue connecting facade to background
-    ///     worker
-    ///     - Registered as singleton for shared access across scopes
-    ///     - Unbounded to prevent blocking during notification creation
-    ///     - Provides backpressure handling and reliable message delivery
-    ///     **Architecture Benefits:**
-    ///     - Decouples notification creation from delivery (non-blocking API operations)
-    ///     - Enables reliable delivery with retry and error handling
-    ///     - Scales independently (background worker can be optimized separately)
-    ///     - Maintains transaction isolation (notifications don't block main database operations)
-    ///     Typical usage in Program.cs:
-    ///     <code>
-    /// builder.Services.AddNotifications();
-    /// app.MapHub&lt;NotificationsHub&gt;("/api/notificationsHub");
-    /// </code>
-    /// </remarks>
+    /// <summary>Registers SignalR, the optional Redis backplane, and scoped notification services.</summary>
+    /// <remarks>The broker registration is separate; the worker consumes the batches published by the facade.</remarks>
     public static TBuilder AddNotifications<TBuilder>(this TBuilder builder)
         where TBuilder : IHostApplicationBuilder
     {
@@ -73,7 +43,6 @@ public static class ServicesExtensions
         // Services
         builder.Services.AddScoped<NotificationFacade>();
         builder.Services.AddScoped<RecipientRealtimePublisher>();
-        builder.Services.AddScoped<LegacyMessageRealtimePublisher>();
 
         return builder;
     }

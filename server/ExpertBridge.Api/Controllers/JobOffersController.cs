@@ -52,17 +52,17 @@ public sealed class JobOffersController : ControllerBase
     }
 
     [HttpDelete("offers/{offerId}")]
-    public async Task<IActionResult> WithdrawOffer([FromRoute] string offerId)
+    public async Task<IActionResult> WithdrawOffer([FromRoute] string offerId, CancellationToken ct)
     {
         var user = await _userService.GetCurrentUserProfileOrThrowAsync();
-        await _jobService.WithdrawOfferAsync(user, offerId);
+        await _jobService.WithdrawOfferAsync(user, offerId, ct);
         return NoContent();
     }
 
     [HttpPatch("offers/{offerId}/accept")]
-    public async Task<JobResponse> AcceptOffer([FromRoute] string offerId)
+    public async Task<JobResponse> AcceptOffer([FromRoute] string offerId, CancellationToken ct)
     {
         var user = await _userService.GetCurrentUserProfileOrThrowAsync();
-        return await _jobService.AcceptOfferAsync(user, offerId);
+        return await _jobService.AcceptOfferAsync(user, offerId, ct);
     }
 }

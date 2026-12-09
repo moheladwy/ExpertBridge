@@ -42,6 +42,8 @@ public class JobEntityConfiguration : IEntityTypeConfiguration<Job>
         builder.Property(x => x.EndedAt)
             .IsRequired(false);
 
+        builder.Property(j => j.IsDeleted).IsConcurrencyToken();
+
         builder.Property(j => j.Status)
             .IsRequired()
             .IsConcurrencyToken()

@@ -90,6 +90,8 @@ export interface ApplyToJobPostingRequest {
 	offeredCost: number;
 }
 
+export type JobApplicationStatus = "Pending" | "Rejected" | "Hired";
+
 export interface JobApplicationResponse {
 	id: string;
 	jobPostingId: string;
@@ -97,6 +99,8 @@ export interface JobApplicationResponse {
 	coverLetter?: string;
 	offeredCost: number;
 	appliedAt: string;
+	jobId?: string | null;
+	status?: JobApplicationStatus;
 	applicant?: JobApplicant;
 }
 

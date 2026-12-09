@@ -8,9 +8,8 @@ using Microsoft.AspNetCore.SignalR;
 namespace ExpertBridge.Notifications;
 
 /// <summary>
-///     Defines the client-side contract for receiving real-time notifications and messages via SignalR.
-///     Implemented by JavaScript/TypeScript clients to handle incoming notifications and chat messages pushed from the
-///     server.
+///     Defines the client-side contract for receiving real-time inbox notifications via SignalR.
+///     Chat messages are delivered only by <see cref="Messaging.IMessagingClient.ReceiveMessage" /> on the messaging hub.
 /// </summary>
 public interface INotificationClient
 {
@@ -20,19 +19,11 @@ public interface INotificationClient
     /// <param name="notification">The notification response containing message, action URL, and metadata.</param>
     /// <returns>A task representing the asynchronous client-side notification handling.</returns>
     Task ReceiveNotification(NotificationResponse notification);
-
-    /// <summary>
-    ///     Client-side method invoked by the server to deliver a real-time chat message.
-    /// </summary>
-    /// <param name="message">The message containing sender, content, and chat context information.</param>
-    /// <returns>A task representing the asynchronous client-side message handling.</returns>
-    Task ReceiveMessage(Message message);
 }
 
 /// <summary>
-///     SignalR hub for bidirectional real-time communication between server and clients for notifications and chat
-///     messages.
-///     Provides WebSocket-based push delivery of notifications and chat messages to connected users.
+///     SignalR hub for real-time delivery of inbox notifications to their recipients.
+///     Chat messages use the separate messaging hub at /api/messagingHub.
 /// </summary>
 /// <remarks>
 ///     This hub implements the strongly-typed Hub&lt;INotificationClient&gt; pattern, ensuring type-safe client method
@@ -40,11 +31,10 @@ public interface INotificationClient
 ///     **Connection Flow:**
 ///     1. Client establishes WebSocket connection to /api/notificationsHub endpoint
 ///     2. Hub assigns unique connection ID to each client
-///     3. Server sends notifications and chat messages to the authenticated recipient's profile group
+///     3. Server sends notifications to the authenticated recipient's profile group
 ///     4. Client can retrieve connection ID for diagnostics
 ///     **Use Cases:**
-///     - Real-time notification delivery (comments, votes, job applications, offers)
-///     - Live chat message delivery between users
+///     - Real-time notification delivery (comments, votes, job applications, offers, chat previews)
 ///     - Connection management for presence tracking
 ///     **Security:**
 ///     Requires SignalRClients CORS policy configured in Extensions project.

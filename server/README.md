@@ -20,7 +20,7 @@ The solution follows Clean Architecture principles with Domain-Driven Design (DD
 -   **Orchestration**: .NET Aspire AppHost manages API, Admin, Worker, and infrastructure dependencies (RabbitMQ, Redis, Seq, Ollama)
 -   **Persistence**: PostgreSQL with pgvector extension for vector embeddings; EF Core 10.0 with retry policies, soft-delete interceptors, and global query filters
 -   **Messaging**: MassTransit over RabbitMQ for event-driven async pipelines and background processing
--   **Real-time**: SignalR hub for live notifications and messaging
+-   **Real-time**: SignalR hubs for live notifications and chat messages
 -   **Caching**: FusionCache with hybrid (memory + Redis distributed) caching strategy
 -   **Observability**: OpenTelemetry (traces, metrics, logs) with Prometheus exporter, OTLP support, and Serilog with Seq sink
 -   **Authentication**: Firebase Admin SDK for JWT token validation
@@ -400,8 +400,8 @@ ExpertBridge.sln
 
 ### Real-Time Communication
 
--   **SignalR**: WebSocket-based real-time notifications
--   Hub endpoint: `/api/notificationsHub`
+-   **SignalR**: WebSocket-based real-time notifications and chat
+-   Hub endpoints: `/api/notificationsHub` (`ReceiveNotification` only) and `/api/messagingHub` (`ReceiveMessage`)
 
 ### Validation & Data Generation
 
@@ -728,7 +728,7 @@ Groq__Model=openai/gpt-oss-120b
 -   Aspire Dashboard: `http://localhost:7000`
 -   API: Port assigned by Aspire (check dashboard)
 -   Admin: Port assigned by Aspire (check dashboard)
--   SignalR Hub: `/api/notificationsHub`
+-   SignalR Hubs: `/api/notificationsHub`, `/api/messagingHub`
 
 **After starting with Docker Compose:**
 
@@ -752,7 +752,9 @@ EXPERTBRIDGE_CONTENT_MIGRATOR_CONNECTION="Host=localhost;Port=5432;Database=Expe
 
 Outside Development/Testing, the API, Admin and Worker refuse to start until every content migration is recorded.
 In deployed environments, also apply `ExpertBridge.ContentMigrator/content-runtime-grants.sql` to each runtime login
-after migrating. The Admin Identity (`AdminDbContext`) and Worker Quartz databases still migrate at startup. See
+after migrating. Pass `-v notification_receipts_worker=1` only for the login used by the notification consumer;
+other logins default to no access to the receipt table. The Admin Identity (`AdminDbContext`) and Worker Quartz
+databases still migrate at startup. See
 `docs/issue-367-deletion-audit-and-restore-plan.md` (Merge and deploy checklist) for the production order.
 
 ### Manual Migration Commands

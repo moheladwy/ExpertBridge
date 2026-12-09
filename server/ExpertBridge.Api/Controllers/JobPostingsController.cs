@@ -316,6 +316,7 @@ public sealed class JobPostingsController : ControllerBase
     /// <param name="jobPostingId">The unique identifier of the job posting for which to retrieve applications.</param>
     /// <returns>A task that resolves to a list of job application responses for the given job posting.</returns>
     [HttpGet("{jobPostingId}/applications")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<List<JobApplicationResponse>> GetJobApplications([FromRoute] string jobPostingId)
     {
         var userProfile = await _userService.GetCurrentUserProfileOrThrowAsync();

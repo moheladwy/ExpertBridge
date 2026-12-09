@@ -8,7 +8,7 @@ namespace ExpertBridge.Notifications.Models;
 /// </summary>
 /// <remarks>
 ///     This DTO is designed specifically for SignalR communication through the
-///     <see cref="INotificationClient.ReceiveMessage" /> method.
+///     <see cref="Messaging.IMessagingClient.ReceiveMessage" /> method.
 ///     It carries essential message data from server to client without coupling to persistence models.
 ///     **Key Properties:**
 ///     - SenderId: Profile ID of the message sender

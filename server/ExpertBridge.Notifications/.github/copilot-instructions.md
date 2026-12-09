@@ -44,15 +44,16 @@ namespace ExpertBridge.Notifications;
 
 /// <summary>
 ///     Strongly-typed client interface defining methods that can be called on connected clients.
+///     The notifications hub carries inbox notices only; chat uses IMessagingClient.ReceiveMessage on
+///     the separate messaging hub (Messaging/MessagingHub.cs).
 /// </summary>
 public interface INotificationClient
 {
     Task ReceiveNotification(NotificationResponse notification);
-    Task ReceiveMessage(Message message);
 }
 
 /// <summary>
-///     SignalR hub for real-time notifications and messaging.
+///     SignalR hub for real-time inbox notifications.
 /// </summary>
 public class NotificationsHub : Hub<INotificationClient>
 {
@@ -95,6 +96,7 @@ var app = builder.Build();
 app.UseCors(CorsPolicyNames.SignalRClients);
 
 app.MapHub<NotificationsHub>("/api/notificationsHub");
+app.MapHub<MessagingHub>("/api/messagingHub");
 
 app.Run();
 ```
@@ -396,25 +398,32 @@ public static class NotificationExtensions
 ```typescript
 import * as signalR from "@microsoft/signalr";
 
+// Both hubs require an authenticated connection.
 const connection = new signalR.HubConnectionBuilder()
-    .withUrl("http://localhost:5000/api/notificationsHub")
+    .withUrl("http://localhost:5000/api/notificationsHub", { accessTokenFactory: getToken })
     .withAutomaticReconnect()
     .build();
 
-// Listen for notifications
+// The notifications hub sends only inbox notices (including chat previews).
 connection.on("ReceiveNotification", (notification) => {
     console.log("New notification:", notification);
     // Update UI with notification
 });
 
-// Listen for messages
-connection.on("ReceiveMessage", (message) => {
+// Chat messages arrive only on the separate messaging hub.
+const messaging = new signalR.HubConnectionBuilder()
+    .withUrl("http://localhost:5000/api/messagingHub", { accessTokenFactory: getToken })
+    .withAutomaticReconnect()
+    .build();
+
+messaging.on("ReceiveMessage", (message) => {
     console.log("New message:", message);
     // Update UI with message
 });
 
-// Start connection
+// Start connections
 await connection.start();
+await messaging.start();
 
 // Get connection ID (if needed)
 const connectionId = await connection.invoke("GetConnectionId");

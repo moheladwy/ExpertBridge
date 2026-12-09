@@ -3,31 +3,7 @@
 
 namespace ExpertBridge.Contract.Messages;
 
-/// <summary>
-///     Represents a batch request containing one or more notifications to be processed by the notification pipeline.
-///     This is the top-level message type queued in the Channel&lt;SendNotificationsRequestMessage&gt; for IPC.
-/// </summary>
-/// <remarks>
-///     This container enables batching multiple notifications into a single channel message for improved efficiency.
-///     The background worker processes all notifications in a batch together, reducing overhead from separate
-///     transactions.
-///     **Architecture Flow:**
-///     1. NotificationFacade creates one or more SendNotificationMessage instances
-///     2. Facade wraps them in SendNotificationsRequestMessage
-///     3. Facade writes container to Channel (single Write operation)
-///     4. NotificationSendingPipelineHandlerWorker reads container from Channel
-///     5. Worker persists all notifications in batch (single database transaction)
-///     6. Worker broadcasts all notifications via SignalR (parallel operations)
-///     **Batching Benefits:**
-///     - Reduces channel overhead (one Write/Read for multiple notifications)
-///     - Enables atomic database persistence (all notifications in single transaction)
-///     - Improves throughput for high-notification scenarios (e.g., popular post with many commenters)
-///     - Simplifies error handling (batch succeeds or fails together)
-///     **Typical Batch Sizes:**
-///     - Single notification: Most common case (one user action triggers one notification)
-///     - Multiple notifications: Bulk operations like moderation actions affecting multiple users
-///     This is an internal IPC model used exclusively for Channel-based communication between facade and worker.
-/// </remarks>
+/// <summary>An ordered batch of notification items published through MassTransit. An empty batch is a valid no-op.</summary>
 public sealed class SendNotificationsRequestMessage
 {
     /// <summary>

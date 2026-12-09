@@ -5,7 +5,6 @@ using System.Reflection;
 using ExpertBridge.Notifications;
 using ExpertBridge.Notifications.Models;
 using Microsoft.AspNetCore.SignalR;
-using RealtimeMessage = ExpertBridge.Notifications.Models.Message;
 using RealtimeNotificationResponse = ExpertBridge.Notifications.Models.NotificationResponse;
 
 namespace ExpertBridge.Tests.Unit.Notifications;
@@ -29,41 +28,6 @@ public sealed class RecipientRealtimePublisherTests
         hubClientsProxy.GroupName.ShouldBe("recipient-profile");
         hubClientsProxy.BroadcastRequested.ShouldBeFalse();
         clientProxy.Notification.ShouldBe(notification);
-    }
-
-    [Fact]
-    public async Task SendMessageAsync_UsesOnlyTheReceiverProfileGroup()
-    {
-        var (publisher, hubClientsProxy, clientProxy) = CreateLegacyMessagePublisher();
-        var message = new RealtimeMessage
-        {
-            SenderId = "sender-profile",
-            ReceiverId = "recipient-profile",
-            ChatId = "chat-1",
-            Content = "Synthetic private message",
-            CreatedAt = DateTime.UtcNow
-        };
-
-        await publisher.SendMessageAsync("recipient-profile", message);
-
-        hubClientsProxy.GroupName.ShouldBe("recipient-profile");
-        hubClientsProxy.BroadcastRequested.ShouldBeFalse();
-        clientProxy.Message.ShouldBe(message);
-    }
-
-    private static (LegacyMessageRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)
-        CreateLegacyMessagePublisher()
-    {
-        var client = DispatchProxy.Create<INotificationClient, NotificationClientProxy>();
-        var clientProxy = (NotificationClientProxy)(object)client;
-        var clients = DispatchProxy.Create<IHubClients<INotificationClient>, HubClientsProxy>();
-        var hubClientsProxy = (HubClientsProxy)(object)clients;
-        hubClientsProxy.Client = client;
-        var hubContext = DispatchProxy.Create<
-            IHubContext<NotificationsHub, INotificationClient>, HubContextProxy>();
-        ((HubContextProxy)(object)hubContext).Clients = clients;
-
-        return (new LegacyMessageRealtimePublisher(hubContext), hubClientsProxy, clientProxy);
     }
 
     private static (RecipientRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)
@@ -117,19 +81,12 @@ public class HubClientsProxy : DispatchProxy
 public class NotificationClientProxy : DispatchProxy
 {
     public RealtimeNotificationResponse? Notification { get; private set; }
-    public RealtimeMessage? Message { get; private set; }
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         if (targetMethod?.Name == nameof(INotificationClient.ReceiveNotification))
         {
             Notification = (RealtimeNotificationResponse)args![0]!;
-            return Task.CompletedTask;
-        }
-
-        if (targetMethod?.Name == nameof(INotificationClient.ReceiveMessage))
-        {
-            Message = (RealtimeMessage)args![0]!;
             return Task.CompletedTask;
         }
 

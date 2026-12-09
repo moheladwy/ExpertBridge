@@ -36,7 +36,7 @@ public class NotificationEntityConfiguration : IEntityTypeConfiguration<Notifica
             .HasMaxLength(2000);
 
         builder.Property(n => n.IconUrl)
-            .HasMaxLength(2000);
+            .HasMaxLength(Notification.MaxIconUrlLength);
 
         builder.Property(n => n.IconActionUrl)
             .HasMaxLength(2000);

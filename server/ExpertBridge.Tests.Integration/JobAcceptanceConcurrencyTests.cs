@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using System.Reflection;
 using ExpertBridge.Api.Services;
 using ExpertBridge.Contract.Responses;
@@ -209,8 +210,15 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
         var job = await verify.Jobs.SingleAsync(j => j.Id == accepted.Id);
         job.Status.ShouldBe(JobStatusEnum.PendingClientApproval);
         job.Title.ShouldBe(title);
-        var notice = await verify.Notifications.SingleAsync(n => n.RecipientId == fixture.HirerId
-            && n.ActionUrl == $"/my-jobs/{job.Id}");
+        var notices = await verify.Notifications.Where(n => n.RecipientId == fixture.HirerId
+            && n.ActionUrl == $"/my-jobs/{job.Id}").ToListAsync();
+        var start = Assert.Single(notices, n => n.Message.Contains("started your job:", StringComparison.Ordinal));
+        start.SenderId.ShouldBe(fixture.Worker.Id);
+        start.IsRead.ShouldBeFalse();
+        start.Message.Length.ShouldBeLessThanOrEqualTo(Notification.MaxMessageLength);
+        start.Message.ShouldEndWith("…");
+        var notice = Assert.Single(notices, n => n.Message.Contains("submitted your job for approval", StringComparison.Ordinal));
+        notices.Count.ShouldBe(2);
         notice.IsRead.ShouldBeFalse();
         notice.Message.ShouldContain("submitted your job for approval");
         notice.Message.Length.ShouldBeLessThanOrEqualTo(Notification.MaxMessageLength);
@@ -287,46 +295,60 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
     }
 
     [Theory]
-    [InlineData(false, JobStatusEnum.InProgress)]
-    [InlineData(true, JobStatusEnum.Completed)]
-    public async Task UpdateJobLifecycleStatusAsync_ResolvesStaleStartWithoutRegressingJob(
-        bool completeBeforeStaleWrite, JobStatusEnum expectedStatus)
+    [InlineData(JobStatusEnum.InProgress)]
+    [InlineData(JobStatusEnum.PendingClientApproval)]
+    [InlineData(JobStatusEnum.Completed)]
+    public async Task UpdateJobLifecycleStatusAsync_ResolvesStaleStartWithoutRegressingJob(JobStatusEnum expectedStatus)
     {
         var fixture = await SeedOfferAsync(database);
         var job = await AcceptOfferAsync(database, fixture.Worker, fixture.OfferId);
         await using var winnerDb = database.CreateContext();
-        var winner = CreateService(winnerDb);
+        var hub = new NotificationConsumerTestSupport.RecordingHub();
+        var realtime = new RecipientRealtimePublisher(hub);
+        var winner = CreateService(winnerDb, realtime);
         var start = new UpdateJobStatusRequest { Status = "InProgress" };
+        JobResponse? winnerResult = null;
 
         await using var staleDb = CreateContextWithSaveAction(async () =>
         {
-            await winner.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id, start);
-            if (completeBeforeStaleWrite)
+            winnerResult = await winner.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id, start);
+            if (expectedStatus != JobStatusEnum.InProgress)
             {
                 await winner.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id,
                     new UpdateJobStatusRequest { Status = "PendingClientApproval" });
-                var hirer = await winnerDb.Profiles.SingleAsync(p => p.Id == fixture.HirerId);
-                await winner.UpdateJobLifecycleStatusAsync(hirer, job.Id,
-                    new UpdateJobStatusRequest { Status = "Completed" });
+                if (expectedStatus == JobStatusEnum.Completed)
+                {
+                    var hirer = await winnerDb.Profiles.SingleAsync(p => p.Id == fixture.HirerId);
+                    await winner.UpdateJobLifecycleStatusAsync(hirer, job.Id,
+                        new UpdateJobStatusRequest { Status = "Completed" });
+                }
             }
         });
 
-        var stale = CreateService(staleDb);
-        var error = await Record.ExceptionAsync(() => stale.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id, start));
+        var stale = CreateService(staleDb, realtime);
+        JobResponse? loserResult = null;
+        var error = await Record.ExceptionAsync(async () =>
+            loserResult = await stale.UpdateJobLifecycleStatusAsync(fixture.Worker, job.Id, start));
 
         await using var verify = database.CreateContext();
         var persisted = await verify.Jobs.SingleAsync(j => j.Id == job.Id);
         persisted.Status.ShouldBe(expectedStatus);
-        persisted.IsCompleted.ShouldBe(completeBeforeStaleWrite);
+        persisted.IsCompleted.ShouldBe(expectedStatus == JobStatusEnum.Completed);
         persisted.IsPaid.ShouldBeFalse();
-        if (completeBeforeStaleWrite)
+        if (expectedStatus != JobStatusEnum.InProgress)
         {
             error.ShouldBeOfType<BadHttpRequestException>();
         }
         else
         {
             error.ShouldBeNull();
+            loserResult!.StartedAt.ShouldBe(winnerResult!.StartedAt);
         }
+        var notices = await verify.Notifications.Where(n => n.RecipientId == fixture.HirerId).ToListAsync();
+        var startNotice = Assert.Single(notices, n => n.Message.Contains("started your job:", StringComparison.Ordinal));
+        notices.Count.ShouldBe(expectedStatus == JobStatusEnum.InProgress ? 1 : 2);
+        var sent = Assert.Single(hub.Attempts, n => n.Notice.Id == startNotice.Id);
+        sent.Group.ShouldBe(fixture.HirerId);
     }
 
     private ExpertBridgeDbContext CreateContextWithSaveAction(Func<Task> action)
@@ -421,11 +443,11 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
         return new ExpertBridgeDbContext(options);
     }
 
-    private static JobService CreateService(ExpertBridgeDbContext db)
+    private static JobService CreateService(ExpertBridgeDbContext db, RecipientRealtimePublisher? realtime = null)
     {
         var publisher = DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>();
-        return new JobService(db, new NotificationFacade(publisher), NullLogger<JobService>.Instance,
-            new InlineValidator<CreateJobOfferRequest>(), new InlineValidator<UpdateJobStatusRequest>());
+        return new JobService(db, new TestContextFactory(db), new NotificationFacade(publisher), NullLogger<JobService>.Instance,
+            new InlineValidator<CreateJobOfferRequest>(), new InlineValidator<UpdateJobStatusRequest>(), realtime);
     }
 
     private static (Profile Profile, User User) CreateProfile(string id)
@@ -465,5 +487,13 @@ public sealed class JobAcceptanceConcurrencyTests(PostgresFixture database)
             targetMethod?.Name == "Publish"
                 ? Task.CompletedTask
                 : throw new NotSupportedException($"Unexpected publish endpoint call: {targetMethod?.Name}");
+    }
+
+    private sealed class TestContextFactory(ExpertBridgeDbContext context) : IDbContextFactory<ExpertBridgeDbContext>
+    {
+        private readonly DbContextOptions<ExpertBridgeDbContext> _options =
+            (DbContextOptions<ExpertBridgeDbContext>)context.GetService<IDbContextOptions>();
+
+        public ExpertBridgeDbContext CreateDbContext() => new(_options);
     }
 }

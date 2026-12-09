@@ -48,7 +48,16 @@ export const jobsApiSlice = apiSlice.injectEndpoints({
 
 		acceptApplication: builder.mutation<JobResponse, string>({
 			query: (applicationId) => ({ url: `/jobs/applications/${applicationId}/accept`, method: "PATCH" }),
+			extraOptions: { maxRetries: 0 },
 			invalidatesTags: [{ type: "Job", id: "LIST" }, "JobPosting"],
+		}),
+		rejectApplication: builder.mutation<void, { applicationId: string; jobPostingId: string }>({
+			query: ({ applicationId }) => ({ url: `/jobs/applications/${applicationId}/reject`, method: "PATCH" }),
+			extraOptions: { maxRetries: 0 },
+			invalidatesTags: (_result, error, { jobPostingId }) =>
+				!error || error.status === 409 || error.status === 404
+					? [{ type: "JobApplicationList", id: jobPostingId }]
+					: [],
 		}),
 	}),
 });
@@ -58,4 +67,5 @@ export const {
 	useGetJobByIdQuery,
 	useUpdateJobStatusMutation,
 	useAcceptApplicationMutation,
+	useRejectApplicationMutation,
 } = jobsApiSlice;

@@ -365,6 +365,7 @@ public sealed class ExpertBridgeDbContext : DbContext
         modelBuilder.ApplyConfiguration(new ProfileSkillEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ProfileMediaEntityConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationDeliveryReceiptConfiguration());
         modelBuilder.ApplyConfiguration(new CommentMediaEntityConfiguration());
         modelBuilder.ApplyConfiguration(new JobPostingTagEntityConfiguration());
         modelBuilder.ApplyConfiguration(new JobPostingVoteEntityConfiguration());

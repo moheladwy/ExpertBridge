@@ -8,9 +8,18 @@ import { MemoryRouter } from 'react-router';
 import { apiSlice } from '../src/features/api/apiSlice.ts';
 import { notificationsApiSlice } from '../src/features/notifications/notificationsSlice.ts';
 import { NotificationCard } from '../src/views/components/common/notifications/NotificationCard.tsx';
+import { hubs, NOTIFICATIONS_HUB } from './support/signalr-double.mjs';
 
 let store;
-afterEach(() => store?.dispatch(apiSlice.util.resetApiState()));
+afterEach(() => {
+  store?.dispatch(apiSlice.util.resetApiState());
+  hubs.reset();
+});
+
+/** Sends a server frame on the notifications hub URL; exactly the one open connection must handle it. */
+function receiveNotification(payload) {
+  assert.equal(hubs.emit(NOTIFICATIONS_HUB, 'ReceiveNotification', payload), 1);
+}
 
 const notification = (id, isRead = false) => ({
   id,
@@ -31,17 +40,11 @@ function setup(fetchImpl) {
 }
 
 test('resetting the cache on sign-out stops the notification connection', async () => {
-  let stopped = 0;
-  globalThis.__notificationHub = { setHandler() {}, onStop: () => { stopped += 1; } };
-  try {
-    setup(async () => Response.json([notification('notification-1')]));
-    await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
-    store.dispatch(apiSlice.util.resetApiState());
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(stopped, 1);
-  } finally {
-    delete globalThis.__notificationHub;
-  }
+  setup(async () => Response.json([notification('notification-1')]));
+  await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+  store.dispatch(apiSlice.util.resetApiState());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(hubs.all().map(({ url, stops }) => [url, stops]), [[NOTIFICATIONS_HUB, 1]]);
 });
 
 function getNotifications() {
@@ -70,46 +73,34 @@ test('a moderation notice without links or icons still renders and can be marked
 });
 
 test('a retried moderation notice deduplicates with polling and does not undo a confirmed read', async () => {
-  let receiveNotification;
   let results = [];
-  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
-  try {
-    setup(async () => Response.json(results));
-    const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
-    await query.unwrap();
-    receiveNotification(moderationNotice);
-    receiveNotification({ ...moderationNotice });
-    assert.deepEqual(getNotifications(), [moderationNotice]);
+  setup(async () => Response.json(results));
+  const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+  await query.unwrap();
+  receiveNotification(moderationNotice);
+  receiveNotification({ ...moderationNotice });
+  assert.deepEqual(getNotifications(), [moderationNotice]);
 
-    results = [{ ...moderationNotice, isRead: true }];
-    await query.refetch().unwrap();
-    receiveNotification({ ...moderationNotice });
-    assert.deepEqual(getNotifications(), results);
-  } finally {
-    delete globalThis.__notificationHub;
-  }
+  results = [{ ...moderationNotice, isRead: true }];
+  await query.refetch().unwrap();
+  receiveNotification({ ...moderationNotice });
+  assert.deepEqual(getNotifications(), results);
 });
 
 test('a live notification during the initial HTTP request is not lost', async () => {
-  let receiveNotification;
-  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
-  try {
-    let finishList;
-    setup(() => new Promise((resolve) => { finishList = resolve; }));
-    const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
-    await new Promise((resolve) => setImmediate(resolve));
+  let finishList;
+  setup(() => new Promise((resolve) => { finishList = resolve; }));
+  const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+  await new Promise((resolve) => setImmediate(resolve));
 
-    receiveNotification(notification('notification-2'));
-    receiveNotification(notification('notification-1'));
-    finishList(Response.json([notification('notification-1', true)]));
-    await query.unwrap();
+  receiveNotification(notification('notification-2'));
+  receiveNotification(notification('notification-1'));
+  finishList(Response.json([notification('notification-1', true)]));
+  await query.unwrap();
 
-    assert.deepEqual(getNotifications().map(({ id, isRead }) => [id, isRead]), [
-      ['notification-2', false], ['notification-1', true],
-    ]);
-  } finally {
-    delete globalThis.__notificationHub;
-  }
+  assert.deepEqual(getNotifications().map(({ id, isRead }) => [id, isRead]), [
+    ['notification-2', false], ['notification-1', true],
+  ]);
 });
 
 test('a failed local read cannot revert a server-confirmed read received during the request', async () => {
@@ -189,33 +180,27 @@ test('bulk mark-read is optimistic, persists, and includes every unread item', a
 });
 
 test('a successful bulk read reconciles notifications that arrived during the request', async () => {
-  let receiveNotification;
   let finishBulk;
   let nextList;
-  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
-  try {
-    setup(async (request) => {
-      if (request.method === 'PATCH') {
-        return new Promise((resolve) => { finishBulk = () => resolve(new Response(null, { status: 204 })); });
-      }
-      return Response.json(nextList ?? [notification('notification-1')]);
-    });
-    await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
+  setup(async (request) => {
+    if (request.method === 'PATCH') {
+      return new Promise((resolve) => { finishBulk = () => resolve(new Response(null, { status: 204 })); });
+    }
+    return Response.json(nextList ?? [notification('notification-1')]);
+  });
+  await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
 
-    const bulk = store.dispatch(notificationsApiSlice.endpoints.markAllNotificationsRead.initiate('profile-1'));
-    await new Promise((resolve) => setImmediate(resolve));
-    receiveNotification(notification('notification-2'));
-    nextList = [notification('notification-1', true), notification('notification-2', true), notification('notification-3')];
-    finishBulk();
-    await bulk.unwrap();
-    await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
+  const bulk = store.dispatch(notificationsApiSlice.endpoints.markAllNotificationsRead.initiate('profile-1'));
+  await new Promise((resolve) => setImmediate(resolve));
+  receiveNotification(notification('notification-2'));
+  nextList = [notification('notification-1', true), notification('notification-2', true), notification('notification-3')];
+  finishBulk();
+  await bulk.unwrap();
+  await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
 
-    assert.deepEqual(getNotifications().map(({ id, isRead }) => [id, isRead]), [
-      ['notification-3', false], ['notification-2', true], ['notification-1', true],
-    ]);
-  } finally {
-    delete globalThis.__notificationHub;
-  }
+  assert.deepEqual(getNotifications().map(({ id, isRead }) => [id, isRead]), [
+    ['notification-3', false], ['notification-2', true], ['notification-1', true],
+  ]);
 });
 
 test('bulk mark-read rolls back when the request fails', async () => {
@@ -230,10 +215,7 @@ test('bulk mark-read rolls back when the request fails', async () => {
 });
 
 test('a failed bulk read preserves a successful item read and notifications reordered while it was pending', async () => {
-  let receiveNotification;
   let failBulk;
-  const originalHub = globalThis.__notificationHub;
-  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
   setup(async (request) => {
     if (request.method === 'PATCH' && request.url.endsWith('/notifications')) {
       return new Promise((resolve) => { failBulk = () => resolve(Response.json({}, { status: 500 })); });
@@ -255,7 +237,6 @@ test('a failed bulk read preserves a successful item read and notifications reor
     'notification-3', 'notification-2', 'notification-1',
   ]);
   assert.deepEqual(getNotifications().map((item) => item.isRead), [false, false, true]);
-  globalThis.__notificationHub = originalHub;
 });
 
 test('a failed item read cannot undo a successful overlapping bulk read', async () => {
@@ -307,9 +288,6 @@ test('overlapping item and bulk failures restore originally unread IDs', async (
 });
 
 test('a newly received notification remains unread and survives a stale refetch', async () => {
-  let receiveNotification;
-  const originalHub = globalThis.__notificationHub;
-  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
   setup(async () => Response.json([notification('notification-1', true)]));
   const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1'));
   await query;
@@ -320,7 +298,6 @@ test('a newly received notification remains unread and survives a stale refetch'
   await store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('profile-1', { forceRefetch: true }));
   assert.deepEqual(getNotifications().map((item) => item.id), ['notification-2', 'notification-1']);
   assert.deepEqual(getNotifications().map((item) => item.isRead), [false, true]);
-  globalThis.__notificationHub = originalHub;
   query.unsubscribe();
 });
 
