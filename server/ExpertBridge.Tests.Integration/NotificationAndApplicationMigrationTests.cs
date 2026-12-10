@@ -77,7 +77,16 @@ public sealed class NotificationAndApplicationMigrationTests
         command.CommandText.ShouldContain("CREATE TABLE public.\"NotificationDeliveryReceipts\"");
         command.CommandText.ShouldNotContain("\"Notifications\"");
         await VerifyRejectionDdlAsync(db, dba, migrator, owner);
-        await RunMigratorAsync(owner);
+        // Validation already committed above, so resuming must only record history. Holding the lock VALIDATE needs
+        // proves the migrator does not request it again (it would time out with 55P03 after 5 s).
+        await using (var held = await dba.BeginTransactionAsync())
+        {
+            await ExecuteAsync(dba, """LOCK TABLE public."JobApplications" IN SHARE UPDATE EXCLUSIVE MODE""");
+            await RunMigratorAsync(owner);
+            await held.RollbackAsync();
+        }
+
+        (await db.Database.GetAppliedMigrationsAsync()).ShouldContain(RejectionValidated);
         await RunMigratorAsync(owner); // Current schema is a no-op.
         db.Database.HasPendingModelChanges().ShouldBeFalse();
         var applied = await db.Database.GetAppliedMigrationsAsync();

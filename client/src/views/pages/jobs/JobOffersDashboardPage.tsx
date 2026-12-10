@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader } from "@/views/components/ui/card";
 import {
@@ -77,10 +78,25 @@ const JobOffersDashboardPage = () => {
 
 	const {
 		data: receivedOffers = [],
-		isLoading: receivedLoading,
+		isLoading: receivedInitialLoading,
+		isFetching: receivedFetching,
+		fulfilledTimeStamp: receivedFulfilledAt,
 		error: receivedError,
 		refetch: refetchReceivedOffers,
 	} = useGetReceivedJobOffersQuery(undefined, { refetchOnMountOrArgChange: true });
+	// RTK Query keeps showing cached data while it refetches, so treat a list cached before this visit as still loading
+	// until the entry revalidation settles; otherwise a withdrawn offer briefly offers Accept and Decline.
+	// Latched (state adjusted during render, no clock): later refetches after an action keep the cards visible.
+	const [entryFulfilledAt] = useState(receivedFulfilledAt);
+	const [sawEntryFetch, setSawEntryFetch] = useState(false);
+	const [revalidated, setRevalidated] = useState(entryFulfilledAt === undefined);
+	if (receivedFetching && !sawEntryFetch) {
+		setSawEntryFetch(true);
+	}
+	if (!revalidated && !receivedFetching && (sawEntryFetch || receivedFulfilledAt !== entryFulfilledAt)) {
+		setRevalidated(true);
+	}
+	const receivedLoading = receivedInitialLoading || (!revalidated && !receivedError);
 
 	useRefetchOnLogin(refetchReceivedOffers);
 	useRefetchOnLogin(refetchMyOffers);

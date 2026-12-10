@@ -109,7 +109,8 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
 
   const date = '2026-01-01T00:00:00.000Z';
   const rows = ['one', 'two', 'three'].map((id) => ({ id, applicantId: id, jobPostingId: 'primary', offeredCost: 190,
-    appliedAt: date, status: 'Pending', applicant: { firstName: id, lastName: 'Test', rating: 0 } }));
+    appliedAt: date, status: 'Pending', applicant: { firstName: 'Jane', lastName: 'Test', rating: 0 } }));
+  // Every applicant shares a name: the live region must still re-announce each rejection.
   const stale = deferred();
   const rejection = deferred();
   const invalidHire = deferred();
@@ -123,6 +124,7 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
     if (request.method === 'PATCH') {
       patches.push(path);
       if (path.endsWith('/three/accept')) return invalidHire.promise;
+      if (path.endsWith('/three/reject')) return new Response(null, { status: 204 });
       return path.endsWith('/reject') ? rejection.promise
         : Response.json({ code: 'application_rejected' }, { status: 409 });
     }
@@ -185,7 +187,12 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   // The clicked button is gone: move focus to the row's stable status and announce the outcome.
   assert.equal(focused?.textContent, 'Rejected');
   assert.equal(Boolean(focused && candidates()[0].contains(focused)), true, 'focus stays on the rejected row');
-  assert.match(mount.querySelector('[aria-live="polite"]')?.textContent ?? '', /Application rejected/);
+  const announced = () => mount.querySelector('[aria-live="polite"]')?.textContent ?? '';
+  // The region is cleared first and the message restored in a later task, so repeated text is a real change.
+  const nextTask = () => act(async () => { await new Promise((resolve) => { setTimeout(resolve, 100); }); });
+  assert.equal(announced(), '');
+  await nextTask();
+  assert.equal(announced(), 'Rejected the application from Jane Test.');
   assert.equal(listReads, 2, 'older GET is still outstanding');
   await act(async () => {
     stale.resolve(Response.json(rows));
@@ -230,4 +237,16 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   });
   assert.equal(candidates()[2].querySelector('[role="alert"]')?.textContent, reason);
   assert.equal(button(2, 'Hire This Applicant')?.disabled, false);
+
+  // Every successful rejection must change the live region's text, or screen readers announce only the first.
+  await act(async () => {
+    click(button(2, 'Reject'));
+    await turn();
+    await Promise.all(store.dispatch(apiSlice.util.getRunningMutationsThunk()));
+  });
+  assert.equal(patches.at(-1), '/api/jobs/applications/three/reject');
+  assert.match(candidates()[2].textContent, /Rejected/);
+  assert.equal(announced(), '', 'the same text is cleared before it is announced again');
+  await nextTask();
+  assert.equal(announced(), 'Rejected the application from Jane Test.');
 });
