@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { ArrowLeftCircle as CircleArrowLeft } from "lucide-react";
 import {
@@ -67,6 +67,15 @@ const JobApplicationsPage: React.FC = () => {
 	const inFlightAction = useRef(new Map<string, ApplicationAction>());
 	const [busyRows, setBusyRows] = useState<ReadonlyMap<string, ApplicationAction>>(new Map());
 	const [announcement, setAnnouncement] = useState("");
+	const announceTimer = useRef<number | undefined>(undefined);
+	useEffect(() => () => { window.clearTimeout(announceTimer.current); }, []);
+	// Clear the live region, then restore the message in a later task: screen readers skip a region whose text is
+	// set to the same value again (two applicants can share a name). A newer announcement cancels a pending one.
+	const announce = (message: string) => {
+		window.clearTimeout(announceTimer.current);
+		setAnnouncement("");
+		announceTimer.current = window.setTimeout(() => { setAnnouncement(message); }, 50);
+	};
 	const [rejectedRows, setRejectedRows] = useState<ReadonlySet<string>>(new Set());
 	const [actionErrors, setActionErrors] = useState<Record<string, string | undefined>>({});
 	const [acceptApplication] = useAcceptApplicationMutation();
@@ -170,9 +179,9 @@ const JobApplicationsPage: React.FC = () => {
 				await rejectApplication({ applicationId: id, jobPostingId }).unwrap();
 				confirmed.current.add(id);
 				setRejectedRows(new Set(confirmed.current));
-				// Name the applicant so consecutive rejections change the live region's text; identical text is not re-announced.
+				// Name the applicant so the announcement says whose application was rejected.
 				const who = applicant ? `${applicant.firstName} ${applicant.lastName}`.trim() : "";
-				setAnnouncement(who ? `Rejected the application from ${who}.` : "Application rejected.");
+				announce(who ? `Rejected the application from ${who}.` : "Application rejected.");
 				// The clicked button is removed; keep keyboard focus on this row's status instead of losing it.
 				document.getElementById(`application-status-${id}`)?.focus();
 			}
