@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader } from "@/views/components/ui/card";
 import {
@@ -68,6 +69,7 @@ const JobOffersDashboardPage = () => {
 	};
 
 	// Revalidate on entry: an offer withdrawn since the last visit must not stay actionable from the cache.
+	const [enteredAt] = useState(() => Date.now());
 	const {
 		data: sentOffers = [],
 		isLoading: sentLoading,
@@ -77,10 +79,16 @@ const JobOffersDashboardPage = () => {
 
 	const {
 		data: receivedOffers = [],
-		isLoading: receivedLoading,
+		isLoading: receivedInitialLoading,
+		isFetching: receivedFetching,
+		fulfilledTimeStamp: receivedFulfilledAt,
 		error: receivedError,
 		refetch: refetchReceivedOffers,
 	} = useGetReceivedJobOffersQuery(undefined, { refetchOnMountOrArgChange: true });
+	// RTK Query keeps showing cached data while it refetches, so treat a list cached before this visit as still loading
+	// until the entry revalidation settles; otherwise a withdrawn offer briefly offers Accept and Decline.
+	const receivedLoading =
+		receivedInitialLoading || (receivedFetching && (receivedFulfilledAt ?? 0) <= enteredAt);
 
 	useRefetchOnLogin(refetchReceivedOffers);
 	useRefetchOnLogin(refetchMyOffers);

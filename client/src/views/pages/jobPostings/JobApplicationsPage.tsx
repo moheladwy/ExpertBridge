@@ -154,7 +154,7 @@ const JobApplicationsPage: React.FC = () => {
 	};
 
 	const decide = async (application: JobApplicationResponse, action: ApplicationAction) => {
-		const { id, status, jobId } = application;
+		const { id, status, jobId, applicant } = application;
 		if (!jobPostingId || status !== "Pending" || jobId || confirmed.current.has(id) || inFlight.current.has(id)) return;
 		if (action === "reject" && !window.confirm("Reject this application? This cannot be undone.")) return;
 
@@ -170,7 +170,9 @@ const JobApplicationsPage: React.FC = () => {
 				await rejectApplication({ applicationId: id, jobPostingId }).unwrap();
 				confirmed.current.add(id);
 				setRejectedRows(new Set(confirmed.current));
-				setAnnouncement("Application rejected.");
+				// Name the applicant so consecutive rejections change the live region's text; identical text is not re-announced.
+				const who = applicant ? `${applicant.firstName} ${applicant.lastName}`.trim() : "";
+				setAnnouncement(who ? `Rejected the application from ${who}.` : "Application rejected.");
 				// The clicked button is removed; keep keyboard focus on this row's status instead of losing it.
 				document.getElementById(`application-status-${id}`)?.focus();
 			}

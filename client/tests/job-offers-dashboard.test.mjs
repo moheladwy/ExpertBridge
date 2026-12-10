@@ -61,6 +61,11 @@ test('offers deep link opens the Received tab and revalidates a cached received 
   const selectedTab = () => mount.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
   assert.match(selectedTab(), /Received/, 'the deep link selects the Received tab');
   assert.ok(reads.includes('GET /api/jobs/offers/received'), 'entering the page revalidates the cached received list');
+  // Until that entry revalidation settles, the cached offer must not be actionable.
+  const actionLabels = () => Array.from(mount.querySelectorAll('button')).map((item) => item.textContent.trim())
+    .filter((label) => /^(Accept|Decline)/.test(label));
+  assert.doesNotMatch(mount.textContent, /Withdrawn since last visit/, 'the stale cached offer is not shown during revalidation');
+  assert.deepEqual(actionLabels(), [], 'no Accept or Decline action is offered before revalidation settles');
 
   await act(async () => {
     received.resolve(Response.json([offer('current', 'Still pending')]));
