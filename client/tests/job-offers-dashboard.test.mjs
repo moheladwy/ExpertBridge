@@ -51,7 +51,8 @@ test('offers deep link opens the Received tab and revalidates a cached received 
   globalThis.fetch = async (request) => {
     const path = new URL(request.url).pathname;
     reads.push(`${request.method} ${path}`);
-    return path.endsWith('/received') ? received.promise : Response.json([]);
+    // A fresh Response per call: a later refetch (e.g. on auth settling) must not reuse a consumed body.
+    return path.endsWith('/received') ? received.promise.then((rows) => Response.json(rows)) : Response.json([]);
   };
 
   await act(async () => reactRoot.render(element(Provider, { store },
@@ -68,7 +69,10 @@ test('offers deep link opens the Received tab and revalidates a cached received 
   assert.deepEqual(actionLabels(), [], 'no Accept or Decline action is offered before revalidation settles');
 
   await act(async () => {
-    received.resolve(Response.json([offer('current', 'Still pending')]));
+    received.resolve([offer('current', 'Still pending')]);
+    await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
+    // Settle any refetch that started while the first one was finishing.
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
     await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
   });
   assert.doesNotMatch(mount.textContent, /Withdrawn since last visit/);

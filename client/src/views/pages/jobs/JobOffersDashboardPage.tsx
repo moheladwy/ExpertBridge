@@ -69,7 +69,6 @@ const JobOffersDashboardPage = () => {
 	};
 
 	// Revalidate on entry: an offer withdrawn since the last visit must not stay actionable from the cache.
-	const [enteredAt] = useState(() => Date.now());
 	const {
 		data: sentOffers = [],
 		isLoading: sentLoading,
@@ -87,8 +86,17 @@ const JobOffersDashboardPage = () => {
 	} = useGetReceivedJobOffersQuery(undefined, { refetchOnMountOrArgChange: true });
 	// RTK Query keeps showing cached data while it refetches, so treat a list cached before this visit as still loading
 	// until the entry revalidation settles; otherwise a withdrawn offer briefly offers Accept and Decline.
-	const receivedLoading =
-		receivedInitialLoading || (receivedFetching && (receivedFulfilledAt ?? 0) <= enteredAt);
+	// Latched (state adjusted during render, no clock): later refetches after an action keep the cards visible.
+	const [entryFulfilledAt] = useState(receivedFulfilledAt);
+	const [sawEntryFetch, setSawEntryFetch] = useState(false);
+	const [revalidated, setRevalidated] = useState(entryFulfilledAt === undefined);
+	if (receivedFetching && !sawEntryFetch) {
+		setSawEntryFetch(true);
+	}
+	if (!revalidated && !receivedFetching && (sawEntryFetch || receivedFulfilledAt !== entryFulfilledAt)) {
+		setRevalidated(true);
+	}
+	const receivedLoading = receivedInitialLoading || (!revalidated && !receivedError);
 
 	useRefetchOnLogin(refetchReceivedOffers);
 	useRefetchOnLogin(refetchMyOffers);
