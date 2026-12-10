@@ -140,28 +140,40 @@ test('a later successful reconciliation prevents a queued restore only for that 
   assert.deepEqual(ids(mine), ['withdrawn', 'unrelated']);
 });
 
-test('status and delete invalidate cached offer detail by ID', async () => {
-  let current = offer('offer-1');
-  let detailReads = 0;
-  let deleted = false;
+test('status and delete refetch the subscribed sent/received offer lists', async () => {
+  const reads = { sent: 0, received: 0 };
   setup(async (request) => {
-    const url = request.url ?? String(request);
-    if (url.endsWith('/jobs/offers/offer-1') && request.method === 'GET') {
-      detailReads += 1;
-      if (deleted) return Response.json({}, { status: 404 });
-      return Response.json(current);
+    const path = new URL(request.url).pathname;
+    if (request.method === 'GET' && path.endsWith('/jobs/offers/received')) {
+      reads.received += 1;
+      return Response.json([offer('offer-1'), offer('offer-2')]);
     }
-    if (url.endsWith('/status')) { current = { ...current, status: 'declined' }; return Response.json(current); }
-    if (url.endsWith('/jobs/offers/offer-1') && request.method === 'DELETE') { deleted = true; return Response.json(null); }
+    if (request.method === 'GET' && path.endsWith('/jobs/offers')) {
+      reads.sent += 1;
+      return Response.json([offer('offer-1'), offer('offer-2')]);
+    }
+    if (path.endsWith('/status')) return Response.json({ ...offer('offer-1'), status: 'declined' });
+    if (request.method === 'DELETE') return Response.json(null);
     return Response.json([]);
   });
-  await store.dispatch(jobOffersApiSlice.endpoints.getJobOfferById.initiate('offer-1'));
+  const { getMyJobOffers: sent, getReceivedJobOffers: received } = jobOffersApiSlice.endpoints;
+  await Promise.all([store.dispatch(sent.initiate()), store.dispatch(received.initiate())]);
+  // offer-2 is still in both lists, so its per-ID tag must select both list entries.
+  const invalidated = apiSlice.util.selectInvalidatedBy(store.getState(), [{ type: 'JobOffer', id: 'offer-2' }])
+    .map(({ queryCacheKey }) => queryCacheKey).sort();
+  assert.deepEqual(invalidated, ['getMyJobOffers(undefined)', 'getReceivedJobOffers(undefined)']);
+
+  const receivedBefore = reads.received;
   await store.dispatch(jobOffersApiSlice.endpoints.updateJobOfferStatus.initiate({ id: 'offer-1', status: 'declined' })).unwrap();
+  await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(detailReads, 2);
+  assert.equal(reads.received, receivedBefore + 1);
+
+  const sentBefore = reads.sent;
   await store.dispatch(jobOffersApiSlice.endpoints.deleteJobOffer.initiate('offer-1')).unwrap();
+  await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(detailReads, 3);
+  assert.equal(reads.sent, sentBefore + 1);
 });
 
 test('successful send populates sender cache and duplicate hub delivery is deduplicated', async () => {

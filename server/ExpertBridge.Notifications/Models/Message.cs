@@ -27,6 +27,15 @@ namespace ExpertBridge.Notifications.Models;
 public sealed class Message
 {
     /// <summary>
+    ///     Gets or sets the unique identifier of the persisted message.
+    /// </summary>
+    /// <remarks>
+    ///     Matches the <c>id</c> returned by chat history and by the send response, so clients can
+    ///     de-duplicate a message delivered both live and over HTTP.
+    /// </remarks>
+    public required string Id { get; set; }
+
+    /// <summary>
     ///     Gets or sets the profile ID of the user sending the message.
     /// </summary>
     public required string SenderId { get; set; }

@@ -4,6 +4,13 @@ import {
 	EntityState,
 } from "@reduxjs/toolkit";
 import { apiSlice } from "../api/apiSlice";
+import {
+	editIntent,
+	runOptimistic,
+	serializedQueryFn,
+	trackLocatedRead,
+	voteIntent,
+} from "../api/optimisticEntity";
 import { RootState } from "@/app/store";
 import {
 	ApplyToJobPostingRequest,
@@ -69,6 +76,7 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 					body: pageParam,
 				};
 			},
+			onQueryStarted: trackLocatedRead("jobPosting", "getJobsCursor"),
 			providesTags: (result) => [
 				{ type: "JobPosting", id: "LIST" },
 				...(result?.pages.flatMap((page) => page.jobPostings.map(({ id }) => ({ type: "JobPosting" as const, id }))) ?? []),
@@ -99,6 +107,7 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 
 		getJobPosting: builder.query<JobPosting, string>({
 			query: (postingId) => `/jobPostings/${postingId}`,
+			onQueryStarted: trackLocatedRead("jobPosting", "getJobPosting"),
 			providesTags: (result, error, arg) => [
 				{ type: "JobPosting", id: arg },
 			],
@@ -160,156 +169,23 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 		),
 
 		upvoteJobPosting: builder.mutation<JobPosting, JobPosting>({
-			query: (posting) => ({
-				url: `/jobPostings/${posting.id}/upvote`,
-				method: "PATCH",
-			}),
-			transformResponse: jobPostingResponseTransformer,
-			onQueryStarted: async (posting, lifecycleApi) => {
-				let upvotes = posting.upvotes;
-				let downvotes = posting.downvotes;
-				let isUpvoted = posting.isUpvoted;
-				let isDownvoted = posting.isDownvoted;
-
-				// toggle
-				if (posting.isUpvoted) {
-					upvotes -= 1;
-					isUpvoted = false;
-				} // change opposites
-				else if (posting.isDownvoted) {
-					downvotes -= 1;
-					upvotes += 1;
-					isDownvoted = false;
-					isUpvoted = true;
-				} // new vote
-				else {
-					upvotes += 1;
-					isUpvoted = true;
-				}
-
-				const getPostsPatchResult = lifecycleApi.dispatch(
-					jobPostingsApiSlice.util.updateQueryData(
-						"getJobsCursor",
-						undefined,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							// const updateCandidate = draft.entities[post.id];
-							const postings = transformPagesToFlatPosts(
-								draft.pages
-							);
-							const updateCandidate = postings.find(
-								(p) => p.id === posting.id
-							);
-
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getPostPatchResult = lifecycleApi.dispatch(
-					jobPostingsApiSlice.util.updateQueryData(
-						"getJobPosting",
-						posting.id,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							if (draft) {
-								draft.upvotes = upvotes;
-								draft.downvotes = downvotes;
-								draft.isUpvoted = isUpvoted;
-								draft.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getPostsPatchResult.undo();
-					getPostPatchResult.undo();
-				}
-			},
+			queryFn: serializedQueryFn(
+				(posting: JobPosting) => `jobPosting:vote:${posting.id}` as const,
+				(posting) => ({ url: `/jobPostings/${posting.id}/upvote`, method: "PATCH" }),
+				jobPostingResponseTransformer
+			),
+			onQueryStarted: (posting, lifecycleApi) =>
+				runOptimistic(lifecycleApi, voteIntent("jobPosting", posting, "up")),
 		}),
 
 		downvoteJobPosting: builder.mutation<JobPosting, JobPosting>({
-			query: (posting) => ({
-				url: `/jobPostings/${posting.id}/downvote`,
-				method: "PATCH",
-			}),
-			transformResponse: jobPostingResponseTransformer,
-			onQueryStarted: async (posting, lifecycleApi) => {
-				let upvotes = posting.upvotes;
-				let downvotes = posting.downvotes;
-				let isUpvoted = posting.isUpvoted;
-				let isDownvoted = posting.isDownvoted;
-
-				// toggle
-				if (posting.isDownvoted) {
-					downvotes -= 1;
-					isDownvoted = false;
-				} // change opposites
-				else if (posting.isUpvoted) {
-					downvotes += 1;
-					upvotes -= 1;
-					isDownvoted = true;
-					isUpvoted = false;
-				} // new vote
-				else {
-					downvotes += 1;
-					isDownvoted = true;
-				}
-
-				const getPostsPatchResult = lifecycleApi.dispatch(
-					jobPostingsApiSlice.util.updateQueryData(
-						"getJobsCursor",
-						undefined,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							const postings = transformPagesToFlatPosts(
-								draft.pages
-							);
-							const updateCandidate = postings.find(
-								(p) => p.id === posting.id
-							);
-
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getPostPatchResult = lifecycleApi.dispatch(
-					jobPostingsApiSlice.util.updateQueryData(
-						"getJobPosting",
-						posting.id,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							if (draft) {
-								draft.upvotes = upvotes;
-								draft.downvotes = downvotes;
-								draft.isUpvoted = isUpvoted;
-								draft.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getPostsPatchResult.undo();
-					getPostPatchResult.undo();
-				}
-			},
+			queryFn: serializedQueryFn(
+				(posting: JobPosting) => `jobPosting:vote:${posting.id}` as const,
+				(posting) => ({ url: `/jobPostings/${posting.id}/downvote`, method: "PATCH" }),
+				jobPostingResponseTransformer
+			),
+			onQueryStarted: (posting, lifecycleApi) =>
+				runOptimistic(lifecycleApi, voteIntent("jobPosting", posting, "down")),
 		}),
 
 		updateJobPosting: builder.mutation<
@@ -322,57 +198,19 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 				area?: string;
 			}
 		>({
-			query: ({ postingId, ...updateData }) => ({
-				url: `/jobPostings/${postingId}`,
-				method: "PATCH",
-				body: updateData,
-			}),
-			invalidatesTags: (result, error, request) => [{ type: "JobPosting", id: request.postingId }],
-			onQueryStarted: async (request, lifecycleApi) => {
-				const getPostsPatchResult = lifecycleApi.dispatch(
-					jobPostingsApiSlice.util.updateQueryData(
-						"getJobsCursor",
-						undefined,
-						(draft) => {
-							const updateCandidate = transformPagesToFlatPosts(draft.pages).find(
-								(posting) => posting.id === request.postingId
-							);
-							if (updateCandidate) {
-								updateCandidate.title =
-									request.title ?? updateCandidate.title;
-								updateCandidate.content =
-									request.content ?? updateCandidate.content;
-								updateCandidate.budget = request.budget ?? updateCandidate.budget;
-								updateCandidate.area = request.area ?? updateCandidate.area;
-							}
-						}
-					)
-				);
-
-				const getPostPatchResult = lifecycleApi.dispatch(
-					jobPostingsApiSlice.util.updateQueryData(
-						"getJobPosting",
-						request.postingId,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							if (draft) {
-								draft.title = request.title ?? draft.title;
-								draft.content =
-									request.content ?? draft.content;
-								draft.budget = request.budget ?? draft.budget;
-								draft.area = request.area ?? draft.area;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getPostsPatchResult.undo();
-					getPostPatchResult.undo();
-				}
-			},
+			queryFn: serializedQueryFn(
+				(request: { postingId: string }) => `jobPosting:edit:${request.postingId}` as const,
+				({ postingId, ...updateData }) => ({
+					url: `/jobPostings/${postingId}`,
+					method: "PATCH",
+					body: updateData,
+				}),
+				(posting: JobPosting) => posting
+			),
+			// A failure is reconciled by the optimistic helper; only a success invalidates.
+			invalidatesTags: (result, error, request) => error ? [] : [{ type: "JobPosting", id: request.postingId }],
+			onQueryStarted: (request, lifecycleApi) =>
+				runOptimistic(lifecycleApi, editIntent("jobPosting", request.postingId, request)),
 		}),
 
 		deleteJobPosting: builder.mutation<void, string>({
@@ -382,38 +220,33 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 			}),
 			onQueryStarted: async (postingId, lifecycleApi) => {
 				try {
-					const response = await lifecycleApi.queryFulfilled;
+					await lifecycleApi.queryFulfilled;
 
-					const getPostsPatchResult = lifecycleApi.dispatch(
+					// The feed patch must run before the invalidation below. updateQueryData recomputes the
+					// feed's provided tags, so {JobPosting, id} stops matching the feed; otherwise an
+					// unsubscribed feed would be removed and a subscribed one refetched.
+					lifecycleApi.dispatch(
 						jobPostingsApiSlice.util.updateQueryData(
 							"getJobsCursor",
 							undefined,
 							(draft) => {
-								// postsAdapter.removeOne(draft, postingId);
-								const page = draft.pages.find(
-									(p) =>
-										p.jobPostings.findIndex(
-											(posting) =>
-												posting.id === postingId
-										) !== -1
-								);
-								if (!page) return;
-
-								page.jobPostings = page.jobPostings.filter(
-									(posting) => posting.id !== postingId
-								);
+								for (const page of draft.pages) {
+									page.jobPostings = page.jobPostings.filter(
+										(posting) => posting.id !== postingId
+									);
+								}
 							}
 						)
 					);
 
-					const getPostPatchResult = lifecycleApi.dispatch(
-						jobPostingsApiSlice.util.updateQueryData(
-							"getJobPosting",
-							postingId,
-							(draft) => {
-								Object.assign(draft, null);
-							}
-						)
+					// Unsubscribed entries are removed; subscribed ones refetch and end rejected with 404.
+					lifecycleApi.dispatch(
+						jobPostingsApiSlice.util.invalidateTags([
+							{ type: "JobPosting", id: postingId },
+							{ type: "SimilarJobs", id: postingId },
+							{ type: "JobApplicationList", id: postingId },
+							{ type: "Comment", id: `LIST-JOB/${postingId}` },
+						])
 					);
 				} catch {
 					console.error("error while deleting post");

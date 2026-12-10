@@ -263,6 +263,7 @@ public sealed class MessagingService
 
         var realtimeMessage = new Notifications.Models.Message
         {
+            Id = message.Id,
             ChatId = chat.Id,
             ReceiverId = receiverId,
             SenderId = message.SenderId,

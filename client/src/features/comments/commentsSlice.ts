@@ -7,6 +7,13 @@ import {
 } from "../profiles/profileHistory";
 import { apiSlice } from "../api/apiSlice";
 import {
+	editIntent,
+	runOptimistic,
+	serializedQueryFn,
+	trackLocatedRead,
+	voteIntent,
+} from "../api/optimisticEntity";
+import {
 	AddCommentRequest,
 	AddReplyRequest,
 	Comment,
@@ -52,6 +59,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 
 		getCommentsByPostId: builder.query<Comment[], string>({
 			query: (postId) => `/posts/${postId}/comments`,
+			onQueryStarted: trackLocatedRead("comment", "getCommentsByPostId"),
 			transformResponse: commentsResponseTransformer,
 			providesTags: (result = [], error, arg) => [
 				{ type: "Comment", id: `LIST/${arg}` } as const,
@@ -61,6 +69,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 
 		getCommentsByJobPostingId: builder.query<Comment[], string>({
 			query: (jobPostingId) => `/jobPostings/${jobPostingId}/comments`,
+			onQueryStarted: trackLocatedRead("comment", "getCommentsByJobPostingId"),
 			transformResponse: commentsResponseTransformer,
 			providesTags: (result = [], error, arg) => [
 				{ type: "Comment", id: `LIST-JOB/${arg}` } as const,
@@ -70,6 +79,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 
 		getCommentsByUserId: builder.query<Comment[], string>({
 			query: (profileId) => `/profiles/${profileId}/comments`,
+			onQueryStarted: trackLocatedRead("comment", "getCommentsByUserId"),
 			transformResponse: commentsResponseTransformer,
 			providesTags: (result = [], error, arg) => [
 				{ type: "Comment", id: `LIST/${arg}` } as const,
@@ -79,6 +89,7 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 
 		getComment: builder.query<Comment, string>({
 			query: (commentId) => `/comments/${commentId}`,
+			onQueryStarted: trackLocatedRead("comment", "getComment"),
 			providesTags: (result, error, arg) => [
 				{ type: "Comment", id: arg },
 			],
@@ -243,391 +254,40 @@ export const commentsApiSlice = apiSlice.injectEndpoints({
 		}),
 
 		upvoteComment: builder.mutation<Comment, Comment>({
-			query: (comment) => ({
-				url: `comments/${comment.id}/upvote`,
-				method: "PATCH",
-			}),
-			transformResponse: commentResponseTransformer,
+			queryFn: serializedQueryFn(
+				(comment: Comment) => `comment:vote:${comment.id}` as const,
+				(comment) => ({ url: `comments/${comment.id}/upvote`, method: "PATCH" }),
+				commentResponseTransformer
+			),
 			invalidatesTags: (_result, error, { authorId }) => error ? [] : profileHistoryTags("comments", authorId),
-			onQueryStarted: async (comment, lifecycleApi) => {
-				let upvotes = comment.upvotes;
-				let downvotes = comment.downvotes;
-				let isUpvoted = comment.isUpvoted;
-				let isDownvoted = comment.isDownvoted;
-
-				// toggle
-				if (comment.isUpvoted) {
-					upvotes -= 1;
-					isUpvoted = false;
-				} // change opposites
-				else if (comment.isDownvoted) {
-					downvotes -= 1;
-					upvotes += 1;
-					isDownvoted = false;
-					isUpvoted = true;
-				} // new vote
-				else {
-					upvotes += 1;
-					isUpvoted = true;
-				}
-
-				const getCommentsByPostPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByPostId",
-						comment.postId!,
-						(draft) => {
-							if (!comment.postId) return;
-
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							const updateCandidate = draft.find(
-								(c) => c.id === comment.id
-							);
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getCommentsByJobPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByJobPostingId",
-						comment.jobPostingId!,
-						(draft) => {
-							if (!comment.jobPostingId) return;
-
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							const updateCandidate = draft.find(
-								(c) => c.id === comment.id
-							);
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getCommentsByUserPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByUserId",
-						comment.authorId,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							const updateCandidate = draft.find(
-								(c) => c.id === comment.id
-							);
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getCommentPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getComment",
-						comment.id,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							if (draft) {
-								draft.upvotes = upvotes;
-								draft.downvotes = downvotes;
-								draft.isUpvoted = isUpvoted;
-								draft.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getCommentsByPostPatchResult.undo();
-					getCommentPatchResult.undo();
-				}
-			},
+			onQueryStarted: (comment, lifecycleApi) =>
+				runOptimistic(lifecycleApi, voteIntent("comment", comment, "up")),
 		}),
 
 		downvoteComment: builder.mutation<Comment, Comment>({
-			query: (comment) => ({
-				url: `comments/${comment.id}/downvote`,
-				method: "PATCH",
-			}),
-			transformResponse: commentResponseTransformer,
+			queryFn: serializedQueryFn(
+				(comment: Comment) => `comment:vote:${comment.id}` as const,
+				(comment) => ({ url: `comments/${comment.id}/downvote`, method: "PATCH" }),
+				commentResponseTransformer
+			),
 			invalidatesTags: (_result, error, { authorId }) => error ? [] : profileHistoryTags("comments", authorId),
-			onQueryStarted: async (comment, lifecycleApi) => {
-				let upvotes = comment.upvotes;
-				let downvotes = comment.downvotes;
-				let isUpvoted = comment.isUpvoted;
-				let isDownvoted = comment.isDownvoted;
-
-				// toggle
-				if (comment.isDownvoted) {
-					downvotes -= 1;
-					isDownvoted = false;
-				} // change opposites
-				else if (comment.isUpvoted) {
-					downvotes += 1;
-					upvotes -= 1;
-					isDownvoted = true;
-					isUpvoted = false;
-				} // new vote
-				else {
-					downvotes += 1;
-					isDownvoted = true;
-				}
-
-				const getCommentsByPostPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByPostId",
-						comment.postId!,
-						(draft) => {
-							if (!comment.postId) return;
-
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							const updateCandidate = draft.find(
-								(c) => c.id === comment.id
-							);
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getCommentsByJobPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByJobPostingId",
-						comment.jobPostingId!,
-						(draft) => {
-							if (!comment.jobPostingId) return;
-
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							const updateCandidate = draft.find(
-								(c) => c.id === comment.id
-							);
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getCommentsByUserPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByUserId",
-						comment.authorId,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							const updateCandidate = draft.find(
-								(c) => c.id === comment.id
-							);
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getCommentPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getComment",
-						comment.id,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be "mutated" like in createSlice
-							if (draft) {
-								draft.upvotes = upvotes;
-								draft.downvotes = downvotes;
-								draft.isUpvoted = isUpvoted;
-								draft.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getCommentsByPostPatchResult.undo();
-					getCommentPatchResult.undo();
-				}
-			},
+			onQueryStarted: (comment, lifecycleApi) =>
+				runOptimistic(lifecycleApi, voteIntent("comment", comment, "down")),
 		}),
 
 		updateComment: builder.mutation<Comment, UpdateCommentRequest>({
-			query: (request) => ({
-				url: `/comments/${request.commentId}`,
-				method: "PATCH",
-				body: request,
-			}),
+			queryFn: serializedQueryFn(
+				(request: UpdateCommentRequest) => `comment:edit:${request.commentId}` as const,
+				(request) => ({
+					url: `/comments/${request.commentId}`,
+					method: "PATCH",
+					body: request,
+				}),
+				(comment: Comment) => comment
+			),
 			invalidatesTags: (_result, error, { authorId }) => error ? [] : profileHistoryTags("comments", authorId),
-			onQueryStarted: async (request, lifecycleApi) => {
-				const getByPostPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByPostId",
-						request.postId!,
-						(draft) => {
-							if (!request.postId) return;
-
-							const updateCandidate = draft.find(
-								(c) => c.id === request.commentId
-							);
-							if (updateCandidate) {
-								updateCandidate.content =
-									request.content ?? updateCandidate.content;
-							}
-						}
-					)
-				);
-
-				const getByJobPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByJobPostingId",
-						request.jobPostingId!,
-						(draft) => {
-							if (!request.jobPostingId) return;
-
-							const updateCandidate = draft.find(
-								(c) => c.id === request.commentId
-							);
-							if (updateCandidate) {
-								updateCandidate.content =
-									request.content ?? updateCandidate.content;
-							}
-						}
-					)
-				);
-
-				const getByUserPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getCommentsByUserId",
-						request.authorId,
-						(draft) => {
-							const updateCandidate = draft.find(
-								(c) => c.id === request.commentId
-							);
-							if (updateCandidate) {
-								updateCandidate.content =
-									request.content ?? updateCandidate.content;
-							}
-						}
-					)
-				);
-
-				const getCommentPatchResult = lifecycleApi.dispatch(
-					commentsApiSlice.util.updateQueryData(
-						"getComment",
-						request.commentId,
-						(draft) => {
-							if (draft) {
-								draft.content =
-									request.content ?? draft.content;
-							}
-						}
-					)
-				);
-
-				// Handle reply edits
-				if (request.parentCommentId) {
-					const getCommentsByPostPatchResult2 = lifecycleApi.dispatch(
-						commentsApiSlice.util.updateQueryData(
-							"getCommentsByPostId",
-							request.postId!,
-							(draft) => {
-								if (!request.postId) return;
-
-								const parent = draft.find(
-									(c) => c.id === request.parentCommentId
-								);
-								if (parent?.replies) {
-									const reply = parent.replies.find(
-										(r) => r.id === request.commentId
-									);
-									if (reply) {
-										reply.content =
-											request.content ?? reply.content;
-									}
-								}
-							}
-						)
-					);
-
-					const getCommentsByJobPatchResult2 = lifecycleApi.dispatch(
-						commentsApiSlice.util.updateQueryData(
-							"getCommentsByJobPostingId",
-							request.jobPostingId!,
-							(draft) => {
-								if (!request.jobPostingId) return;
-
-								const parent = draft.find(
-									(c) => c.id === request.parentCommentId
-								);
-								if (parent?.replies) {
-									const reply = parent.replies.find(
-										(r) => r.id === request.commentId
-									);
-									if (reply) {
-										reply.content =
-											request.content ?? reply.content;
-									}
-								}
-							}
-						)
-					);
-
-					const getCommentPatchResult2 = lifecycleApi.dispatch(
-						commentsApiSlice.util.updateQueryData(
-							"getComment",
-							request.parentCommentId,
-							(draft) => {
-								const parent = draft;
-								if (parent?.replies) {
-									const reply = parent.replies.find(
-										(r) => r.id === request.commentId
-									);
-									if (reply) {
-										reply.content =
-											request.content ?? reply.content;
-									}
-								}
-							}
-						)
-					);
-
-					try {
-						await lifecycleApi.queryFulfilled;
-					} catch {
-						getCommentsByPostPatchResult2.undo();
-						getCommentPatchResult2.undo();
-					}
-				}
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getByPostPatchResult.undo();
-					getByUserPatchResult.undo();
-					getCommentPatchResult.undo();
-				}
-			},
+			onQueryStarted: (request, lifecycleApi) =>
+				runOptimistic(lifecycleApi, editIntent("comment", request.commentId, request)),
 		}),
 
 		deleteComment: builder.mutation<void, DeleteCommentRequest>({

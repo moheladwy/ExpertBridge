@@ -34,6 +34,7 @@ public static class MessageQueries
     {
         return new MessageResponse
         {
+            Id = m.Id,
             ChatId = m.ChatId,
             Content = m.Content,
             CreatedAt = m.CreatedAt.Value,

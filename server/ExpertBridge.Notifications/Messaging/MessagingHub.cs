@@ -12,6 +12,12 @@ public interface IMessagingClient
 {
     /// <summary>Delivers a message to the authenticated recipient's connected clients.</summary>
     Task ReceiveMessage(Message message);
+
+    /// <summary>
+    /// Sent only to the caller, after the connection joined its profile group. Group frames sent from
+    /// then on reach this connection, so a client can safely re-read chat history to close any gap.
+    /// </summary>
+    Task MessagingReady();
 }
 
 /// <summary>
@@ -49,6 +55,9 @@ public sealed class MessagingHub : Hub<IMessagingClient>
         }
 
         await Groups.AddToGroupAsync(Context.ConnectionId, profileId, Context.ConnectionAborted);
+        // The handshake completed before this method ran, so the client cannot treat start() (or a reconnect)
+        // as group membership. Tell it explicitly once the join is done.
+        await Clients.Caller.MessagingReady();
         await base.OnConnectedAsync();
     }
 }

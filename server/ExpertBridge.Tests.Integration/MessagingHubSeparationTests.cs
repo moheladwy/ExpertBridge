@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ExpertBridge.Api.Controllers;
@@ -84,6 +85,17 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
         history.GetArrayLength().ShouldBe(1);
         history[0].GetProperty("content").GetString().ShouldBe(frame.GetProperty("content").GetString());
         history[0].GetProperty("senderId").GetString().ShouldBe(row.Hirer.Id);
+        // PostgreSQL stores microseconds: history is the POST/live timestamp truncated (not rounded) to 6 digits.
+        var postedAt = response.GetProperty("createdAt").GetDateTime().ToUniversalTime();
+        history[0].GetProperty("createdAt").GetDateTime().ToUniversalTime().Ticks
+            .ShouldBe(postedAt.Ticks - postedAt.Ticks % 10);
+        // One stable message id identifies the message in the POST response, the live frame and history.
+        response.TryGetProperty("id", out var responseId).ShouldBeTrue("the POST response carries the message id");
+        responseId.GetString().ShouldNotBeNullOrEmpty();
+        frame.TryGetProperty("id", out var frameId).ShouldBeTrue("the live frame carries the message id");
+        frameId.GetString().ShouldBe(responseId.GetString());
+        history[0].TryGetProperty("id", out var historyId).ShouldBeTrue("history carries the message id");
+        historyId.GetString().ShouldBe(responseId.GetString());
 
         var envelope = publisher.Batches.ShouldHaveSingleItem();
         var preview = envelope.Notifications.ShouldHaveSingleItem();
@@ -234,6 +246,39 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
             .ShouldBe("Stalled broker");
         await using var db = database.CreateContext();
         (await db.Messages.CountAsync(m => m.ChatId == row.Chat.Id)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task MessagingReady_ArrivesOnlyAfterTheGroupJoin()
+    {
+        var row = await SeedChatAsync();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var api = await StartAsync(ChatPublishEndpoint.Create(), services =>
+            services.AddScoped<INotificationProfileGroupResolver>(sp => new GatedProfileGroupResolver(
+                ActivatorUtilities.CreateInstance<NotificationProfileGroupResolver>(sp), gate.Task)));
+        await using var connection = Participant.Build(api, MessagingHubPath, row.Worker.Email);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connection.On("MessagingReady", () => ready.TrySetResult());
+        connection.On<JsonElement>("ReceiveMessage", payload => received.TrySetResult(payload.Clone()));
+
+        await connection.StartAsync();
+
+        // The handshake has completed, but the profile lookup (and so the group join) is still blocked.
+        ready.Task.IsCompleted.ShouldBeFalse();
+        gate.TrySetResult();
+        (await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(10))) == ready.Task)
+            .ShouldBeTrue("MessagingReady must arrive once the connection has joined its profile group");
+
+        var hub = api.Services.GetRequiredService<IHubContext<MessagingHub, IMessagingClient>>();
+        await hub.Clients.Group(row.Worker.Id).ReceiveMessage(new Message
+        {
+            Id = "ready-probe", ChatId = row.Chat.Id, SenderId = row.Hirer.Id, ReceiverId = row.Worker.Id,
+            Content = "after ready", CreatedAt = DateTime.UtcNow
+        });
+        (await Task.WhenAny(received.Task, Task.Delay(TimeSpan.FromSeconds(5))) == received.Task)
+            .ShouldBeTrue("a group frame sent after MessagingReady must reach the connection");
+        (await received.Task).GetProperty("id").GetString().ShouldBe("ready-probe");
     }
 
     [Theory]
@@ -403,7 +448,7 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
                 {
                     await messagingHub.Clients.Group(participant.Profile.Id).ReceiveMessage(new Message
                     {
-                        ChatId = marker, SenderId = marker, ReceiverId = participant.Profile.Id, Content = marker
+                        Id = marker, ChatId = marker, SenderId = marker, ReceiverId = participant.Profile.Id, Content = marker
                     });
                 }
 
@@ -550,6 +595,17 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
         }
     }
 
+    /// <summary>Delegates to the real resolver only after <paramref name="gate"/> completes, holding the group join.</summary>
+    private sealed class GatedProfileGroupResolver(INotificationProfileGroupResolver inner, Task gate)
+        : INotificationProfileGroupResolver
+    {
+        public async Task<string?> GetProfileIdAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
+        {
+            await gate.WaitAsync(cancellationToken);
+            return await inner.GetProfileIdAsync(principal, cancellationToken);
+        }
+    }
+
     /// <summary>A messaging backplane that throws by default, or runs <paramref name="receive"/> (e.g. a stall).</summary>
     private sealed class FailingMessagingHubContext(Func<Task>? receive = null) :
         IHubContext<MessagingHub, IMessagingClient>, IHubClients<IMessagingClient>, IMessagingClient
@@ -570,5 +626,7 @@ public sealed class MessagingHubSeparationTests(PostgresFixture database)
 
         public Task ReceiveMessage(Message message) =>
             receive?.Invoke() ?? throw new InvalidOperationException("Messaging backplane unavailable.");
+
+        public Task MessagingReady() => Task.CompletedTask;
     }
 }

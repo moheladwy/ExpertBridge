@@ -12,6 +12,22 @@ class HubConnectionDouble {
     this.handlers = new Map();
     this.starts = 0;
     this.stops = 0;
+    // Lifecycle callbacks are kept apart from hub event handlers, as in the real HubConnection.
+    this.reconnecting = new Set();
+    this.reconnected = new Set();
+    this.closed = new Set();
+  }
+
+  onreconnecting(callback) {
+    this.reconnecting.add(callback);
+  }
+
+  onreconnected(callback) {
+    this.reconnected.add(callback);
+  }
+
+  onclose(callback) {
+    this.closed.add(callback);
   }
 
   on(event, handler) {
@@ -78,6 +94,18 @@ export const hubs = {
       if (connection.stops === 0) delivered += connection.emit(event, payload);
     }
     return delivered;
+  },
+  /** Runs every open connection's onreconnecting callbacks on exactly this hub URL. */
+  fireReconnecting(url, error) {
+    for (const connection of hubs.to(url)) {
+      if (connection.stops === 0) for (const callback of [...connection.reconnecting]) callback(error);
+    }
+  },
+  /** Runs every open connection's onreconnected callbacks on exactly this hub URL. */
+  fireReconnected(url, connectionId) {
+    for (const connection of hubs.to(url)) {
+      if (connection.stops === 0) for (const callback of [...connection.reconnected]) callback(connectionId);
+    }
   },
   /** Installs start/stop behaviour for connections to this hub URL. */
   configure(url, hook) {

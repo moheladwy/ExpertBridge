@@ -29,6 +29,11 @@ test('job and offer endpoints stay available under their existing endpoint names
   assert.equal(typeof jobOffersApiSlice.useGetMyJobOffersQuery, 'function');
 });
 
+test('the offer-detail query is not exposed because the API has no GET offers/{id} route', () => {
+  assert.equal(jobOffersApiSlice.endpoints.getJobOfferById, undefined);
+  assert.equal(jobOffersApiSlice.useGetJobOfferByIdQuery, undefined);
+});
+
 test('accepting an offer removes it optimistically and refetches server state on failure', async () => {
   let rejectAccept;
   setup(async (request) => {

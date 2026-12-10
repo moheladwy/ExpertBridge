@@ -8,6 +8,12 @@ import { Button } from "@/views/components/ui/button";
 import { Send, Clock, CheckCircle } from "lucide-react";
 import { format, isToday, isYesterday, isSameDay, parseISO } from "date-fns";
 
+const NO_MESSAGES: MessageResponse[] = [];
+
+const isFatalStatus = (error: unknown) =>
+	!!error && typeof error === "object" && "status" in error &&
+	[401, 403, 404].includes((error as { status: unknown }).status as number);
+
 interface ChatComponentProps {
 	chatId: string;
 	currentUserId: string;
@@ -24,11 +30,16 @@ export const ChatComponent: React.FC<ChatComponentProps> = ({
 	const messagesContainerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 
+	// Never read `data`: while a new chatId is pending or failed it still holds the previous chat's messages.
 	const {
-		data: messages = [],
-		isLoading,
+		currentData,
 		error,
+		isFetching,
+		refetch,
 	} = useGetMessagesByChatIdQuery(chatId);
+	const messages = currentData ?? NO_MESSAGES;
+	// An empty array is a loaded chat.
+	const loaded = currentData !== undefined;
 	const [sendMessage, { isLoading: isSending }] = useSendMessageMutation();
 
 	// Auto-scroll to bottom when new messages arrive
@@ -111,7 +122,7 @@ export const ChatComponent: React.FC<ChatComponentProps> = ({
 		const showDateSeparator = shouldShowDateSeparator(msg, previousMessage);
 
 		return (
-			<div key={`${msg.chatId}-${index}`} className="w-full">
+			<div key={msg.id ?? `${msg.chatId}-${index}`} className="w-full">
 				{/* Date Separator */}
 				{showDateSeparator && (
 					<div className="flex justify-center my-4">
@@ -176,7 +187,7 @@ export const ChatComponent: React.FC<ChatComponentProps> = ({
 		);
 	};
 
-	if (isLoading) {
+	if (!loaded && !error) {
 		return (
 			<div className="flex flex-col h-96 bg-secondary rounded-lg">
 				<div className="flex-1 flex items-center justify-center">
@@ -186,11 +197,19 @@ export const ChatComponent: React.FC<ChatComponentProps> = ({
 		);
 	}
 
-	if (error) {
+	if (!loaded || isFatalStatus(error)) {
 		return (
 			<div className="flex flex-col h-96 bg-secondary rounded-lg">
-				<div className="flex-1 flex items-center justify-center">
+				<div className="flex-1 flex flex-col items-center justify-center gap-3">
 					<p className="text-red-500">Failed to load messages</p>
+					<Button
+						type="button"
+						variant="outline"
+						onClick={() => refetch()}
+						disabled={isFetching}
+					>
+						Retry
+					</Button>
 				</div>
 			</div>
 		);
@@ -218,6 +237,23 @@ export const ChatComponent: React.FC<ChatComponentProps> = ({
 					</div>
 				</div>
 			</div>
+
+			{error && (
+				<div
+					role="status"
+					className="bg-red-50 border-b border-red-200 px-4 py-2 text-sm text-red-700 flex items-center justify-between shrink-0"
+				>
+					<span>Couldn't refresh messages</span>
+					<button
+						type="button"
+						onClick={() => refetch()}
+						disabled={isFetching}
+						className="font-medium underline disabled:opacity-50"
+					>
+						Retry
+					</button>
+				</div>
+			)}
 
 			{/* Messages Container */}
 			<div

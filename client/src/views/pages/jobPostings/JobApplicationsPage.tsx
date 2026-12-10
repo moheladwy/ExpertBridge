@@ -202,8 +202,10 @@ const JobApplicationsPage: React.FC = () => {
 		);
 	}
 
+	// Branch on the errors, not on data: a rejected refetch keeps the stale payload in currentData.
 	if (!jobPosting || !applications || (applicationsError && "status" in applicationsError &&
-		[401, 403, 404].some((status) => status === applicationsError.status))) {
+		[401, 403, 404].some((status) => status === applicationsError.status)) ||
+		(jobError && "status" in jobError && [401, 403, 404].includes(jobError.status as number))) {
 		return (
 			<div className="flex flex-col items-center justify-center min-h-screen">
 				<h2 className="text-2xl font-bold text-foreground mb-4">
