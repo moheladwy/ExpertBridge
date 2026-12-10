@@ -4,6 +4,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { apiSlice } from '../src/features/api/apiSlice.ts';
 import { jobPostingsApiSlice } from '../src/features/jobPostings/jobPostingsSlice.ts';
 import { commentsApiSlice } from '../src/features/comments/commentsSlice.ts';
+import { waitFor } from './support/wait-for.mjs';
 
 const { getJobPosting, getJobsCursor, deleteJobPosting, getSimilarJobs, getJobApplications } = jobPostingsApiSlice.endpoints;
 const { getCommentsByJobPostingId } = commentsApiSlice.endpoints;
@@ -205,6 +206,10 @@ test('B1-9 the mounted applications page shows "Job not found" once the deleted 
     await act(async () => reactRoot.unmount());
     // Unmounting starts keepUnusedDataFor timers; reset again so they cannot keep the process alive.
     store.dispatch(apiSlice.util.resetApiState());
+    // RTK's auto-batch notifies subscribers on a ~10 ms timer, and React reads window.event while handling it.
+    // Let that timer fire while window still exists, and skip the shared afterEach reset for this store.
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 50); }); });
+    store = undefined;
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else delete globalThis[key];
@@ -222,6 +227,7 @@ test('B1-9 the mounted applications page shows "Job not found" once the deleted 
     element(MemoryRouter, { initialEntries: ['/job/jp1/applications'] }, element(Routes, {},
       element(Route, { path: '/job/:jobPostingId/applications', element: element(Page) }))))));
   await act(async () => { await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk())); });
+  await waitFor(act, () => /Stale posting title/.test(mount.textContent));
   assert.match(mount.textContent, /Stale posting title/);
 
   deleted = true;
@@ -231,8 +237,8 @@ test('B1-9 the mounted applications page shows "Job not found" once the deleted 
     await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk()));
     await flush();
   });
-  // RTK auto-batches the rejected actions' notifications on a timer; let React observe them.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  // RTK auto-batches the rejected actions' notifications on a timer; wait for React to observe them.
+  await waitFor(act, () => /Job not found/.test(mount.textContent));
   assert.equal(getJobPosting.select('jp1')(store.getState()).error?.status, 404);
   assert.equal(getJobApplications.select('jp1')(store.getState()).error?.status, 500);
   assert.match(mount.textContent, /Job not found/);

@@ -4,6 +4,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { apiSlice } from '../src/features/api/apiSlice.ts';
 import { messagingApiSlice } from '../src/features/messages/messagesSlice.ts';
 import { hubs, MESSAGING_HUB } from './support/signalr-double.mjs';
+import { waitFor } from './support/wait-for.mjs';
 
 const CHAT = 'chat-1';
 const endpoint = messagingApiSlice.endpoints.getMessagesByChatId;
@@ -493,7 +494,8 @@ async function mountChat(t, props) {
   const composer = () => mount.querySelector('input[placeholder="Message Ada..."]') !== null;
   await render(props);
   await settle();
-  return { render, settle, text, buttons, composer };
+  const until = (condition) => waitFor(act, condition);
+  return { render, settle, until, text, buttons, composer };
 }
 
 const refetchChat = (chatId) => store.dispatch(endpoint.initiate(chatId, { forceRefetch: true, subscribe: false }));
@@ -503,12 +505,15 @@ test('C16a switching chats never shows the previous chat, and a failed load offe
   setup({ get: (_n, request) => (new URL(request.url).search.includes('chat-b') ? held.promise
     : [{ ...hist('a1', 0), chatId: 'chat-a' }]) });
   const view = await mountChat(t, { chatId: 'chat-a' });
+  await view.until(() => /a1/.test(view.text()));
   assert.match(view.text(), /a1/);
   await view.render({ chatId: 'chat-b' });
   await view.settle();
+  await view.until(() => !/a1/.test(view.text()));
   assert.doesNotMatch(view.text(), /a1/, 'chat A is not shown while chat B loads');
   held.resolve(Response.json({}, { status: 500 }));
   await view.settle();
+  await view.until(() => /Failed to load messages/.test(view.text()));
   assert.match(view.text(), /Failed to load messages/);
   assert.equal(view.buttons().includes('Retry'), true);
 });
@@ -518,6 +523,7 @@ test('C16b a failed refresh keeps the loaded chat and composer and shows a banne
   const view = await mountChat(t, { chatId: CHAT });
   await refetchChat(CHAT);
   await view.settle();
+  await view.until(() => /Couldn't refresh messages/.test(view.text()));
   assert.match(view.text(), /h1/);
   assert.equal(view.composer(), true);
   assert.match(view.text(), /Couldn't refresh messages/);
@@ -530,6 +536,7 @@ test('C16c an empty loaded chat whose refresh fails shows the banner, not the fa
   const view = await mountChat(t, { chatId: CHAT });
   await refetchChat(CHAT);
   await view.settle();
+  await view.until(() => /Couldn't refresh messages/.test(view.text()));
   assert.match(view.text(), /Couldn't refresh messages/);
   assert.doesNotMatch(view.text(), /Failed to load messages/);
   assert.equal(view.composer(), true);
@@ -540,5 +547,6 @@ test('C16d a refresh that ends 404 shows the fatal panel', { timeout: 10000 }, a
   const view = await mountChat(t, { chatId: CHAT });
   await refetchChat(CHAT);
   await view.settle();
+  await view.until(() => /Failed to load messages/.test(view.text()));
   assert.match(view.text(), /Failed to load messages/);
 });
