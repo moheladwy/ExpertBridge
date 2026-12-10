@@ -28,6 +28,7 @@ namespace ExpertBridge.Extensions.MessageBroker;
 /// </remarks>
 public static class MessageBrokerConfigurations
 {
+
     /// <summary>
     ///     Configures and registers MessageBrokerCredentials as IOptions in the dependency injection container.
     /// </summary>
@@ -122,6 +123,12 @@ public static class MessageBrokerConfigurations
                 configure.AddConsumers(consumerAssembly);
             }
 
+            // The late bus-level retry was inherited by receive endpoints. Register the same policy once per
+            // endpoint, before its consumers are configured, so every auto-configured endpoint (including
+            // notification-sending-pipeline) keeps one initial delivery plus two retries and never stacks them.
+            configure.AddConfigureEndpointsCallback(static (_, endpoint) =>
+                endpoint.UseMessageRetry(retry => retry.Interval(2, 1000)));
+
             // Configure RabbitMQ as the transport layer for MassTransit.
             configure.UsingRabbitMq((ctx, cfg) =>
             {
@@ -138,7 +145,6 @@ public static class MessageBrokerConfigurations
                 // Automatically configure endpoints for all registered consumers.
                 cfg.ConfigureEndpoints(ctx);
                 cfg.UseInstrumentation();
-                cfg.UseMessageRetry(retryConfigurator => { retryConfigurator.Interval(2, 1000); });
                 cfg.ConcurrentMessageLimit = 2;
             });
         });

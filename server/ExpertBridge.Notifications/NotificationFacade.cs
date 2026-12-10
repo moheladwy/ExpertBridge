@@ -21,40 +21,17 @@ using MassTransit;
 
 namespace ExpertBridge.Notifications;
 
-/// <summary>
-///     Provides a facade for creating and sending real-time notifications to users throughout the ExpertBridge platform.
-///     Handles notification generation for various platform events (comments, votes, job applications, messages) and
-///     queues them for asynchronous delivery via SignalR and database persistence.
-/// </summary>
+/// <summary>Creates notifications for platform events and publishes batches to MassTransit.</summary>
 /// <remarks>
-///     This facade implements a Channel-based pipeline architecture for notification processing:
-///     **Notification Flow:**
-///     1. Domain events trigger NotificationFacade methods (e.g., NotifyNewCommentAsync)
-///     2. Facade creates Notification entity with recipient, message, and action URLs
-///     3. Notification is written to Channel&lt;SendNotificationsRequestMessage&gt;
-///     4. NotificationSendingPipelineHandlerWorker reads from channel (background service)
-///     5. Worker persists notification to database
-///     6. Worker broadcasts notification via SignalR to connected clients
-///     **Benefits of Channel-Based Architecture:**
-///     - Decouples notification creation from delivery (non-blocking)
-///     - Provides backpressure handling for high notification volume
-///     - Enables reliable notification processing even during database or SignalR issues
-///     - Supports transaction isolation (notifications don't block main transaction)
-///     **Notification Types Supported:**
-///     - Social interactions: comments, replies, votes on posts/jobs
-///     - Job marketplace: applications, offers, job matches
-///     - Content moderation: deletion notifications
-///     - Real-time chat: new message notifications
-///     All notifications include optional icon URLs for sender profile pictures and action URLs for deep linking into the
-///     application.
+/// The worker persists broker deliveries to the inbox before attempting realtime SignalR delivery.
+/// Direct approval notices are built here and persisted by their caller with the job transition.
 /// </remarks>
 public sealed class NotificationFacade
 {
     private readonly IPublishEndpoint _publishEndpoint;
 
     /// <summary>
-    ///     Initializes a new instance of the <see cref="NotificationFacade" /> class with the notification channel for
-    ///     asynchronous processing.
+    ///     Initializes the <see cref="NotificationFacade" /> with the broker publish endpoint.
     /// </summary>
     /// <param name="publishEndpoint"> The MassTransit publish endpoint for inter-service communication.</param>
     public NotificationFacade(IPublishEndpoint publishEndpoint)
@@ -386,9 +363,11 @@ public sealed class NotificationFacade
         await NotifyInternalAsync(new Notification
         {
             RecipientId = offer.WorkerId,
-            Message = $"{offer.Author.FirstName} wants to hire you: {offer.Title} " +
-                      $"({offer.Budget.ToString("C2", CultureInfo.GetCultureInfo("en-US"))})",
-            ActionUrl = "/offers",
+            Message = NotificationPreview.Format(
+                $"{offer.Author.FirstName} wants to hire you: {offer.Title}",
+                $" ({offer.Budget.ToString("C2", CultureInfo.GetCultureInfo("en-US"))})"),
+            // The worker receives offers; the bare /offers route opens the hirer's Sent tab.
+            ActionUrl = "/offers?tab=received",
             IconUrl = offer.Author.ProfilePictureUrl,
             IconActionUrl = $"/profile/{offer.AuthorId}",
             SenderId = offer.AuthorId
@@ -438,25 +417,13 @@ public sealed class NotificationFacade
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(worker);
 
-        var message = $"{worker.FirstName} submitted your job for approval: {job.Title}";
-        if (message.Length > Notification.MaxMessageLength)
-        {
-            var end = Notification.MaxMessageLength - 1;
-            if (char.IsHighSurrogate(message[end - 1]))
-            {
-                end--;
-            }
-
-            message = string.Concat(message.AsSpan(0, end), "…");
-        }
-
         return new Notification
         {
             RecipientId = job.AuthorId,
             SenderId = worker.Id,
-            Message = message,
+            Message = NotificationPreview.Format($"{worker.FirstName} submitted your job for approval: {job.Title}"),
             ActionUrl = $"/my-jobs/{job.Id}",
-            IconUrl = worker.ProfilePictureUrl,
+            IconUrl = NotificationPreview.FitOptionalIcon(worker.ProfilePictureUrl),
             IconActionUrl = $"/profile/{worker.Id}"
         };
     }
@@ -485,14 +452,16 @@ public sealed class NotificationFacade
     /// <param name="message">The message entity including sender profile and message content.</param>
     /// <param name="receiverId">The profile ID of the message recipient.</param>
     /// <param name="jobId">The job ID associated with the chat conversation for deep linking.</param>
+    /// <param name="cancellationToken">Cancels the broker publish, for example when it exceeds the caller's budget.</param>
     /// <returns>A task representing the asynchronous notification operation.</returns>
     /// <remarks>
     ///     Includes the sender's name, message preview, and a deep link to the chat within the job context.
     ///     The notification icon uses the sender's profile picture.
     /// </remarks>
-    public async Task NotifyNewMessageReceivedAsync(Message message, string receiverId, string jobId)
+    public async Task NotifyNewMessageReceivedAsync(Message message, string receiverId, string jobId,
+        CancellationToken cancellationToken = default)
     {
-        await NotifyInternalAsync(new Notification
+        await PublishAsync([new Notification
         {
             RecipientId = receiverId,
             Message = $"{message.Sender.FirstName} sent you a message: {message.Content}",
@@ -500,30 +469,16 @@ public sealed class NotificationFacade
             IconUrl = message.Sender.ProfilePictureUrl,
             IconActionUrl = $"/profile/{message.SenderId}",
             SenderId = message.SenderId
-        });
+        }], cancellationToken);
     }
 
-    /// <summary>
-    ///     Internal method that filters notifications to prevent self-notification and writes them to the Channel for
-    ///     asynchronous processing.
-    ///     Transforms Core.Entities.Notifications.Notification to SendNotificationMessage for channel communication.
-    /// </summary>
-    /// <param name="notifications">Variable number of notification lists to be queued for processing.</param>
-    /// <returns>A task representing the asynchronous channel write operation.</returns>
-    /// <remarks>
-    ///     This method:
-    ///     1. Filters out notifications where recipient equals sender (prevent self-notification)
-    ///     2. Transforms notifications into SendNotificationMessage DTOs for IPC
-    ///     3. Writes to unbounded channel for consumption by NotificationSendingPipelineHandlerWorker
-    ///     4. Returns immediately without blocking (fire-and-forget pattern)
-    ///     The commented-out database persistence code has been moved to the background worker for better separation of
-    ///     concerns.
-    /// </remarks>
-    private async Task NotifyInternalAsync(params List<Notification> notifications)
+    /// <summary>Filters self-notifications, bounds previews, and awaits publication of the broker batch.</summary>
+    private Task NotifyInternalAsync(params List<Notification> notifications) =>
+        PublishAsync(notifications, CancellationToken.None);
+
+    private async Task PublishAsync(List<Notification> notifications, CancellationToken cancellationToken)
     {
-        var toSend = notifications
-            .Where(n => n.RecipientId != n.SenderId);
-        ;
+        var toSend = notifications.Where(n => n.RecipientId != n.SenderId);
 
         await _publishEndpoint.Publish(new SendNotificationsRequestMessage
         {
@@ -531,12 +486,12 @@ public sealed class NotificationFacade
             {
                 RecipientId = notification.RecipientId,
                 SenderId = notification.SenderId,
-                Message = notification.Message,
+                Message = NotificationPreview.Format(notification.Message),
                 ActionUrl = notification.ActionUrl,
-                IconUrl = notification.IconUrl,
+                IconUrl = NotificationPreview.FitOptionalIcon(notification.IconUrl),
                 IconActionUrl = notification.IconActionUrl,
                 IsRead = notification.IsRead
             }).ToList()
-        });
+        }, cancellationToken);
     }
 }

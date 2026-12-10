@@ -55,7 +55,9 @@ public partial class CreateJobOfferRequestValidator : AbstractValidator<CreateJo
             .GreaterThanOrEqualTo(0)
             .WithMessage("Budget must be greater than or equal to 0")
             .LessThanOrEqualTo(1000000m)
-            .WithMessage("Budget cannot exceed 1,000,000");
+            .WithMessage("Budget cannot exceed 1,000,000")
+            .PrecisionScale(18, 2, ignoreTrailingZeros: true)
+            .WithMessage("Budget cannot have more than two decimal places");
 
         RuleFor(x => x.WorkerId)
             .NotNull().WithMessage("WorkerId cannot be null")

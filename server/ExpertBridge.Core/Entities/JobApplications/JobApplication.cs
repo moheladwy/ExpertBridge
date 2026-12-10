@@ -41,6 +41,9 @@ public sealed class JobApplication : BaseModel, ISoftDeletable
     /// <summary>Gets or sets the job created when this application is accepted.</summary>
     public string? JobId { get; set; }
 
+    /// <summary>The UTC time of rejection, or null if not rejected.</summary>
+    public DateTime? RejectedAt { get; set; }
+
     /// <summary>
     ///     Gets or sets the profile of the applicant.
     /// </summary>

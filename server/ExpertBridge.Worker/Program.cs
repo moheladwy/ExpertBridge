@@ -47,7 +47,8 @@ builder.Services
     .AddScoped<IAiContentDetection>(sp => sp.GetRequiredService<NsfwContentDetectionService>())
     .AddSingleton(TimeProvider.System)
     .AddAuditedAiModeration(builder.Configuration)
-    .AddScoped<MediaPurgeStore>();
+    .AddScoped<MediaPurgeStore>()
+    .AddScoped<NotificationDeliveryStore>();
 var section = builder.Configuration.GetSection(AwsSettings.Section);
 builder.Services.Configure<AwsSettings>(section);
 builder.AddS3ObjectService();

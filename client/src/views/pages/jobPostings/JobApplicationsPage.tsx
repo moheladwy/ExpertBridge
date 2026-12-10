@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { ArrowLeftCircle as CircleArrowLeft } from "lucide-react";
 import {
@@ -22,10 +22,39 @@ import {
 	useGetJobPostingQuery,
 	useGetJobApplicationsQuery,
 } from "@/features/jobPostings/jobPostingsSlice";
-import { useAcceptApplicationMutation } from "@/features/jobs/jobsSlice";
+import { useAcceptApplicationMutation, useRejectApplicationMutation } from "@/features/jobs/jobsSlice";
+import type { JobApplicationResponse } from "@/features/jobPostings/types";
 import defaultProfile from "@/assets/Profile-pic/ProfilePic.svg";
 import TimeAgo from "@/views/components/custom/TimeAgo";
 import useRefetchOnLogin from "@/hooks/useRefetchOnLogin";
+
+type ApplicationAction = "hire" | "reject";
+
+function serverMessage(data: unknown) {
+	if (!data || typeof data !== "object") return undefined;
+	// ProblemDetails uses `detail`; the API's 400 handler puts the user-facing reason in `message`.
+	const reason = "detail" in data && typeof data.detail === "string" ? data.detail
+		: "message" in data && typeof data.message === "string" ? data.message : undefined;
+	return reason?.trim() || undefined;
+}
+
+function applicationError(error: unknown, action: ApplicationAction) {
+	if (error && typeof error === "object" && "status" in error) {
+		if (error.status === 404) return "This application is no longer available.";
+		if (error.status === 400 && "data" in error) {
+			const reason = serverMessage(error.data);
+			if (reason) return reason;
+		}
+		if (error.status === 409 && "data" in error && error.data && typeof error.data === "object" && "code" in error.data) {
+			switch (error.data.code) {
+				case "application_already_hired": return "This applicant has already been hired.";
+				case "application_rejected": return "This application was already rejected.";
+				case "application_hire_unverified": return "A previous hire could not be verified. Contact support before trying again.";
+			}
+		}
+	}
+	return `Could not ${action === "hire" ? "hire this applicant" : "reject this application"}. Refresh and try again.`;
+}
 
 const JobApplicationsPage: React.FC = () => {
 	const { jobPostingId } = useParams<{ jobPostingId: string }>();
@@ -33,20 +62,25 @@ const JobApplicationsPage: React.FC = () => {
 	const [selectedApplicant, setSelectedApplicant] = useState<string | null>(
 		null
 	);
-	const [acceptingApplication, setAcceptingApplication] = useState<
-		string | null
-	>(null);
+	const inFlight = useRef(new Set<string>());
+	const confirmed = useRef(new Set<string>());
+	const inFlightAction = useRef(new Map<string, ApplicationAction>());
+	const [busyRows, setBusyRows] = useState<ReadonlyMap<string, ApplicationAction>>(new Map());
+	const [announcement, setAnnouncement] = useState("");
+	const [rejectedRows, setRejectedRows] = useState<ReadonlySet<string>>(new Set());
+	const [actionErrors, setActionErrors] = useState<Record<string, string | undefined>>({});
 	const [acceptApplication] = useAcceptApplicationMutation();
+	const [rejectApplication] = useRejectApplicationMutation();
 
 	// Fetch job posting and applications
 	const {
-		data: jobPosting,
+		currentData: jobPosting,
 		isLoading: jobLoading,
 		error: jobError,
 	} = useGetJobPostingQuery(jobPostingId!, { skip: !jobPostingId });
 
 	const {
-		data: applications,
+		currentData: applications,
 		isLoading: applicationsLoading,
 		error: applicationsError,
 		refetch,
@@ -119,23 +153,37 @@ const JobApplicationsPage: React.FC = () => {
 		}
 	};
 
-	const handleAcceptApplication = async (applicationId: string) => {
-		setAcceptingApplication(applicationId);
-		try {
-			const jobResponse = await acceptApplication(applicationId).unwrap();
+	const decide = async (application: JobApplicationResponse, action: ApplicationAction) => {
+		const { id, status, jobId } = application;
+		if (!jobPostingId || status !== "Pending" || jobId || confirmed.current.has(id) || inFlight.current.has(id)) return;
+		if (action === "reject" && !window.confirm("Reject this application? This cannot be undone.")) return;
 
-			// Redirect to the job page using the returned job ID
-			navigate(`/my-jobs/${jobResponse.id}`);
+		inFlight.current.add(id);
+		inFlightAction.current.set(id, action);
+		setBusyRows(new Map(inFlightAction.current));
+		setActionErrors((errors) => ({ ...errors, [id]: undefined }));
+		try {
+			if (action === "hire") {
+				const job = await acceptApplication(id).unwrap();
+				navigate(`/my-jobs/${job.id}`);
+			} else {
+				await rejectApplication({ applicationId: id, jobPostingId }).unwrap();
+				confirmed.current.add(id);
+				setRejectedRows(new Set(confirmed.current));
+				setAnnouncement("Application rejected.");
+				// The clicked button is removed; keep keyboard focus on this row's status instead of losing it.
+				document.getElementById(`application-status-${id}`)?.focus();
+			}
 		} catch (error) {
-			console.error("Failed to accept application:", error);
-			// Handle error (show toast, etc.)
-			// You might want to show an error message to the user
+			setActionErrors((errors) => ({ ...errors, [id]: applicationError(error, action) }));
 		} finally {
-			setAcceptingApplication(null);
+			inFlight.current.delete(id);
+			inFlightAction.current.delete(id);
+			setBusyRows(new Map(inFlightAction.current));
 		}
 	};
 
-	if (jobLoading || applicationsLoading) {
+	if (jobLoading || applicationsLoading || (!jobPosting && !jobError) || (!applications && !applicationsError)) {
 		return (
 			<div className="flex justify-center items-center min-h-screen">
 				<div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
@@ -143,7 +191,8 @@ const JobApplicationsPage: React.FC = () => {
 		);
 	}
 
-	if (jobError || applicationsError || !jobPosting) {
+	if (!jobPosting || !applications || (applicationsError && "status" in applicationsError &&
+		[401, 403, 404].some((status) => status === applicationsError.status))) {
 		return (
 			<div className="flex flex-col items-center justify-center min-h-screen">
 				<h2 className="text-2xl font-bold text-foreground mb-4">
@@ -160,7 +209,7 @@ const JobApplicationsPage: React.FC = () => {
 		);
 	}
 
-	const sortedApplications = [...applications!]?.sort((a, b) => {
+	const sortedApplications = [...applications].sort((a, b) => {
 		// Sort by cost (ascending) then by application date (descending)
 		if (a.offeredCost !== b.offeredCost) {
 			return a.offeredCost - b.offeredCost;
@@ -236,6 +285,10 @@ const JobApplicationsPage: React.FC = () => {
 					</Card>
 				</div>
 
+				<p aria-live="polite" className="sr-only">{announcement}</p>
+				{applicationsError && <p role="status" className="mb-4 text-muted-foreground">
+					Could not refresh applications. Showing the last loaded list.
+				</p>}
 				{/* Applications List */}
 				{!applications || applications.length === 0 ? (
 					<Card>
@@ -259,12 +312,14 @@ const JobApplicationsPage: React.FC = () => {
 								application.offeredCost,
 								jobPosting.budget
 							);
-							const isAccepting =
-								acceptingApplication === application.id;
+							const busyAction = busyRows.get(application.id);
+							const busy = busyAction !== undefined;
+							const status = application.jobId ? "Hired" : rejectedRows.has(application.id)
+								? "Rejected" : application.status;
 
 							return (
 								<Card
-									key={application.applicantId}
+									key={application.id}
 									className={`transition-all duration-200 hover:shadow-lg cursor-pointer ${
 										selectedApplicant ===
 										application.applicantId
@@ -406,7 +461,34 @@ const JobApplicationsPage: React.FC = () => {
 											</div>
 										</div>
 
-										{/* Cover Letter - Expandable */}
+										<div className="mt-4 flex flex-wrap items-center gap-3">
+										<Badge id={`application-status-${application.id}`} tabIndex={-1} variant="secondary">
+											{status ?? "Status unavailable"}
+										</Badge>
+										{/* A hidden job's details route returns 404, so link only to a job the server reports available. */}
+										{status === "Hired" && application.jobId && application.jobAvailable && (
+											<Link to={`/my-jobs/${application.jobId}`} className="underline" onClick={(event) => { event.stopPropagation(); }}>
+												View job
+											</Link>
+										)}
+										{status === "Pending" && (
+											<>
+												<Button disabled={busy} aria-busy={busyAction === "hire" || undefined} onClick={(event) => {
+													event.stopPropagation();
+													void decide(application, "hire");
+												}}>{busyAction === "hire" ? "Hiring…" : "Hire This Applicant"}</Button>
+												<Button variant="outline" disabled={busy} aria-busy={busyAction === "reject" || undefined} onClick={(event) => {
+													event.stopPropagation();
+													void decide(application, "reject");
+												}}>{busyAction === "reject" ? "Rejecting…" : "Reject"}</Button>
+											</>
+										)}
+									</div>
+									{actionErrors[application.id] && <p role="alert" className="mt-2 text-destructive">
+										{actionErrors[application.id]}
+									</p>}
+
+									{/* Cover Letter - Expandable */}
 										{selectedApplicant ===
 											application.applicantId &&
 											application.coverLetter && (
@@ -422,29 +504,7 @@ const JobApplicationsPage: React.FC = () => {
 														</p>
 													</div>
 
-													{/* Action Buttons */}
-													<div className="flex gap-3 mt-4">
-														<Button
-															className="bg-green-600 hover:bg-green-700 text-white rounded-full"
-															onClick={(e) => {
-																e.stopPropagation();
-																handleAcceptApplication(
-																	application.id
-																);
-															}}
-															disabled={
-																isAccepting
-															}
-														>
-															{isAccepting ? (
-																<>
-																	<div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-																	Hiring...
-																</>
-															) : (
-																"Hire This Applicant"
-															)}
-														</Button>
+													<div className="mt-4">
 														<Button
 															variant="outline"
 															className="rounded-full"
@@ -457,7 +517,7 @@ const JobApplicationsPage: React.FC = () => {
 																);
 															}}
 															disabled={
-																isAccepting
+																busy
 															}
 														>
 															Send Message

@@ -5,11 +5,12 @@ import { apiSlice } from '../src/features/api/apiSlice.ts';
 import { jobOffersApiSlice } from '../src/features/jobs/jobOffersSlice.ts';
 import { messagingApiSlice } from '../src/features/messages/messagesSlice.ts';
 import { notificationsApiSlice } from '../src/features/notifications/notificationsSlice.ts';
+import { hubs, MESSAGING_HUB, NOTIFICATIONS_HUB } from './support/signalr-double.mjs';
 
 let store;
 afterEach(() => {
   store?.dispatch(apiSlice.util.resetApiState());
-  delete globalThis.__notificationHub;
+  hubs.reset();
 });
 
 function setup(fetchImpl) {
@@ -164,21 +165,24 @@ test('status and delete invalidate cached offer detail by ID', async () => {
 });
 
 test('successful send populates sender cache and duplicate hub delivery is deduplicated', async () => {
-  let receiveMessage;
-  globalThis.__notificationHub = { setHandler: (handler, event) => { if (event === 'ReceiveMessage') receiveMessage = handler; } };
   setup(async (request) => request.method === 'POST'
     ? Response.json(message('hello')) : Response.json([]));
-  await store.dispatch(messagingApiSlice.endpoints.getMessagesByChatId.initiate('chat-1'));
+  await Promise.all([
+    store.dispatch(messagingApiSlice.endpoints.getMessagesByChatId.initiate('chat-1')),
+    store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('user-1')),
+  ]);
   await store.dispatch(messagingApiSlice.endpoints.sendMessage.initiate({ chatId: 'chat-1', content: 'hello' })).unwrap();
   const messages = () => messagingApiSlice.endpoints.getMessagesByChatId.select('chat-1')(store.getState()).data;
+  // The HTTP response alone fills the sender's cache, before any hub event is delivered.
   assert.deepEqual(messages().map(({ content }) => content), ['hello']);
-  receiveMessage(message('hello'));
+  assert.equal(hubs.emit(NOTIFICATIONS_HUB, 'ReceiveMessage', message('legacy bridge copy')), 0);
+  assert.deepEqual(messages().map(({ content }) => content), ['hello']);
+  assert.equal(hubs.emit(MESSAGING_HUB, 'ReceiveMessage', message('hello')), 1);
   assert.deepEqual(messages().map(({ content }) => content), ['hello']);
 });
 
 test('authoritative notification response removes deleted server entries and retains hub arrivals', async () => {
   let resolveList;
-  globalThis.__notificationHub = { setHandler: (handler) => { globalThis.receiveNotification = handler; } };
   setup(() => new Promise((resolve) => { resolveList = resolve; }));
   const query = store.dispatch(notificationsApiSlice.endpoints.getNotifications.initiate('user-1'));
   await new Promise((resolve) => setImmediate(resolve));
@@ -186,21 +190,19 @@ test('authoritative notification response removes deleted server entries and ret
   await query.unwrap();
   const refresh = query.refetch();
   await new Promise((resolve) => setImmediate(resolve));
-  globalThis.receiveNotification(notification('live'));
+  assert.equal(hubs.emit(NOTIFICATIONS_HUB, 'ReceiveNotification', notification('live')), 1);
   resolveList(Response.json([]));
   await refresh.unwrap();
   assert.deepEqual(notificationsApiSlice.endpoints.getNotifications.select('user-1')(store.getState()).data.map(({ id }) => id), ['live']);
 });
 
 test('a duplicate hub event does not keep a deleted server notification alive', async () => {
-  let receiveNotification;
   let current = [notification('old')];
-  globalThis.__notificationHub = { setHandler: (handler) => { receiveNotification = handler; } };
   setup(async () => Response.json(current));
   const endpoint = notificationsApiSlice.endpoints.getNotifications;
   const query = store.dispatch(endpoint.initiate('user-1'));
   await query.unwrap();
-  receiveNotification(notification('old'));
+  assert.equal(hubs.emit(NOTIFICATIONS_HUB, 'ReceiveNotification', notification('old')), 1);
   current = [];
   await query.refetch().unwrap();
   assert.deepEqual(endpoint.select('user-1')(store.getState()).data, []);
@@ -208,11 +210,7 @@ test('a duplicate hub event does not keep a deleted server notification alive', 
 
 test('stale notification entry cleanup preserves replacement hub arrivals', async () => {
   const starts = [];
-  const handlers = [];
-  globalThis.__notificationHub = {
-    setHandler: (handler) => handlers.push(handler),
-    onStart: () => new Promise((resolve) => starts.push(resolve)),
-  };
+  hubs.configure(NOTIFICATIONS_HUB, { onStart: () => new Promise((resolve) => starts.push(resolve)) });
   setup(async () => Response.json([]));
   const endpoint = notificationsApiSlice.endpoints.getNotifications;
   const first = store.dispatch(endpoint.initiate('user-1'));
@@ -222,8 +220,9 @@ test('stale notification entry cleanup preserves replacement hub arrivals', asyn
   const replacement = store.dispatch(endpoint.initiate('user-1'));
   await replacement.unwrap();
   await new Promise((resolve) => setImmediate(resolve));
-  handlers.at(-1)(notification('replacement-arrival'));
-  handlers[0](notification('stale-arrival'));
+  const [stale, current] = hubs.to(NOTIFICATIONS_HUB);
+  assert.equal(current.emit('ReceiveNotification', notification('replacement-arrival')), 1);
+  assert.equal(stale.emit('ReceiveNotification', notification('stale-arrival')), 1);
   assert.deepEqual(endpoint.select('user-1')(store.getState()).data.map(({ id }) => id), ['replacement-arrival']);
   starts[0]();
   await new Promise((resolve) => setImmediate(resolve));

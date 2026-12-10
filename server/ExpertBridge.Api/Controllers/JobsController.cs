@@ -90,10 +90,10 @@ public sealed class JobsController : ControllerBase
 
     [HttpPatch("{jobId}/status")]
     public async Task<JobResponse> UpdateJobLifecycleStatus(
-        [FromRoute] string jobId, [FromBody] UpdateJobStatusRequest request)
+        [FromRoute] string jobId, [FromBody] UpdateJobStatusRequest request, CancellationToken ct)
     {
         var user = await _userService.GetCurrentUserProfileOrThrowAsync();
-        return await _jobService.UpdateJobLifecycleStatusAsync(user, jobId, request);
+        return await _jobService.UpdateJobLifecycleStatusAsync(user, jobId, request, ct);
     }
 
     /// <summary>
@@ -107,12 +107,36 @@ public sealed class JobsController : ControllerBase
     ///     A <see cref="JobResponse" /> object containing details of the job associated with the accepted application.
     /// </returns>
     [HttpPatch("applications/{applicationId}/accept")]
-    public async Task<JobResponse> AcceptApplication([FromRoute] string applicationId)
+    public async Task<ActionResult<JobResponse>> AcceptApplication([FromRoute] string applicationId, CancellationToken ct)
     {
         var user = await _userService.GetCurrentUserProfileOrThrowAsync();
-
-        var job = await _jobService.AcceptApplicationAsync(user, applicationId);
-
-        return job;
+        try
+        {
+            return await _jobService.AcceptApplicationAsync(user, applicationId, ct);
+        }
+        catch (JobApplicationConflictException conflict)
+        {
+            return ApplicationConflict(conflict);
+        }
     }
+
+    [HttpPatch("applications/{applicationId}/reject")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> RejectApplication([FromRoute] string applicationId, CancellationToken ct)
+    {
+        var user = await _userService.GetCurrentUserProfileOrThrowAsync();
+        try
+        {
+            await _jobService.RejectApplicationAsync(user, applicationId, ct);
+            return NoContent();
+        }
+        catch (JobApplicationConflictException conflict)
+        {
+            return ApplicationConflict(conflict);
+        }
+    }
+
+    private ObjectResult ApplicationConflict(JobApplicationConflictException conflict) =>
+        Problem(detail: conflict.Message, statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?> { ["code"] = conflict.Code });
 }

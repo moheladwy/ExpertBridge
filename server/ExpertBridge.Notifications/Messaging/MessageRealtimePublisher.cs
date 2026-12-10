@@ -18,11 +18,15 @@ public sealed class MessageRealtimePublisher
     }
 
     /// <summary>Sends a message to the supplied recipient profile's connections.</summary>
-    public Task SendMessageAsync(string recipientProfileId, Message message)
+    /// <remarks>
+    /// The typed hub client cannot cancel a backplane send in flight; <paramref name="cancellationToken"/> stops the
+    /// caller from waiting for it.
+    /// </remarks>
+    public Task SendMessageAsync(string recipientProfileId, Message message, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(recipientProfileId);
         ArgumentNullException.ThrowIfNull(message);
 
-        return _hubContext.Clients.Group(recipientProfileId).ReceiveMessage(message);
+        return _hubContext.Clients.Group(recipientProfileId).ReceiveMessage(message).WaitAsync(cancellationToken);
     }
 }

@@ -8,7 +8,9 @@ registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '@/lib/util/config') return { url: 'test:config', shortCircuit: true };
     if (specifier === '@/lib/services/TokenManager') return { url: 'test:token', shortCircuit: true };
-    if (specifier === '@/hooks/useIsUserLoggedIn') return { url: 'test:auth', shortCircuit: true };
+    if (specifier === '@/hooks/useIsUserLoggedIn' ||
+      (specifier === './useIsUserLoggedIn' && context.parentURL?.endsWith('/useRefetchOnLogin.ts')))
+      return { url: 'test:auth', shortCircuit: true };
     if (context.parentURL?.endsWith('/useIsUserLoggedIn.ts')) {
       const authMocks = {
         '@/lib/firebase': 'test:firebase',
@@ -20,13 +22,14 @@ registerHooks({
     }
     if (/\/(UpdateProfile|HiringModal)$/.test(specifier)) return { url: 'test:modal', shortCircuit: true };
     if (specifier === '@/app/hooks') return { url: 'test:hooks', shortCircuit: true };
-    if (specifier === '@microsoft/signalr') return { url: 'test:signalr', shortCircuit: true };
+    if (specifier === '@microsoft/signalr')
+      return { url: new URL('./support/signalr-double.mjs', import.meta.url).href, shortCircuit: true };
     const path = specifier.startsWith('@/') ? src + specifier.slice(2)
       : specifier.startsWith('.') && /\.tsx?$/.test(context.parentURL ?? '')
         ? fileURLToPath(new URL(specifier, context.parentURL)) : undefined;
     if (path) {
       for (const suffix of ['', '.ts', '.tsx', '/index.ts']) {
-        if (existsSync(path + suffix) && /\.tsx?$/.test(path + suffix))
+        if (existsSync(path + suffix) && /\.(?:tsx?|svg)$/.test(path + suffix))
           return { url: pathToFileURL(path + suffix).href, shortCircuit: true };
       }
     }
@@ -43,7 +46,6 @@ registerHooks({
       'test:config': 'export default {VITE_SERVER_URL: "https://synthetic.invalid/api"}',
       'test:token': 'export const tokenManager = {getToken: async () => null, clearCache() {}}',
       'test:hooks': 'export const useAppSelector = () => {throw new Error("Unexpected React hook in mutation")}',
-      'test:signalr': 'export class HubConnectionBuilder { withUrl(url, options) { globalThis.__notificationHub?.onUrl?.(url, options); return this } withAutomaticReconnect() { return this } build() { return { start: async () => globalThis.__notificationHub?.onStart?.(), on(event, handler) { globalThis.__notificationHub?.setHandler?.(handler, event); }, stop: async () => { globalThis.__notificationHub?.onStop?.(); } } } }',
     };
     if (url in mocks) return { format: 'module', source: mocks[url], shortCircuit: true };
     if (url.endsWith('.svg')) return { format: 'module', source: 'export default "synthetic.svg"', shortCircuit: true };

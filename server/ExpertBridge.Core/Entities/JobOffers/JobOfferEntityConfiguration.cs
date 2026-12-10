@@ -45,6 +45,9 @@ public class JobOfferEntityConfiguration : IEntityTypeConfiguration<JobOffer>
             .HasForeignKey(j => j.AuthorId)
             .IsRequired();
 
+        builder.Property(j => j.IsAccepted).IsConcurrencyToken();
+        builder.Property(j => j.IsDeclined).IsConcurrencyToken();
+
         builder.Property(j => j.IsDeleted)
             .IsConcurrencyToken();
 

@@ -880,8 +880,22 @@ public sealed class JobPostingService
                 $"User {userProfile.Id} is not authorized to view applications for post {jobPostingId}.");
         }
 
+        // A hired application keeps its status even when its job is hidden; only offer a link the viewer can open.
+        var linkedJobIds = jobPosting.JobApplications.Where(a => a.JobId != null).Select(a => a.JobId!).ToList();
+        var visibleJobIds = linkedJobIds.Count == 0
+            ? []
+            : (await _dbContext.Jobs
+                .Where(j => linkedJobIds.Contains(j.Id) && (j.AuthorId == userProfile.Id || j.WorkerId == userProfile.Id))
+                .Select(j => j.Id)
+                .ToListAsync()).ToHashSet();
+
         return jobPosting.JobApplications
-            .Select(a => a.SelectJobApplicationResponseFromEntity())
+            .Select(a =>
+            {
+                var response = a.SelectJobApplicationResponseFromEntity();
+                response.JobAvailable = response.JobId is not null && visibleJobIds.Contains(response.JobId);
+                return response;
+            })
             .ToList();
     }
 }

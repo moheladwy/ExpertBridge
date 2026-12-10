@@ -17,6 +17,9 @@ public sealed class Notification : BaseModel
     /// <summary>The maximum length of the persisted notification message.</summary>
     public const int MaxMessageLength = 500;
 
+    /// <summary>The maximum number of Unicode characters in a persisted notification icon URL.</summary>
+    public const int MaxIconUrlLength = 2000;
+
     /// <summary>
     ///     Gets or sets the unique identifier of the notification recipient.
     /// </summary>

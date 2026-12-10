@@ -381,7 +381,8 @@ For local Aspire development, start the AppHost once so PostgreSQL exists, run t
 the services. Development and Testing skip the startup schema check, so an unmigrated local database fails on first
 use rather than at startup. Run the migrator again after pulling new migrations. Locally a single owner login is
 fine; in deployed environments, also apply `server/ExpertBridge.ContentMigrator/content-runtime-grants.sql` to each
-runtime login (`psql -X -v runtime_role=<login> -f content-runtime-grants.sql`). The Admin Identity database and the
+runtime login (`psql -X -v runtime_role=<login> -v notification_receipts_worker=<1|0> -f content-runtime-grants.sql`;
+`1` only for the notification Worker's login; the script fails if the flag is omitted). The Admin Identity database and the
 Worker's Quartz database still migrate themselves at startup. See the
 [merge and deploy checklist](docs/issue-367-deletion-audit-and-restore-plan.md#merge-and-deploy-checklist) for the
 production order.

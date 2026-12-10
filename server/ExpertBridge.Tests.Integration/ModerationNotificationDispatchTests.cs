@@ -427,7 +427,6 @@ public sealed class ModerationNotificationDispatchTests(PostgresFixture database
         private sealed class GroupClient(RecordingHub hub, string groupName) : INotificationClient
         {
             public Task ReceiveNotification(NotificationResponse notification) => hub.ReceiveAsync(groupName, notification);
-            public Task ReceiveMessage(Message message) => throw new NotSupportedException();
         }
     }
 

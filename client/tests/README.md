@@ -13,6 +13,11 @@ This does not replace an interactive browser/authentication test.
 
 Notification tests exercise the real RTK Query store and synthetic HTTP/SignalR responses for explicit per-item and bulk reads, optimistic rollback, unread preservation on fetch, stale refetch merging, and hub arrivals.
 
+`@microsoft/signalr` resolves to `tests/support/signalr-double.mjs`. Each connection keeps its own
+handlers under its concrete hub URL. `hubs.emit(url, event, payload)` delivers only to open
+connections on that URL and returns how many handlers ran, so a chat frame sent to the notifications hub
+reaches no listener. Reset it with `hubs.reset()` after each test.
+
 Before implementation, both page wiring checks failed on the eager legacy hooks;
 the legacy endpoint characterization confirmed unbounded posts and comments URLs.
 The old endpoints remain available for existing callers.

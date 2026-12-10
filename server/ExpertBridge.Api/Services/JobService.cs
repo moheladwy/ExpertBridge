@@ -96,10 +96,11 @@ namespace ExpertBridge.Api.Services;
 ///     - Job cancellation with refunds
 ///     Registered as scoped service with per-request lifetime.
 /// </remarks>
-public sealed class JobService
+public sealed partial class JobService
 {
     private readonly IValidator<CreateJobOfferRequest> _createJobOfferValidator;
     private readonly ExpertBridgeDbContext _dbContext;
+    private readonly IDbContextFactory<ExpertBridgeDbContext> _dbFactory;
     private readonly ILogger<JobService> _logger;
     private readonly NotificationFacade _notifications;
     private readonly RecipientRealtimePublisher? _realtimeNotifications;
@@ -109,6 +110,7 @@ public sealed class JobService
     ///     Initializes a new instance of the <see cref="JobService" /> class.
     /// </summary>
     /// <param name="dbContext">The database context for job and related entity operations.</param>
+    /// <param name="dbFactory">Creates isolated contexts for retryable lifecycle writes.</param>
     /// <param name="notifications">The notification facade for real-time alerts.</param>
     /// <param name="logger">The logger for diagnostic information.</param>
     /// <param name="createJobOfferValidator">The validator for job offer creation requests.</param>
@@ -116,6 +118,7 @@ public sealed class JobService
     /// <param name="realtimeNotifications">The publisher for notifications already persisted by the API.</param>
     public JobService(
         ExpertBridgeDbContext dbContext,
+        IDbContextFactory<ExpertBridgeDbContext> dbFactory,
         NotificationFacade notifications,
         ILogger<JobService> logger,
         IValidator<CreateJobOfferRequest> createJobOfferValidator,
@@ -123,6 +126,7 @@ public sealed class JobService
         RecipientRealtimePublisher? realtimeNotifications = null)
     {
         _dbContext = dbContext;
+        _dbFactory = dbFactory;
         _notifications = notifications;
         _realtimeNotifications = realtimeNotifications;
         _logger = logger;
@@ -365,6 +369,9 @@ public sealed class JobService
         return offers;
     }
 
+    private const string OfferAccepted = "accepted";
+    private const string OfferDeclined = "declined";
+
     /// <summary>
     ///     Updates the status of a job offer (accept or decline) by the contractor.
     /// </summary>
@@ -380,7 +387,8 @@ public sealed class JobService
     /// <remarks>
     ///     **Status Logic:**
     ///     - "accepted": Sets IsAccepted=true, IsDeclined=false
-    ///     - Other: Sets IsAccepted=false, IsDeclined=true
+    ///     - "declined": Sets IsDeclined=true
+    ///     - Any other value is rejected with a validation error before the offer is read or changed
     ///     **Authorization:**
     ///     Only the intended worker (WorkerId) can update the offer status.
     ///     Accepting routes through the same job creation path as <see cref="AcceptOfferAsync"/> so the accepted
@@ -402,338 +410,65 @@ public sealed class JobService
             throw new ValidationException(validationResult.Errors);
         }
 
-        var offer = await _dbContext.JobOffers
-            .Include(o => o.Author)
-            .Include(o => o.Worker)
-            .FirstOrDefaultAsync(o => o.Id == jobOfferId && o.WorkerId == worker.Id);
-
-        if (offer == null)
+        // The shared validator also serves job lifecycle labels; an offer response is only ever one of these two.
+        if (request.Status is not (OfferAccepted or OfferDeclined))
         {
-            throw new JobOfferNotFoundException("Job offer not found.");
+            throw new ValidationException([
+                new FluentValidation.Results.ValidationFailure(nameof(request.Status),
+                    $"Status must be \"{OfferAccepted}\" or \"{OfferDeclined}\".")
+            ]);
         }
 
-        if (request.Status == "accepted")
+        if (request.Status == OfferAccepted)
         {
             await AcceptOfferAsync(worker, jobOfferId);
-            offer = await _dbContext.JobOffers
-                .Include(o => o.Author)
-                .Include(o => o.Worker)
-                .FirstAsync(o => o.Id == jobOfferId);
+            var accepted = await WorkerOffers(_dbContext, worker.Id, jobOfferId).AsNoTracking()
+                .Include(o => o.Author).Include(o => o.Worker).SingleOrDefaultAsync()
+                ?? throw new JobOfferNotFoundException("Job offer not found.");
+            return accepted.SelectJobOfferResponseFromEntity();
         }
-        else
+
+        var offer = await WorkerOffers(_dbContext, worker.Id, jobOfferId)
+            .Include(o => o.Author).Include(o => o.Worker).SingleOrDefaultAsync()
+            ?? throw new JobOfferNotFoundException("Job offer not found.");
+        if (offer.JobId != null || offer.IsAccepted)
         {
-            if (offer.JobId != null || offer.IsAccepted)
-            {
-                throw new BadHttpRequestException("An accepted job offer cannot be declined.");
-            }
-
-            var wasAlreadyDeclined = offer.IsDeclined;
-            offer.IsAccepted = false;
-            offer.IsDeclined = true;
-            try
-            {
-                await _dbContext.SaveChangesAsync();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                throw new BadHttpRequestException(
-                    "The job offer changed before it could be declined. Refresh and retry.");
-            }
-
-            if (!wasAlreadyDeclined)
-            {
-                try
-                {
-                    await _notifications.NotifyJobOfferDeclinedAsync(offer, worker);
-                }
-                catch (Exception exception)
-                {
-                    _logger.LogWarning(exception, "Could not deliver declined offer notification for {OfferId}", offer.Id);
-                }
-            }
+            throw new BadHttpRequestException("An accepted job offer cannot be declined.");
         }
+        if (offer.IsDeclined) return offer.SelectJobOfferResponseFromEntity();
 
-        return offer.SelectJobOfferResponseFromEntity();
-    }
-
-    /// <summary>Withdraws an offer that belongs to the hirer and has not become a job.</summary>
-    public async Task WithdrawOfferAsync(Profile hirer, string offerId)
-    {
-        ArgumentNullException.ThrowIfNull(hirer);
-        var offer = await _dbContext.JobOffers.FirstOrDefaultAsync(o => o.Id == offerId && o.AuthorId == hirer.Id);
-        if (offer is null)
-        {
-            throw new JobOfferNotFoundException("Job offer not found.");
-        }
-
-        if (offer.JobId is not null || offer.IsAccepted)
-        {
-            throw new BadHttpRequestException("An accepted job offer cannot be withdrawn.");
-        }
-
-        offer.IsDeleted = true;
-        offer.DeletedAt = DateTime.UtcNow;
+        offer.IsDeclined = true;
         try
         {
             await _dbContext.SaveChangesAsync();
         }
         catch (DbUpdateConcurrencyException)
         {
-            throw new BadHttpRequestException("The job offer changed before it could be withdrawn. Refresh and retry.");
+            _dbContext.Entry(offer).State = EntityState.Detached;
+            await using var db = await _dbFactory.CreateDbContextAsync();
+            var committed = await WorkerOffers(db, worker.Id, jobOfferId).AsNoTracking()
+                .Include(o => o.Author).Include(o => o.Worker).SingleOrDefaultAsync();
+            return committed is { IsDeclined: true, IsAccepted: false, JobId: null }
+                ? committed.SelectJobOfferResponseFromEntity()
+                : throw new BadHttpRequestException("The job offer changed before it could be declined. Refresh and retry.");
         }
-    }
-
-    /// <summary>
-    ///     Accepts a job offer and creates an active Job with associated Chat for coordination.
-    /// </summary>
-    /// <param name="workerProfile">The profile of the contractor accepting the offer.</param>
-    /// <param name="offerId">The unique identifier of the offer to accept.</param>
-    /// <returns>
-    ///     A task representing the asynchronous operation, containing the created <see cref="JobResponse" />.
-    /// </returns>
-    /// <exception cref="JobOfferNotFoundException">
-    ///     Thrown when the offer doesn't exist or the worker is not the intended recipient.
-    /// </exception>
-    /// <remarks>
-    ///     **Acceptance Flow:**
-    ///     1. Validate offer exists and worker is recipient
-    ///     2. Load offer with Author and Worker profiles
-    ///     3. Create Job entity from offer details
-    ///     4. Create Chat for client-contractor communication
-    ///     5. Save to database atomically
-    ///     6. Return JobResponse
-    ///     **Created Entities:**
-    ///     - Job: Active work agreement
-    ///     - Chat: Private conversation channel
-    ///     **Job Properties:**
-    ///     - Title, Description from JobOffer
-    ///     - Budget becomes ActualCost
-    ///     - StartedAt = DateTime.UtcNow
-    ///     - Author/Worker from offer
-    ///     **Post-Acceptance:**
-    ///     - Offer status and its linked job are persisted in the same SaveChanges transaction
-    ///     - Notifications sent to client
-    ///     - Chat available in MessagingService
-    /// </remarks>
-    public async Task<JobResponse> AcceptOfferAsync(
-        Profile workerProfile,
-        string offerId)
-    {
-        ArgumentNullException.ThrowIfNull(workerProfile);
-
-        var offer = await _dbContext.JobOffers
-            .Include(o => o.Author)
-            .Include(o => o.Worker)
-            .FirstOrDefaultAsync(o => o.Id == offerId && o.WorkerId == workerProfile.Id);
-
-        if (offer == null)
-        {
-            throw new JobOfferNotFoundException($"Job offer id={offerId} not found or you are not the worker.");
-        }
-
-        if (offer.JobId is not null)
-        {
-            return await GetJobResponseByIdAsync(offer.JobId);
-        }
-
-        if (offer.IsAccepted)
-        {
-            throw new BadHttpRequestException(
-                "This legacy offer is already marked accepted but has no linked job. Contact support before retrying.");
-        }
-
-        // Older versions created the job before the separate offer-status request, without a source link.
-        // A matching unlinked contract is ambiguous; ask for reconciliation instead of guessing or creating a duplicate.
-        var possibleLegacyJob = await _dbContext.Jobs.IgnoreQueryFilters().AnyAsync(j =>
-            j.JobPostingId == null && j.AuthorId == offer.AuthorId && j.WorkerId == offer.WorkerId
-            && j.Title == offer.Title && j.Description == offer.Description && j.Area == offer.Area
-            && j.ActualCost == offer.Budget && j.StartedAt != null && j.CreatedAt >= offer.CreatedAt
-            && !_dbContext.JobOffers.IgnoreQueryFilters().Any(source => source.JobId == j.Id)
-            && !_dbContext.JobApplications.IgnoreQueryFilters().Any(source => source.JobId == j.Id));
-        if (possibleLegacyJob)
-        {
-            throw new BadHttpRequestException(
-                "A matching legacy job already exists. Contact support to reconcile the offer before retrying.");
-        }
-
-        var job = new Job
-        {
-            Area = offer.Area,
-            AuthorId = offer.AuthorId,
-            Author = offer.Author,
-            Worker = offer.Worker,
-            Description = offer.Description,
-            WorkerId = offer.WorkerId,
-            Title = offer.Title,
-            ActualCost = offer.Budget,
-            Status = JobStatusEnum.Accepted
-        };
-        offer.Job = job;
-        offer.JobId = job.Id;
-        offer.IsAccepted = true;
-        offer.IsDeclined = false;
-
-        JobResponse response;
         try
         {
-            response = await CreateJobInternalAsync(job);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            _dbContext.ChangeTracker.Clear();
-            var existing = await GetLinkedJobResponseAsync(
-                _dbContext.JobOffers.AsNoTracking().Where(o => o.Id == offerId).Select(o => o.JobId));
-            if (existing == null)
-            {
-                throw new BadHttpRequestException(
-                    "The job offer changed before it could be accepted. Refresh and retry.");
-            }
-
-            return existing;
-        }
-
-        try
-        {
-            await _notifications.NotifyJobAcceptedAsync(job, workerProfile, offer.Author);
+            await _notifications.NotifyJobOfferDeclinedAsync(offer, offer.Worker);
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "Could not deliver job acceptance notification for {JobId}", job.Id);
+            _logger.LogWarning(exception, "Could not deliver declined offer notification for {OfferId}", offer.Id);
         }
-        return response;
-    }
-
-    /// <summary>
-    ///     Accepts a job application and creates an active Job with associated Chat.
-    /// </summary>
-    /// <param name="hirerProfile">The profile of the client (job posting author) accepting the application.</param>
-    /// <param name="applicationId">The unique identifier of the job application to accept.</param>
-    /// <returns>
-    ///     A task representing the asynchronous operation, containing the created <see cref="JobResponse" />.
-    /// </returns>
-    /// <exception cref="JobApplicationNotFoundException">
-    ///     Thrown when the application doesn't exist or the user is not the job posting author.
-    /// </exception>
-    /// <remarks>
-    ///     **Application Acceptance Flow:**
-    ///     1. Validate application exists and user is job posting author
-    ///     2. Load application with JobPosting and Applicant
-    ///     3. Create Job from application/posting details
-    ///     4. Create Chat for coordination
-    ///     5. Save atomically
-    ///     **Authorization:**
-    ///     Only the job posting author (hirer) can accept applications.
-    ///     **Job Creation:**
-    ///     - Title, Description from JobPosting
-    ///     - Agreed cost from Application.OfferedCost
-    ///     - Worker from Application.ApplicantId
-    ///     - Author is hirerProfile
-    ///     **Post-Acceptance:**
-    ///     - Application is linked to the accepted job
-    ///     - Applicant receives acceptance notification
-    /// </remarks>
-    public async Task<JobResponse> AcceptApplicationAsync(
-        Profile hirerProfile,
-        string applicationId)
-    {
-        ArgumentNullException.ThrowIfNull(hirerProfile);
-
-        var linkedJobId = await _dbContext.JobApplications
-            .IgnoreQueryFilters()
-            .Where(a => a.Id == applicationId)
-            .Select(a => a.JobId)
-            .FirstOrDefaultAsync();
-
-        if (linkedJobId is not null)
-        {
-            var linkedJob = await _dbContext.Jobs
-                .Include(j => j.Worker)
-                .Include(j => j.Author)
-                .FirstOrDefaultAsync(j => j.Id == linkedJobId && j.AuthorId == hirerProfile.Id);
-
-            if (linkedJob is null)
-            {
-                throw new JobApplicationNotFoundException(
-                    $"Job application id={applicationId} not found or you are not the hirer.");
-            }
-
-            return linkedJob.SelectJobResponseFromFullJob();
-        }
-
-        var application = await _dbContext.JobApplications
-            .Include(a => a.JobPosting)
-            .ThenInclude(posting => posting.Author)
-            .Include(a => a.Applicant)
-            .FirstOrDefaultAsync(a => a.Id == applicationId && a.JobPosting.AuthorId == hirerProfile.Id);
-
-        if (application == null)
-        {
-            throw new JobApplicationNotFoundException(
-                $"Job application id={applicationId} not found or you are not the hirer.");
-        }
-
-        if (application.JobId is not null)
-        {
-            return await GetJobResponseByIdAsync(application.JobId);
-        }
-
-        if (decimal.Round(application.OfferedCost, 2) != application.OfferedCost)
-        {
-            throw new BadHttpRequestException(
-                "The application has an offered cost with more than two decimal places and cannot be accepted without changing the agreed amount.");
-        }
-
-        var job = new Job
-        {
-            Area = application.JobPosting.Area,
-            AuthorId = hirerProfile.Id,
-            Description = application.JobPosting.Content,
-            WorkerId = application.ApplicantId,
-            Worker = application.Applicant,
-            Author = application.JobPosting.Author,
-            Title = application.JobPosting.Title,
-            ActualCost = application.OfferedCost,
-            JobPostingId = application.JobPostingId,
-            Status = JobStatusEnum.Accepted
-        };
-        application.Job = job;
-        application.JobId = job.Id;
-
-        JobResponse response;
-        try
-        {
-            response = await CreateJobInternalAsync(job);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            _dbContext.ChangeTracker.Clear();
-            var existing = await GetLinkedJobResponseAsync(
-                _dbContext.JobApplications.AsNoTracking().Where(a => a.Id == applicationId).Select(a => a.JobId));
-            if (existing == null)
-            {
-                throw new BadHttpRequestException(
-                    "The job application changed before it could be accepted. Refresh and retry.");
-            }
-
-            return existing;
-        }
-
-        try
-        {
-            await _notifications.NotifyJobAcceptedAsync(job, hirerProfile, application.Applicant);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(exception, "Could not deliver job acceptance notification for {JobId}", job.Id);
-        }
-        return response;
+        return offer.SelectJobOfferResponseFromEntity();
     }
 
     /// <summary>Applies a documented job lifecycle transition for the authorized participant.</summary>
     public async Task<JobResponse> UpdateJobLifecycleStatusAsync(
         Profile actor,
         string jobId,
-        UpdateJobStatusRequest request)
+        UpdateJobStatusRequest request,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(actor);
         ArgumentException.ThrowIfNullOrEmpty(jobId);
@@ -751,6 +486,11 @@ public sealed class JobService
             throw new BadHttpRequestException("The requested job status is not valid.");
         }
 
+        if (requestedStatus == JobStatusEnum.InProgress)
+        {
+            return await StartJobAsync(actor.Id, jobId, ct);
+        }
+
         var job = await _dbContext.Jobs
             .Include(j => j.Author)
             .Include(j => j.Worker)
@@ -766,7 +506,7 @@ public sealed class JobService
         var isHirer = job.AuthorId == actor.Id;
         var actorMayRequestStatus = requestedStatus switch
         {
-            JobStatusEnum.InProgress or JobStatusEnum.PendingClientApproval => isWorker,
+            JobStatusEnum.PendingClientApproval => isWorker,
             JobStatusEnum.Completed => isHirer,
             _ => false
         };
@@ -783,7 +523,6 @@ public sealed class JobService
 
         var validTransition = (job.Status, requestedStatus) switch
         {
-            (JobStatusEnum.Accepted, JobStatusEnum.InProgress) when isWorker => true,
             (JobStatusEnum.InProgress, JobStatusEnum.PendingClientApproval) when isWorker => true,
             (JobStatusEnum.PendingClientApproval, JobStatusEnum.Completed) when isHirer => true,
             _ => false
@@ -797,10 +536,6 @@ public sealed class JobService
 
         job.Status = requestedStatus;
         job.UpdatedAt = DateTime.UtcNow;
-        if (requestedStatus == JobStatusEnum.InProgress)
-        {
-            job.StartedAt = job.UpdatedAt;
-        }
         if (requestedStatus == JobStatusEnum.Completed)
         {
             job.IsCompleted = true;
@@ -836,31 +571,17 @@ public sealed class JobService
             throw new BadHttpRequestException("The job status changed before it could be updated. Refresh and retry.");
         }
 
-        try
+        await PublishSavedNoticeAsync(approvalNotice);
+        if (requestedStatus == JobStatusEnum.Completed)
         {
-            if (approvalNotice is not null && _realtimeNotifications is not null)
-            {
-                await _realtimeNotifications.SendNotificationAsync(approvalNotice.RecipientId,
-                    new global::ExpertBridge.Notifications.Models.NotificationResponse
-                    {
-                        Id = approvalNotice.Id,
-                        RecipientId = approvalNotice.RecipientId,
-                        Message = approvalNotice.Message,
-                        CreatedAt = approvalNotice.CreatedAt ?? DateTime.UtcNow,
-                        ActionUrl = approvalNotice.ActionUrl,
-                        IconUrl = approvalNotice.IconUrl,
-                        IconActionUrl = approvalNotice.IconActionUrl,
-                        IsRead = approvalNotice.IsRead
-                    });
-            }
-            else if (requestedStatus == JobStatusEnum.Completed)
+            try
             {
                 await _notifications.NotifyJobCompletedAsync(job, job.Author);
             }
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(exception, "Could not deliver job status notification for {JobId}", job.Id);
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Could not deliver job status notification for {JobId}", job.Id);
+            }
         }
 
         return job.SelectJobResponseFromFullJob();
@@ -893,37 +614,13 @@ public sealed class JobService
     ///     - Chat.JobId set automatically by EF relationship
     ///     This method is private as it should only be called internally after proper validation.
     /// </remarks>
-    private async Task<JobResponse> CreateJobInternalAsync(
-        Job job)
+    private static async Task<JobResponse> CreateJobInternalAsync(
+        Job job, ExpertBridgeDbContext db, CancellationToken ct = default)
     {
-        var chat = new Chat { HirerId = job.AuthorId, WorkerId = job.WorkerId };
-
-
-        await _dbContext.Chats.AddAsync(chat);
-
-        job.Chat = chat;
-
-        await _dbContext.Jobs.AddAsync(job);
-
-        await _dbContext.SaveChangesAsync();
+        job.Chat = new Chat { HirerId = job.AuthorId, WorkerId = job.WorkerId };
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync(ct);
 
         return job.SelectJobResponseFromFullJob();
-    }
-
-    private async Task<JobResponse> GetJobResponseByIdAsync(string jobId)
-    {
-        var job = await _dbContext.Jobs
-            .Include(j => j.Worker)
-            .Include(j => j.Author)
-            .FirstOrDefaultAsync(j => j.Id == jobId);
-
-        return job?.SelectJobResponseFromFullJob()
-               ?? throw new InvalidOperationException($"Accepted job {jobId} could not be found.");
-    }
-
-    private async Task<JobResponse?> GetLinkedJobResponseAsync(IQueryable<string?> jobIdQuery)
-    {
-        var jobId = await jobIdQuery.FirstOrDefaultAsync();
-        return jobId is null ? null : await GetJobResponseByIdAsync(jobId);
     }
 }

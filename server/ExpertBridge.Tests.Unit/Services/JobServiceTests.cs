@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using System.Reflection;
 using ExpertBridge.Api.Services;
 using ExpertBridge.Contract.Messages;
@@ -47,7 +48,7 @@ public sealed class JobServiceTests
 
         var publisher = DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>();
         var proxy = (PublishEndpointProxy)(object)publisher;
-        var service = new JobService(db, new NotificationFacade(publisher), NullLogger<JobService>.Instance,
+        var service = new JobService(db, new TestContextFactory(db), new NotificationFacade(publisher), NullLogger<JobService>.Instance,
             new InlineValidator<CreateJobOfferRequest>(), new InlineValidator<UpdateJobStatusRequest>());
 
         var firstResult = await service.AcceptApplicationAsync(hirer, application.Id);
@@ -93,8 +94,10 @@ public sealed class JobServiceTests
             offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" });
         offerResponse.IsAccepted.ShouldBeTrue();
         offerResponse.IsDeclined.ShouldBeFalse();
-        offer.IsAccepted.ShouldBeTrue();
-        offer.IsDeclined.ShouldBeFalse();
+        db.ChangeTracker.Clear();
+        var persistedOffer = await db.JobOffers.SingleAsync(o => o.Id == offer.Id);
+        persistedOffer.IsAccepted.ShouldBeTrue();
+        persistedOffer.IsDeclined.ShouldBeFalse();
         db.Jobs.Count().ShouldBe(1);
         ((PublishEndpointProxy)(object)publisher).PublishedMessages.Count.ShouldBe(1);
     }
@@ -260,6 +263,8 @@ public sealed class JobServiceTests
 
         var inProgress = await service.UpdateJobLifecycleStatusAsync(
             worker, job.Id, new UpdateJobStatusRequest { Status = "InProgress" });
+        // Production uses a fresh scoped context on the next HTTP command.
+        db.ChangeTracker.Clear();
         var pendingApproval = await service.UpdateJobLifecycleStatusAsync(
             worker, job.Id, new UpdateJobStatusRequest { Status = "PendingClientApproval" });
         var completed = await service.UpdateJobLifecycleStatusAsync(
@@ -275,7 +280,18 @@ public sealed class JobServiceTests
         completed.EndedAt.ShouldNotBeNull();
         completed.IsPaid.ShouldBeFalse();
         retry.Id.ShouldBe(completed.Id);
-        (await db.Notifications.SingleAsync()).RecipientId.ShouldBe(hirer.Id);
+        db.ChangeTracker.Clear();
+        var notices = await db.Notifications.ToListAsync();
+        var startNotice = Assert.Single(notices, n => n.Message.Contains("started your job:", StringComparison.Ordinal));
+        startNotice.Message.ShouldBe($"{worker.FirstName} started your job: {job.Title}");
+        startNotice.SenderId.ShouldBe(worker.Id);
+        startNotice.RecipientId.ShouldBe(hirer.Id);
+        startNotice.ActionUrl.ShouldBe($"/my-jobs/{job.Id}");
+        startNotice.IsRead.ShouldBeFalse();
+        startNotice.IconUrl.ShouldBeNull();
+        var approvalNotice = Assert.Single(notices, n => n.Message.Contains("submitted your job for approval", StringComparison.Ordinal));
+        approvalNotice.RecipientId.ShouldBe(hirer.Id);
+        notices.Count.ShouldBe(2);
         proxy.PublishedMessages.Single().ShouldBeOfType<SendNotificationsRequestMessage>()
             .Notifications.Single().RecipientId.ShouldBe(worker.Id);
     }
@@ -345,6 +361,12 @@ public sealed class JobServiceTests
 
         db.ChangeTracker.Clear();
         db.JobOffers.IgnoreQueryFilters().Single().IsDeleted.ShouldBeTrue();
+        var notice = Assert.Single(await db.Notifications.ToListAsync());
+        notice.RecipientId.ShouldBe(worker.Id);
+        notice.SenderId.ShouldBe(hirer.Id);
+        notice.Message.ShouldBe($"{hirer.FirstName} withdrew the offer for: {offer.Title}");
+        notice.ActionUrl.ShouldBe("/offers?tab=received");
+        notice.IsRead.ShouldBeFalse();
     }
 
     [Fact]
@@ -378,7 +400,7 @@ public sealed class JobServiceTests
     }
 
     private static JobService CreateService(ExpertBridgeDbContext db, IPublishEndpoint publisher) =>
-        new(db, new NotificationFacade(publisher), NullLogger<JobService>.Instance,
+        new(db, new TestContextFactory(db), new NotificationFacade(publisher), NullLogger<JobService>.Instance,
             new InlineValidator<CreateJobOfferRequest>(), new InlineValidator<UpdateJobStatusRequest>());
 
     private static (Profile Hirer, Profile Applicant, JobPosting Posting, JobApplication Application) CreateApplication()
@@ -399,4 +421,12 @@ public sealed class JobServiceTests
         FirstName = id,
         LastName = "Test"
     };
+
+    private sealed class TestContextFactory(ExpertBridgeDbContext context) : IDbContextFactory<ExpertBridgeDbContext>
+    {
+        private readonly DbContextOptions<ExpertBridgeDbContext> _options =
+            (DbContextOptions<ExpertBridgeDbContext>)context.GetService<IDbContextOptions>();
+
+        public ExpertBridgeDbContext CreateDbContext() => new(_options);
+    }
 }

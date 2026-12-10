@@ -90,6 +90,8 @@ export interface ApplyToJobPostingRequest {
 	offeredCost: number;
 }
 
+export type JobApplicationStatus = "Pending" | "Rejected" | "Hired";
+
 export interface JobApplicationResponse {
 	id: string;
 	jobPostingId: string;
@@ -97,6 +99,10 @@ export interface JobApplicationResponse {
 	coverLetter?: string;
 	offeredCost: number;
 	appliedAt: string;
+	jobId?: string | null;
+	/** Whether the linked job is visible to the viewer; a hidden job keeps Hired without a link. */
+	jobAvailable?: boolean;
+	status?: JobApplicationStatus;
 	applicant?: JobApplicant;
 }
 

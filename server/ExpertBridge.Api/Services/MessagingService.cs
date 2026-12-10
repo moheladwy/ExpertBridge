@@ -1,4 +1,5 @@
-﻿using ExpertBridge.Contract.Queries;
+﻿using System.Diagnostics.CodeAnalysis;
+using ExpertBridge.Contract.Queries;
 using ExpertBridge.Contract.Requests.CreateMessage;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.Messages;
@@ -113,9 +114,12 @@ namespace ExpertBridge.Api.Services;
 /// </remarks>
 public sealed class MessagingService
 {
+    /// <summary>Bounds the chat preview broker publish so an outage cannot hold an already-saved send.</summary>
+    private static readonly TimeSpan PreviewPublishTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RealtimeSendTimeout = TimeSpan.FromSeconds(5);
+
     private readonly IValidator<CreateMessageRequest> _createMessageValidator;
     private readonly ExpertBridgeDbContext _dbContext;
-    private readonly LegacyMessageRealtimePublisher _legacyMessageRealtimePublisher;
     private readonly MessageRealtimePublisher _messageRealtimePublisher;
     private readonly ILogger<MessagingService> _logger;
     private readonly NotificationFacade _notifications;
@@ -124,20 +128,18 @@ public sealed class MessagingService
     ///     Initializes a new instance of the <see cref="MessagingService" /> class.
     /// </summary>
     /// <param name="dbContext">The database context for message persistence.</param>
-    /// <param name="realtimePublisher">The recipient-scoped SignalR publisher.</param>
+    /// <param name="messageRealtimePublisher">The recipient-scoped messaging hub publisher.</param>
     /// <param name="notifications">The notification facade for push notifications.</param>
     /// <param name="logger">The logger for diagnostic information.</param>
     /// <param name="createMessageValidator">The validator for message creation requests.</param>
     public MessagingService(
         ExpertBridgeDbContext dbContext,
-        LegacyMessageRealtimePublisher legacyMessageRealtimePublisher,
         MessageRealtimePublisher messageRealtimePublisher,
         NotificationFacade notifications,
         ILogger<MessagingService> logger,
         IValidator<CreateMessageRequest> createMessageValidator)
     {
         _dbContext = dbContext;
-        _legacyMessageRealtimePublisher = legacyMessageRealtimePublisher;
         _messageRealtimePublisher = messageRealtimePublisher;
         _notifications = notifications;
         _logger = logger;
@@ -165,9 +167,10 @@ public sealed class MessagingService
     ///     - Build Message entity with content and sender
     ///     - Set IsConfirmationMessage = false (regular message)
     ///     - Save to database
-    ///     **3. Real-Time Delivery:**
-    ///     - Send push notification to recipient via NotificationFacade
-    ///     - Send to the other participant's profile group via SignalR
+    ///     **3. Post-Save Effects (independent, both awaited):**
+    ///     - Send the full message to the other participant's profile group on the messaging hub, waiting at most five seconds
+    ///     - Publish the bounded inbox preview to the broker, cancelled after five seconds
+    ///     - A failure of either effect is logged and does not fail the committed send or stop the other effect
     ///     - Return message response to sender
     ///     **Security Validation:**
     ///     <code>
@@ -216,7 +219,7 @@ public sealed class MessagingService
     ///     - User not participant: ChatNotFoundException (security)
     ///     - Empty content: Accepted (validation in controller)
     ///     - Database failure: Exception propagated to global handler
-    ///     The method ensures atomic operations: message saved and notifications sent together.
+    ///     Realtime delivery and the inbox preview are best effort after the save; chat history is authoritative.
     /// </remarks>
     public async Task<MessageResponse> CreateAsync(Profile userProfile, CreateMessageRequest request)
     {
@@ -258,9 +261,6 @@ public sealed class MessagingService
 
         var receiverId = userProfile.Id == chat.HirerId ? chat.WorkerId : chat.HirerId;
 
-        // notify the other chat participant
-        await _notifications.NotifyNewMessageReceivedAsync(message, receiverId, chat.Job.Id);
-
         var realtimeMessage = new Notifications.Models.Message
         {
             ChatId = chat.Id,
@@ -271,12 +271,42 @@ public sealed class MessagingService
             CreatedAt = message.CreatedAt.Value
         };
 
-        // Dedicated endpoint for updated clients. Keep the existing authenticated notifications
-        // endpoint receiving the same event while older clients still connect there.
-        await _messageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage);
-        await _legacyMessageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage);
+        // The message is committed. Chat goes only to the messaging hub and the inbox preview goes through the
+        // broker; each effect runs independently and neither failure fails the send.
+        await Task.WhenAll(
+            SendRealtimeMessageAsync(message.Id, receiverId, realtimeMessage),
+            PublishPreviewAsync(message, receiverId, chat.Job.Id));
 
         return message.SelectMessageResponseFromFullMessage();
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification = "Realtime delivery after commit is best effort; history is authoritative.")]
+    private async Task SendRealtimeMessageAsync(string messageId, string receiverId,
+        Notifications.Models.Message realtimeMessage)
+    {
+        using var timeout = new CancellationTokenSource(RealtimeSendTimeout);
+        try
+        {
+            await _messageRealtimePublisher.SendMessageAsync(receiverId, realtimeMessage, timeout.Token);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Could not deliver saved chat message {MessageId} on the messaging hub", messageId);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification = "The inbox preview after commit is best effort; history is authoritative.")]
+    private async Task PublishPreviewAsync(Message message, string receiverId, string jobId)
+    {
+        using var timeout = new CancellationTokenSource(PreviewPublishTimeout);
+        try
+        {
+            await _notifications.NotifyNewMessageReceivedAsync(message, receiverId, jobId, timeout.Token);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Could not enqueue the inbox preview for saved chat message {MessageId}", message.Id);
+        }
     }
 
     /// <summary>

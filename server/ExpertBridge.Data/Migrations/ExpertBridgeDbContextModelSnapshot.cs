@@ -475,6 +475,7 @@ namespace ExpertBridge.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("IsDeleted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<string>("JobId")
@@ -491,6 +492,10 @@ namespace ExpertBridge.Data.Migrations
                     b.Property<decimal>("OfferedCost")
                         .HasColumnType("numeric");
 
+                    b.Property<DateTime?>("RejectedAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ApplicantId");
@@ -500,7 +505,10 @@ namespace ExpertBridge.Data.Migrations
 
                     b.HasIndex("JobPostingId");
 
-                    b.ToTable("JobApplications");
+                    b.ToTable("JobApplications", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JobApplications_RejectionRequiresNoJob", "\"RejectedAt\" IS NULL OR \"JobId\" IS NULL");
+                        });
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.JobCategories.JobCategory", b =>
@@ -559,9 +567,11 @@ namespace ExpertBridge.Data.Migrations
                         .HasColumnType("character varying(1000)");
 
                     b.Property<bool>("IsAccepted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeclined")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeleted")
@@ -807,6 +817,7 @@ namespace ExpertBridge.Data.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeleted")
+                        .IsConcurrencyToken()
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsPaid")
@@ -1461,6 +1472,19 @@ namespace ExpertBridge.Data.Migrations
                     b.HasIndex("IsRead", "CreatedAt");
 
                     b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("ExpertBridge.Core.Entities.Notifications.NotificationDeliveryReceipt", b =>
+                {
+                    b.Property<Guid>("BrokerMessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ItemOrdinal")
+                        .HasColumnType("integer");
+
+                    b.HasKey("BrokerMessageId", "ItemOrdinal");
+
+                    b.ToTable("NotificationDeliveryReceipts", "public");
                 });
 
             modelBuilder.Entity("ExpertBridge.Core.Entities.PostVotes.PostVote", b =>

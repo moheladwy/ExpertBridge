@@ -65,6 +65,7 @@ export const apiSlice = createApi({
     "SimilarPosts",
     "SimilarJobs",
     "JobPosting",
+    "JobApplicationList",
     "JobOffer",
     "Job",
   ],

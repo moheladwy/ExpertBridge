@@ -5,7 +5,6 @@ using System.Reflection;
 using ExpertBridge.Notifications;
 using ExpertBridge.Notifications.Models;
 using Microsoft.AspNetCore.SignalR;
-using RealtimeMessage = ExpertBridge.Notifications.Models.Message;
 using RealtimeNotificationResponse = ExpertBridge.Notifications.Models.NotificationResponse;
 
 namespace ExpertBridge.Tests.Unit.Notifications;
@@ -32,38 +31,21 @@ public sealed class RecipientRealtimePublisherTests
     }
 
     [Fact]
-    public async Task SendMessageAsync_UsesOnlyTheReceiverProfileGroup()
+    public async Task SendNotificationAsync_StopsWaitingForAStalledBackplaneWhenCancelled()
     {
-        var (publisher, hubClientsProxy, clientProxy) = CreateLegacyMessagePublisher();
-        var message = new RealtimeMessage
+        var (publisher, _, clientProxy) = CreatePublisher();
+        clientProxy.Result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+        using var cancellation = new CancellationTokenSource();
+        var send = publisher.SendNotificationAsync("recipient-profile", new RealtimeNotificationResponse
         {
-            SenderId = "sender-profile",
-            ReceiverId = "recipient-profile",
-            ChatId = "chat-1",
-            Content = "Synthetic private message",
-            CreatedAt = DateTime.UtcNow
-        };
+            Id = "notification-1", RecipientId = "recipient-profile", Message = "Stalled", CreatedAt = DateTime.UtcNow
+        }, cancellation.Token);
 
-        await publisher.SendMessageAsync("recipient-profile", message);
+        await cancellation.CancelAsync();
 
-        hubClientsProxy.GroupName.ShouldBe("recipient-profile");
-        hubClientsProxy.BroadcastRequested.ShouldBeFalse();
-        clientProxy.Message.ShouldBe(message);
-    }
-
-    private static (LegacyMessageRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)
-        CreateLegacyMessagePublisher()
-    {
-        var client = DispatchProxy.Create<INotificationClient, NotificationClientProxy>();
-        var clientProxy = (NotificationClientProxy)(object)client;
-        var clients = DispatchProxy.Create<IHubClients<INotificationClient>, HubClientsProxy>();
-        var hubClientsProxy = (HubClientsProxy)(object)clients;
-        hubClientsProxy.Client = client;
-        var hubContext = DispatchProxy.Create<
-            IHubContext<NotificationsHub, INotificationClient>, HubContextProxy>();
-        ((HubContextProxy)(object)hubContext).Clients = clients;
-
-        return (new LegacyMessageRealtimePublisher(hubContext), hubClientsProxy, clientProxy);
+        (await Task.WhenAny(send, Task.Delay(TimeSpan.FromSeconds(5)))).ShouldBe(send,
+            "a cancelled caller must not keep waiting for a stalled backplane send");
+        await Should.ThrowAsync<OperationCanceledException>(send);
     }
 
     private static (RecipientRealtimePublisher Publisher, HubClientsProxy HubClients, NotificationClientProxy Client)
@@ -117,20 +99,14 @@ public class HubClientsProxy : DispatchProxy
 public class NotificationClientProxy : DispatchProxy
 {
     public RealtimeNotificationResponse? Notification { get; private set; }
-    public RealtimeMessage? Message { get; private set; }
+    public Task Result { get; set; } = Task.CompletedTask;
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         if (targetMethod?.Name == nameof(INotificationClient.ReceiveNotification))
         {
             Notification = (RealtimeNotificationResponse)args![0]!;
-            return Task.CompletedTask;
-        }
-
-        if (targetMethod?.Name == nameof(INotificationClient.ReceiveMessage))
-        {
-            Message = (RealtimeMessage)args![0]!;
-            return Task.CompletedTask;
+            return Result;
         }
 
         throw new NotSupportedException($"Unexpected notification client call: {targetMethod?.Name}");

@@ -17,6 +17,8 @@ public class JobApplicationEntityConfiguration : IEntityTypeConfiguration<JobApp
     /// <param name="builder">The entity type builder used to configure the entity.</param>
     public void Configure(EntityTypeBuilder<JobApplication> builder)
     {
+        builder.ToTable("JobApplications", table => table.HasCheckConstraint(
+            "CK_JobApplications_RejectionRequiresNoJob", "\"RejectedAt\" IS NULL OR \"JobId\" IS NULL"));
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id)
             .HasMaxLength(GlobalEntitiesConstraints.MaxIdLength)
@@ -44,6 +46,9 @@ public class JobApplicationEntityConfiguration : IEntityTypeConfiguration<JobApp
 
         builder.Property(j => j.JobId)
             .IsConcurrencyToken();
+
+        builder.Property(j => j.RejectedAt).IsConcurrencyToken();
+        builder.Property(j => j.IsDeleted).IsConcurrencyToken();
 
         builder.HasOne(j => j.Job)
             .WithOne()

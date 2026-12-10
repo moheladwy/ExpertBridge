@@ -41,6 +41,8 @@ public static class JobApplicationQueries
             JobPostingId = j.JobPostingId,
             OfferedCost = j.OfferedCost,
             JobId = j.JobId,
+            Status = j.JobId != null ? JobApplicationStatus.Hired
+                : j.RejectedAt != null ? JobApplicationStatus.Rejected : JobApplicationStatus.Pending,
             AppliedAt = j.CreatedAt!.Value,
             CoverLetter = j.CoverLetter
         };
