@@ -1,3 +1,4 @@
+import type { ThunkAction, UnknownAction } from "@reduxjs/toolkit";
 import { apiSlice } from "./apiSlice";
 import { sessionToken, type StoreApi } from "./session";
 
@@ -28,10 +29,41 @@ const getOrCreate = <K extends object, V>(map: WeakMap<K, V>, key: K, create: ()
 /** The registry key of one cache entry: endpoint name plus serialized argument. */
 export const entryKey = (endpoint: string, arg: unknown) => `${endpoint}(${JSON.stringify(arg ?? null)})`;
 
-const endpoints = apiSlice.endpoints as unknown as Record<string, {
-	select: (arg: unknown) => (state: unknown) => { status: string; requestId?: string };
-	initiate: (arg: unknown, options: { subscribe: boolean; forceRefetch: boolean }) => Promise<any> & { requestId: string };
-}>;
+/** What awaiting a dispatched `initiate` yields (a subset of RTK's query result). */
+export interface ReadResult {
+	isSuccess: boolean;
+	data?: unknown;
+}
+
+interface ReadRequest extends PromiseLike<ReadResult> {
+	requestId: string;
+}
+
+/** The subset of a query endpoint's cache-entry state the helpers read. */
+export interface CacheEntry {
+	status: string;
+	requestId?: string;
+	data?: unknown;
+}
+
+/** The subset of an injected query endpoint the helpers use, independent of its argument and result types. */
+export interface CacheEndpoint {
+	select: (arg: unknown) => (state: unknown) => CacheEntry;
+	initiate: (
+		arg: unknown,
+		options: { subscribe: boolean; forceRefetch: boolean },
+	) => ThunkAction<ReadRequest, unknown, unknown, UnknownAction>;
+}
+
+/**
+ * The injected endpoint with this name. Only own properties are considered, so a name can never resolve to
+ * something inherited from `Object.prototype`. An unknown name throws, as indexing it did.
+ */
+export const cacheEndpoint = (name: string): CacheEndpoint => {
+	const descriptor = Object.getOwnPropertyDescriptor(apiSlice.endpoints, name);
+	if (!descriptor) throw new TypeError(`Unknown endpoint: ${name}`);
+	return descriptor.value as CacheEndpoint;
+};
 
 // ---------- lifecycle tokens ----------
 
@@ -40,7 +72,7 @@ const lifecycles = new WeakMap<Dispatch, Map<string, Lifecycle>>();
 /** Records a new lifecycle as the owner of this entry. Call before the lifecycle's first `await`. */
 export const claimLifecycle = (api: StoreApi, endpoint: string, arg: unknown): Lifecycle => {
 	const lifecycle: Lifecycle = {};
-	getOrCreate(lifecycles, api.dispatch, () => new Map()).set(entryKey(endpoint, arg), lifecycle);
+	getOrCreate(lifecycles, api.dispatch, () => new Map<string, Lifecycle>()).set(entryKey(endpoint, arg), lifecycle);
 	return lifecycle;
 };
 
@@ -70,7 +102,7 @@ export const trackInflightRead = (
 	endpoint: string,
 	arg: unknown,
 ) => {
-	const reads = getOrCreate(inflight, api.dispatch, () => new Map());
+	const reads = getOrCreate(inflight, api.dispatch, () => new Map<string, InflightRead>());
 	const key = entryKey(endpoint, arg);
 	let done!: () => void;
 	const read: InflightRead = { requestId: api.requestId, settled: new Promise<void>((resolve) => { done = resolve; }) };
@@ -90,7 +122,7 @@ interface Slot {
 	token: string;
 	lifecycle?: Lifecycle;
 	dirty: boolean;
-	loop: Promise<any> | null;
+	loop: Promise<ReadResult | undefined> | null;
 }
 
 const slots = new WeakMap<Dispatch, Map<string, Slot>>();
@@ -113,15 +145,16 @@ export function refetchAfterPending(
 	endpoint: string,
 	arg: unknown,
 	{ lifecycle }: { lifecycle?: Lifecycle } = {},
-): Promise<any> {
+): Promise<ReadResult | undefined> {
 	const { dispatch, getState } = api;
+	const target = cacheEndpoint(endpoint);
 	const key = entryKey(endpoint, arg);
-	const bySlot = getOrCreate(slots, dispatch, () => new Map());
+	const bySlot = getOrCreate(slots, dispatch, () => new Map<string, Slot>());
 	const token = sessionToken(api);
-	const entry = () => endpoints[endpoint].select(arg)(getState());
+	const entry = () => target.select(arg)(getState());
 	const live = () => sessionToken(api) === token && (!lifecycle ||
 		(lifecycles.get(dispatch)?.get(key) === lifecycle && entry().status !== "uninitialized"));
-	const pendingRead = (): Promise<unknown> | undefined =>
+	const pendingRead = (): PromiseLike<unknown> | undefined =>
 		inflight.get(dispatch)?.get(key)?.settled
 		?? dispatch(apiSlice.util.getRunningQueryThunk(endpoint as never, arg as never))
 		?? (entry().status === "pending" ? nextTurn() : undefined);
@@ -135,7 +168,7 @@ export function refetchAfterPending(
 	const slot = found;
 	slot.dirty = true;
 	slot.loop ??= (async () => {
-		let last: any;
+		let last: ReadResult | undefined;
 		try {
 			while (slot.dirty) {
 				for (let pending = pendingRead(); pending; pending = pendingRead()) {
@@ -143,7 +176,7 @@ export function refetchAfterPending(
 					if (!live()) return undefined;
 				}
 				if (!live()) return undefined;
-				const request = dispatch(endpoints[endpoint].initiate(arg, { subscribe: false, forceRefetch: true }));
+				const request = dispatch(target.initiate(arg, { subscribe: false, forceRefetch: true }));
 				// A skipped initiate means another read of this entry is pending: wait for it, then try again.
 				if (entry().requestId !== request.requestId) continue;
 				slot.dirty = false;

@@ -2,7 +2,7 @@ import test, { afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { configureStore } from '@reduxjs/toolkit';
 import { apiSlice } from '../src/features/api/apiSlice.ts';
-import { messagingApiSlice } from '../src/features/messages/messagesSlice.ts';
+import { epochMicros, messagingApiSlice } from '../src/features/messages/messagesSlice.ts';
 import { hubs, MESSAGING_HUB } from './support/signalr-double.mjs';
 import { waitFor } from './support/wait-for.mjs';
 
@@ -191,6 +191,43 @@ test('C8b legacy: rows that differ below one millisecond stay two rows', async (
   await flush();
   emit(live('same', 0, { fraction: '123999' }));
   assert.equal(rows().length, 2);
+});
+
+test('epochMicros parses every accepted timestamp shape and leaves anything else unchanged', () => {
+  const second = Date.parse('2026-01-01T00:00:00Z') * 1000;
+  for (const [input, expected] of [
+    ['2026-01-01T00:00:00.1234567Z', second + 123456], // .NET ticks: the 7th digit is truncated
+    ['2026-01-01T00:00:00.123456Z', second + 123456], // PostgreSQL microseconds
+    ['2026-01-01T00:00:00.1Z', second + 100000],
+    ['2026-01-01T00:00:00Z', second],
+    ['2026-01-01T00:00:00', second], // no zone: UTC
+    ['2026-01-01T00:00:00.5', second + 500000],
+    ['2026-01-01T02:00:00.000001+02:00', second + 1],
+    ['2025-12-31T18:30:00-05:30', second],
+  ]) assert.equal(epochMicros(input), expected, input);
+
+  for (const input of [
+    '2026-01-01T00:00:00.12345678Z', // more than 7 fractional digits
+    '2026-01-01T00:00:00.Z', // a dot without digits
+    '2026-01-01T00:00:00.',
+    '2026-01-01T00:00:00z', // lower-case zone
+    '2026-01-01T00:00:00+2:00', // malformed offset
+    '2026-01-01T00:00:00+02:000',
+    '2026-01-01T00:00:00Z ', // trailing text
+    ' 2026-01-01T00:00:00Z', // leading text
+    '2026-01-01 00:00:00Z', // no T
+    '2026-1-01T00:00:00Z',
+    '٢٠٢٦-01-01T00:00:00Z', // non-ASCII digits
+    '2026-13-01T00:00:00Z', // the right shape, but not a date
+    '',
+  ]) assert.equal(epochMicros(input), input, JSON.stringify(input));
+});
+
+test('epochMicros rejects a very long fraction in linear time', () => {
+  const input = `2026-01-01T00:00:00.${'1'.repeat(1_000_000)}!`;
+  const started = performance.now();
+  assert.equal(epochMicros(input), input);
+  assert.ok(performance.now() - started < 1000);
 });
 
 test('C17 a frame for another chat is ignored', async () => {

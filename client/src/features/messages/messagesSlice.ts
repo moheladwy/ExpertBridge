@@ -19,7 +19,40 @@ export const newMessageReceived = createAction<MessageResponse>(
 /** How long to wait for MessagingReady after (re)connecting before catching up anyway (an older API). */
 export const READY_FALLBACK_MS = 3000;
 
-const TIMESTAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?(Z|[+-]\d\d:\d\d)?$/;
+const DIGITS = "0123456789";
+
+/** Whether `text` has exactly the shape of `pattern`, where "d" stands for one ASCII digit. */
+const hasShape = (text: string, pattern: string) => {
+	if (text.length !== pattern.length) return false;
+	for (let index = 0; index < pattern.length; index += 1) {
+		const expected = pattern.charAt(index);
+		const actual = text.charAt(index);
+		if (expected === "d" ? !DIGITS.includes(actual) : actual !== expected) return false;
+	}
+	return true;
+};
+
+/** "", "Z", or a "+hh:mm" / "-hh:mm" offset. */
+const isZone = (zone: string) =>
+	zone === "" || zone === "Z" || ((zone.startsWith("+") || zone.startsWith("-")) && hasShape(zone.slice(1), "dd:dd"));
+
+/**
+ * Splits `yyyy-MM-ddTHH:mm:ss[.f{1,7}][Z|±hh:mm]` into its parts in one linear pass, or returns undefined.
+ */
+const splitTimestamp = (text: string) => {
+	const seconds = text.slice(0, 19);
+	if (!hasShape(seconds, "dddd-dd-ddTdd:dd:dd")) return undefined;
+	let fraction = "";
+	let zone = text.slice(19);
+	if (zone.startsWith(".")) {
+		let end = 1;
+		while (end < zone.length && DIGITS.includes(zone.charAt(end))) end += 1;
+		fraction = zone.slice(1, end);
+		if (fraction.length < 1 || fraction.length > 7) return undefined;
+		zone = zone.slice(end);
+	}
+	return isZone(zone) ? { seconds, fraction, zone } : undefined;
+};
 
 /**
  * Microseconds since the epoch, exact below 2^53. History comes from PostgreSQL with microsecond precision,
@@ -27,11 +60,11 @@ const TIMESTAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?(Z|[+-]\d\d:
  * A timestamp without a zone is UTC. Unparseable strings are returned unchanged.
  */
 export const epochMicros = (createdAt: string): number | string => {
-	const match = TIMESTAMP.exec(createdAt);
-	if (!match) return createdAt;
-	const seconds = Date.parse(match[1] + (match[3] ?? "Z"));
+	const parts = splitTimestamp(createdAt);
+	if (!parts) return createdAt;
+	const seconds = Date.parse(parts.seconds + (parts.zone === "" ? "Z" : parts.zone));
 	if (Number.isNaN(seconds)) return createdAt;
-	return seconds * 1000 + Number((match[2] ?? "").padEnd(6, "0").slice(0, 6));
+	return seconds * 1000 + Number(parts.fraction.padEnd(6, "0").slice(0, 6));
 };
 
 const tuple = (message: MessageResponse) =>
@@ -167,7 +200,8 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 					.build();
 
 				let buffer: MessageResponse[] | null = [];
-				let removed = false;
+				// A property, not a local: cacheEntryRemoved sets it while start() is awaited.
+				const entry = { removed: false };
 				let ready = false;
 				let fallback: ReturnType<typeof setTimeout> | undefined;
 				const seenLive = new MessageIndex();
@@ -178,7 +212,7 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 
 				// Buffers until history has loaded, so a fulfilled GET cannot replace live arrivals.
 				const insert: Insert = (messages) => {
-					if (removed) return;
+					if (entry.removed) return;
 					if (buffer) {
 						buffer.push(...messages);
 						return;
@@ -190,7 +224,7 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				sinksFor(dispatch).set(chatId, insert);
 
 				connection.on("ReceiveMessage", (message: MessageResponse & { receiverId?: string }) => {
-					if (removed || message.chatId !== chatId) return;
+					if (entry.removed || message.chatId !== chatId) return;
 					const seen = seenLive.find(message);
 					if (seen) {
 						if (message.id && !seen.id) seenLive.upgrade(seen, message.id);
@@ -204,7 +238,7 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				// Sent once the connection joined its profile group: history read from now on misses nothing.
 				// Registered before start(), because it can be processed before start() resolves.
 				connection.on("MessagingReady", () => {
-					if (removed) return;
+					if (entry.removed) return;
 					ready = true;
 					clearTimeout(fallback);
 					void catchUp();
@@ -215,10 +249,10 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				});
 				// An older API never sends MessagingReady: catch up after a delay instead.
 				const armFallback = () => {
-					if (ready || removed) return;
+					if (ready || entry.removed) return;
 					clearTimeout(fallback);
 					fallback = setTimeout(() => {
-						if (!ready && !removed) void catchUp();
+						if (!ready && !entry.removed) void catchUp();
 					}, READY_FALLBACK_MS);
 				};
 				connection.onreconnected(armFallback);
@@ -232,20 +266,20 @@ export const messagingApiSlice = apiSlice.injectEndpoints({
 				});
 				// Hooked before start() so a removal while starting stops the connection at once.
 				void cacheEntryRemoved.then(() => {
-					removed = true;
+					entry.removed = true;
 					buffer = null;
 					clearTimeout(fallback);
 					const chats = sinksFor(dispatch);
 					if (chats.get(chatId) === insert) chats.delete(chatId);
 					releaseLifecycle(lifecycleApi, "getMessagesByChatId", chatId, lifecycle);
-					connection.stop().catch((error) => {
+					connection.stop().catch((error: unknown) => {
 						console.error("Stopping the Messaging Hub failed:", error);
 					});
 				});
 
 				try {
 					await connection.start();
-					if (removed) await connection.stop();
+					if (entry.removed) await connection.stop();
 					else armFallback();
 				} catch (error) {
 					console.error(

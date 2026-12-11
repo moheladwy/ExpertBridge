@@ -1,16 +1,20 @@
+import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
 import { apiSlice } from "./apiSlice";
 
 /** The parts of a store, or of an RTK lifecycle API object, that the helpers need. */
 export interface StoreApi {
-	dispatch: (action: any) => any;
-	getState: () => any;
+	dispatch: ThunkDispatch<unknown, unknown, UnknownAction>;
+	getState: () => unknown;
 }
 
 const sessionApi = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
-		apiSession: builder.query<null, void>({ queryFn: () => ({ data: null }) }),
+		apiSession: builder.query<null, undefined>({ queryFn: () => ({ data: null }) }),
 	}),
 });
+
+const selectSession = sessionApi.endpoints.apiSession.select(undefined);
+type SessionRootState = Parameters<typeof selectSession>[0];
 
 /**
  * A store-level generation that changes on every `resetApiState`.
@@ -24,10 +28,13 @@ const sessionApi = apiSlice.injectEndpoints({
  * config), so a focus or online event can never roll the token and cancel pending work.
  */
 export const sessionToken = ({ dispatch, getState }: StoreApi): string => {
-	const select = sessionApi.endpoints.apiSession.select(undefined);
-	if (select(getState()).isUninitialized)
-		dispatch(sessionApi.endpoints.apiSession.initiate(undefined, {
+	const select = () => selectSession(getState() as SessionRootState);
+	if (select().isUninitialized)
+		void dispatch(sessionApi.endpoints.apiSession.initiate(undefined, {
 			subscriptionOptions: { refetchOnFocus: false, refetchOnReconnect: false },
 		}));
-	return select(getState()).requestId!;
+	// initiate() marks the entry pending, with its request id, synchronously.
+	const { requestId } = select();
+	if (requestId === undefined) throw new Error("The API session sentinel did not start.");
+	return requestId;
 };
