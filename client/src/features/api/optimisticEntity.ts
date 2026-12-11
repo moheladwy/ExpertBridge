@@ -88,30 +88,51 @@ export const serializedQueryFn = <A, R, T>(
 type Visit = (row: Row, suffix: string, page?: Row) => void;
 interface Copy {
 	endpoint: string;
-	/** Visits every row (and nested reply) of the cached data. `suffix` tells occurrences of one id apart. */
+	/**
+	 * Visits every row (and nested reply) of the cached data. `suffix` tells occurrences of one id in one copy
+	 * apart: on infinite pages it is the page param plus the row's ordinal among rows with that id on the page,
+	 * so removing another row never changes it.
+	 */
 	rows: (data: unknown, visit: Visit) => void;
+	/** Removes every row with this id (infinite pages only). */
+	remove?: (draft: unknown, id: string) => void;
 }
 
-/** Visits the record rows of a list, keeping each row's position in the list. */
-const eachRecord = (list: unknown, visit: (row: Row, position: number) => void) => {
-	arrayOf(list).forEach((row, position) => {
-		if (isRecord(row)) visit(row, position);
-	});
+/** Visits the record rows of a list. */
+const eachRecord = (list: unknown, visit: (row: Row) => void) => {
+	for (const row of arrayOf(list)) if (isRecord(row)) visit(row);
 };
 
-const pages = (rowsOf: (page: Row) => unknown) => (data: unknown, visit: Visit) => {
-	if (!isRecord(data)) return;
-	const params = arrayOf(data.pageParams).values();
-	arrayOf(data.pages).forEach((page, index) => {
-		const param = params.next();
-		if (!isRecord(page)) return;
-		// The page param, not the index, keeps the key stable when a page is prepended.
-		const suffix = JSON.stringify(param.done ? index : param.value ?? index);
-		eachRecord(rowsOf(page), (row, position) => {
-			visit(row, `#${suffix}#${String(position)}`, page);
+const pages = (
+	rowsOf: (page: Row) => unknown,
+	setRows: (page: Row, rows: unknown[]) => void,
+): Pick<Copy, "rows" | "remove"> => ({
+	rows: (data, visit) => {
+		if (!isRecord(data)) return;
+		const params = arrayOf(data.pageParams).values();
+		arrayOf(data.pages).forEach((page, index) => {
+			const param = params.next();
+			if (!isRecord(page)) return;
+			// The page param, not the index, keeps the key stable when a page is prepended.
+			const suffix = JSON.stringify(param.done ? index : param.value ?? index);
+			const ordinals = new Map<unknown, number>();
+			eachRecord(rowsOf(page), (row) => {
+				const ordinal = ordinals.get(row.id) ?? 0;
+				ordinals.set(row.id, ordinal + 1);
+				visit(row, `#${suffix}#${String(ordinal)}`, page);
+			});
 		});
-	});
-};
+	},
+	remove: (draft, id) => {
+		if (!isRecord(draft)) return;
+		for (const page of arrayOf(draft.pages)) {
+			if (!isRecord(page)) continue;
+			const rows = arrayOf(rowsOf(page));
+			const kept = rows.filter((row) => !isRecord(row) || row.id !== id);
+			if (kept.length !== rows.length) setRows(page, kept);
+		}
+	},
+});
 const root = (withReplies: boolean) => (data: unknown, visit: Visit) => {
 	if (!isRecord(data) || Array.isArray(data)) return;
 	visit(data, "");
@@ -139,7 +160,7 @@ interface KindSpec {
 const JOB_POSTING: KindSpec = {
 	copies: [
 		{ endpoint: "getJobPosting", rows: root(false) },
-		{ endpoint: "getJobsCursor", rows: pages((page) => page.jobPostings) },
+		{ endpoint: "getJobsCursor", ...pages((page) => page.jobPostings, (page, rows) => { page.jobPostings = rows; }) },
 		{ endpoint: "searchJobPosts", rows: entities },
 	],
 	detail: "getJobPosting",
@@ -148,7 +169,7 @@ const JOB_POSTING: KindSpec = {
 const POST: KindSpec = {
 	copies: [
 		{ endpoint: "getPost", rows: root(false) },
-		{ endpoint: "getPostsCursor", rows: pages((page) => page.posts) },
+		{ endpoint: "getPostsCursor", ...pages((page) => page.posts, (page, rows) => { page.posts = rows; }) },
 		{ endpoint: "searchPosts", rows: entities },
 	],
 	detail: "getPost",
@@ -240,7 +261,6 @@ interface Group {
 	kind: EntityKind;
 	id: string;
 	token: string;
-	epoch: number;
 	/** Only grows over the group's lifetime. */
 	touched: Set<string>;
 	/** Group-level server truth for touched fields. */
@@ -252,38 +272,111 @@ interface Group {
 	anyFailed: boolean;
 }
 
-/** Values to re-assert on reads that started before `drainSeq` (they may carry pre-commit data). */
+/**
+ * Values to re-assert on reads that started before `cutoff` (they may carry older data). The cutoff is the
+ * drain for a mutation response, and the start of the authoritative GET for a reconcile.
+ */
 interface Guard {
 	kind: EntityKind;
 	id: string;
 	values: Values;
-	drainSeq: number;
+	cutoff: number;
+}
+
+/** A successful delete, re-applied to reads that started before it (an in-flight append carries the row). */
+interface Removal {
+	kind: EntityKind;
+	id: string;
+	cutoff: number;
+}
+
+/** The occurrence keys written into one cache entry, so they can be released with the entry. */
+interface WrittenCopy {
+	endpoint: string;
+	arg: unknown;
+	keys: Set<string>;
 }
 
 interface Registry {
 	token: string;
 	groups: Map<GroupKey, Group>;
-	epochs: Map<GroupKey, number>;
+	/** Per entity (`kind:id`), per field: bumped by every intent that touches the field. */
+	epochs: Map<string, Map<string, number>>;
+	/** Reconciles in flight, per entity. */
+	reconciling: Map<string, number>;
 	/** Every guard, in installation order; later guards win. */
 	guards: Guard[];
+	removals: Removal[];
 	/** Start sequence of every tracked read in flight, by request id. */
 	reads: Map<string, number>;
 	seq: number;
 	/** The fields the helper last wrote into each row occurrence (overlay, rollback, reconcile or guard). */
 	written: Map<string, Values>;
+	/** `written` keys by cache entry (`copyKey`). */
+	writtenCopies: Map<string, WrittenCopy>;
 }
 
 const registries = new WeakMap<Dispatch, Registry>();
+
+/** Releases the write records of cache entries RTK has removed. */
+const releaseEvicted = (api: StoreApi, reg: Registry) => {
+	if (reg.writtenCopies.size === 0) return;
+	const state = api.getState();
+	for (const [copyKey, copy] of reg.writtenCopies) {
+		if (cacheEndpoint(copy.endpoint).select(copy.arg)(state).status !== "uninitialized") continue;
+		for (const key of copy.keys) reg.written.delete(key);
+		reg.writtenCopies.delete(copyKey);
+	}
+};
 
 /** The registry of this store's current session; a reset starts a fresh one. */
 const registry = (api: StoreApi): Registry => {
 	const token = sessionToken(api);
 	let reg = registries.get(api.dispatch);
 	if (!reg || reg.token !== token) {
-		reg = { token, groups: new Map(), epochs: new Map(), guards: [], reads: new Map(), seq: 0, written: new Map() };
+		reg = { token, groups: new Map(), epochs: new Map(), reconciling: new Map(), guards: [], removals: [],
+			reads: new Map(), seq: 0, written: new Map(), writtenCopies: new Map() };
 		registries.set(api.dispatch, reg);
 	}
+	releaseEvicted(api, reg);
 	return reg;
+};
+
+const recordWrite = (reg: Registry, located: Pick<Located, "copy" | "arg" | "copyKey">, key: string, values: Values) => {
+	reg.written.set(key, new Map([...(reg.written.get(key) ?? []), ...values]));
+	let copy = reg.writtenCopies.get(located.copyKey);
+	if (!copy) {
+		copy = { endpoint: located.copy.endpoint, arg: located.arg, keys: new Set() };
+		reg.writtenCopies.set(located.copyKey, copy);
+	}
+	copy.keys.add(key);
+};
+
+const forgetWrite = (reg: Registry, copyKey: string, key: string) => {
+	reg.written.delete(key);
+	const copy = reg.writtenCopies.get(copyKey);
+	copy?.keys.delete(key);
+	if (copy?.keys.size === 0) reg.writtenCopies.delete(copyKey);
+};
+
+const entityOf = (kind: EntityKind, id: string) => `${kind}:${id}`;
+
+const bumpEpochs = (reg: Registry, kind: EntityKind, id: string, fields: Iterable<string>) => {
+	const entity = entityOf(kind, id);
+	let epochs = reg.epochs.get(entity);
+	if (!epochs) {
+		epochs = new Map();
+		reg.epochs.set(entity, epochs);
+	}
+	for (const field of fields) epochs.set(field, (epochs.get(field) ?? 0) + 1);
+};
+
+/** Drops an entity's epochs once no active group or reconcile can compare against them. */
+const retireEpochs = (reg: Registry, kind: EntityKind, id: string) => {
+	const entity = entityOf(kind, id);
+	if (reg.reconciling.has(entity)) return;
+	for (const group of reg.groups.values()) if (group.kind === kind && group.id === id) return;
+	reg.epochs.delete(entity);
 };
 
 const applyVote = (state: Values, direction: "up" | "down"): Values => {
@@ -329,7 +422,7 @@ const writeCopy = (
 			const values = valuesFor(row.id, key, row);
 			if (!values || values.size === 0) return;
 			Object.assign(row, Object.fromEntries(values));
-			reg.written.set(key, new Map([...(reg.written.get(key) ?? []), ...values]));
+			recordWrite(reg, located, key, values);
 		});
 	}, false));
 };
@@ -373,9 +466,12 @@ const writeEntity = (api: StoreApi, reg: Registry, kind: EntityKind, id: string)
 	}
 };
 
+/** Keeps guards and removals only while a read that started before them is still in flight. */
 const pruneGuards = (reg: Registry) => {
 	const starts = [...reg.reads.values()];
-	reg.guards = reg.guards.filter((guard) => starts.some((start) => start < guard.drainSeq));
+	const needed = ({ cutoff }: { cutoff: number }) => starts.some((start) => start < cutoff);
+	reg.guards = reg.guards.filter(needed);
+	reg.removals = reg.removals.filter(needed);
 };
 
 const installGuard = (reg: Registry, guard: Guard) => {
@@ -386,15 +482,30 @@ const installGuard = (reg: Registry, guard: Guard) => {
 // ---------- 5. authoritative reconcile ----------
 
 const reconcile = async (api: StoreApi, reg: Registry, group: Group, drainSeq: number) => {
-	const epochAtRequest = reg.epochs.get(group.key);
-	const result = await refetchAfterPending(api, specOf(group.kind).detail, group.id);
-	// Keep the folded or rolled-back state when the session reset or the read failed.
-	if (sessionToken(api) !== group.token || !result?.isSuccess || !isRecord(result.data)) return;
-	// A newer group began after the read was requested; its own settle or reconcile is authoritative.
-	if (reg.epochs.get(group.key) !== epochAtRequest) return;
-	const values = pick(group.touched, valuesOf(result.data));
-	writeCopies(api, reg, group.kind, group.id, () => values);
-	installGuard(reg, { kind: group.kind, id: group.id, values, drainSeq });
+	const entity = entityOf(group.kind, group.id);
+	reg.reconciling.set(entity, (reg.reconciling.get(entity) ?? 0) + 1);
+	const epochsAtRequest = new Map(reg.epochs.get(entity));
+	let readStart: number | undefined;
+	try {
+		const result = await refetchAfterPending(api, specOf(group.kind).detail, group.id, {
+			onSend: (requestId) => { readStart = reg.reads.get(requestId); },
+		});
+		// Keep the folded or rolled-back state when the session reset or the read failed.
+		if (sessionToken(api) !== group.token || !result?.isSuccess || !isRecord(result.data)) return;
+		// A newer intent on a field since the read was requested is authoritative for that field only.
+		const epochs = reg.epochs.get(entity);
+		const current = [...group.touched].filter((field) => epochs?.get(field) === epochsAtRequest.get(field));
+		const values = pick(current, valuesOf(result.data));
+		if (values.size === 0) return;
+		writeCopies(api, reg, group.kind, group.id, () => values);
+		// Reads that started before this authoritative GET may still carry older values.
+		installGuard(reg, { kind: group.kind, id: group.id, values, cutoff: readStart ?? drainSeq });
+	} finally {
+		const left = (reg.reconciling.get(entity) ?? 1) - 1;
+		if (left > 0) reg.reconciling.set(entity, left);
+		else reg.reconciling.delete(entity);
+		retireEpochs(reg, group.kind, group.id);
+	}
 };
 
 const drain = (api: StoreApi, reg: Registry, group: Group) => {
@@ -402,7 +513,7 @@ const drain = (api: StoreApi, reg: Registry, group: Group) => {
 	if (group.anySucceeded) {
 		const values = pick(group.touched, group.confirmed);
 		writeCopies(api, reg, group.kind, group.id, () => values);
-		installGuard(reg, { kind: group.kind, id: group.id, values, drainSeq });
+		installGuard(reg, { kind: group.kind, id: group.id, values, cutoff: drainSeq });
 	} else {
 		// Every intent failed: restore each occurrence to its own preimage, unless someone else changed it since
 		// the helper last wrote there (compare-and-swap). Those are left to the reconcile.
@@ -416,6 +527,7 @@ const drain = (api: StoreApi, reg: Registry, group: Group) => {
 	if (reg.groups.get(group.key) === group) reg.groups.delete(group.key);
 	writeEntity(api, reg, group.kind, group.id);
 	if (group.anyFailed) void reconcile(api, reg, group, drainSeq);
+	retireEpochs(reg, group.kind, group.id);
 };
 
 export interface OptimisticSpec {
@@ -445,14 +557,13 @@ export const runOptimistic = async (api: MutationLifecycle, spec: OptimisticSpec
 	let group = reg.groups.get(key);
 	const created = !group;
 	if (!group) {
-		const epoch = (reg.epochs.get(key) ?? 0) + 1;
-		reg.epochs.set(key, epoch);
-		group = { key, kind, id, token: reg.token, epoch, touched: new Set(), confirmed: new Map(), intents: [],
+		group = { key, kind, id, token: reg.token, touched: new Set(), confirmed: new Map(), intents: [],
 			preimages: new Map(), anySucceeded: false, anyFailed: false };
 		reg.groups.set(key, group);
 	}
 	const current = group;
 	const fields = intent.type === "vote" ? [...VOTE_FIELDS] : [...intent.values.keys()];
+	bumpEpochs(reg, kind, id, fields);
 	const added = fields.filter((field) => !current.touched.has(field));
 	added.forEach((field) => current.touched.add(field));
 	if (intent.type === "vote") {
@@ -493,6 +604,28 @@ export const runOptimistic = async (api: MutationLifecycle, spec: OptimisticSpec
 	else drain(api, reg, current);
 };
 
+/**
+ * Records a successful delete. The caller still filters the cached copies at once; this re-applies the removal to
+ * located reads already in flight (an infinite append carries the pages it read at request start).
+ */
+export const recordRemoval = (api: StoreApi, kind: EntityKind, id: string) => {
+	const reg = registry(api);
+	reg.removals.push({ kind, id, cutoff: ++reg.seq });
+	pruneGuards(reg);
+};
+
+/**
+ * Test-only view of a store's registry. Pass the lifecycle `dispatch` (the one handed to `queryFn`), not
+ * `store.dispatch`.
+ */
+export const inspectOptimisticRegistry = (api: Pick<StoreApi, "dispatch">) => {
+	const reg = registries.get(api.dispatch);
+	return {
+		written: reg ? [...reg.written.keys()] : [],
+		epochs: reg ? [...reg.epochs.keys()] : [],
+	};
+};
+
 // ---------- 4. located reads ----------
 
 interface ReadLifecycle extends StoreApi {
@@ -523,16 +656,23 @@ export const trackLocatedRead = (kind: EntityKind, endpoint: string) => async (a
 		const copy = specOf(kind).copies.find((each) => each.endpoint === endpoint);
 		if (!copy) return;
 		const located = { copy, arg, copyKey: entryKey(endpoint, arg) };
+		const { remove } = copy;
+		const removed = reg.removals.filter((removal) => removal.kind === kind && startSeq < removal.cutoff);
+		if (remove && removed.length > 0) {
+			api.dispatch(util.updateQueryData(endpoint, arg, (draft) => {
+				for (const removal of removed) remove(draft, removal.id);
+			}));
+		}
 		const carriedKeys = new Set<string>();
 		copy.rows(data, (row, suffix, page) => {
 			if (typeof row.id !== "string") return;
 			const key = occurrenceKey(kind, row.id, located.copyKey, suffix);
 			if (page !== undefined && carried.has(page)) carriedKeys.add(key);
-			else reg.written.delete(key); // a network row is server data: forget older helper writes
+			else forgetWrite(reg, located.copyKey, key); // a network row is server data: forget older helper writes
 		});
 		writeCopy(api, reg, kind, located, (_id, key) => (carriedKeys.has(key) ? reg.written.get(key) : undefined));
 		for (const guard of reg.guards) {
-			if (guard.kind !== kind || startSeq >= guard.drainSeq) continue;
+			if (guard.kind !== kind || startSeq >= guard.cutoff) continue;
 			writeCopy(api, reg, kind, located, (rowId) => (rowId === guard.id ? guard.values : undefined));
 		}
 		const groups = [...reg.groups.values()].filter((group) => group.kind === kind);

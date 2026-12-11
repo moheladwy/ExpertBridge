@@ -8,6 +8,7 @@ import { jobPostingsApiSlice } from '../src/features/jobPostings/jobPostingsSlic
 import { postsApiSlice } from '../src/features/posts/postsSlice.ts';
 import { commentsApiSlice } from '../src/features/comments/commentsSlice.ts';
 import { searchApiSlice } from '../src/features/search/searchSlice.ts';
+import { inspectOptimisticRegistry } from '../src/features/api/optimisticEntity.ts';
 
 const J = jobPostingsApiSlice.endpoints;
 const P = postsApiSlice.endpoints;
@@ -941,6 +942,136 @@ test('A26 (v) duplicate pages with two failed intents stay restored after a late
   await next;
   await settle();
   assert.deepEqual(s.upvotes(), [0, 4], 'still restored after the append');
+});
+
+// ---------- CodeRabbit review (#460) ----------
+
+const feedIdsOf = (st) => J.getJobsCursor.select(undefined)(st.getState()).data.pages
+  .map((page) => page.jobPostings.map(({ id }) => id));
+const feedRow = (st, id) => J.getJobsCursor.select(undefined)(st.getState()).data.pages
+  .flatMap((page) => page.jobPostings).find((row) => row.id === id);
+const searchRow = (st, id) => S.searchJobPosts.select({ query: 'x' })(st.getState()).data?.entities[id];
+
+/** The lifecycle `dispatch` the helper registries are keyed by (shared by queryFn and onQueryStarted). */
+const probeApi = apiSlice.injectEndpoints({ endpoints: (builder) => ({
+  registryProbe: builder.query({ queryFn: (_arg, api) => ({ data: { dispatch: api.dispatch } }) }),
+}) });
+async function lifecycleDispatch(st) {
+  const probe = st.dispatch(probeApi.endpoints.registryProbe.initiate(undefined));
+  const { data } = await probe;
+  probe.unsubscribe();
+  return data.dispatch;
+}
+
+test('CR1 deleting another row on the page keeps the rollback key of a failed vote', async () => {
+  const s = feedScenario({ 1: feedBody('jobPostings', [posting('jp1'), posting('jp2')]) });
+  s.net.route('DELETE /jobPostings/jp1', () => new Response(null, { status: 204 }));
+  await s.v.copies[0].prime(s.store);
+  s.store.dispatch(J.upvoteJobPosting.initiate(feedRow(s.store, 'jp2')));
+  await flush();
+  assert.equal(feedRow(s.store, 'jp2').upvotes, 1);
+  await s.store.dispatch(J.deleteJobPosting.initiate('jp1')).unwrap();
+  await settle();
+  assert.deepEqual(feedIdsOf(s.store), [['jp2']], 'B shifted to position 0');
+  s.net.patches[0].respond(500);
+  await settle();
+  // GET /jobPostings/jp2 has no route, so the reconcile fails (404) and the rollback must stand on its own.
+  assert.deepEqual(pick(feedRow(s.store, 'jp2'), VOTE), neutral);
+});
+
+test('CR2 records for an evicted cache entry and retired epochs are released', async () => {
+  const s = scenario('job');
+  s.net.route('GET /search/jobs', () => [s.server.entity]);
+  await s.prime();
+  const search = s.store.dispatch(S.searchJobPosts.initiate({ query: 'x' }));
+  await search;
+  s.vote('up');
+  await flush();
+  s.net.patches[0].respond(200, s.v.make({ upvotes: 1, isUpvoted: true }));
+  await settle();
+  const dispatch = await lifecycleDispatch(s.store);
+  assert.ok(inspectOptimisticRegistry({ dispatch }).written.some((key) => key.includes('searchJobPosts')),
+    'the vote wrote into the search copy');
+  search.unsubscribe();
+  s.store.dispatch(apiSlice.internalActions.removeQueryResult({ queryCacheKey: search.queryCacheKey }));
+  await s.forceDetail();
+  await settle();
+  const registry = inspectOptimisticRegistry({ dispatch });
+  assert.deepEqual(registry.written.filter((key) => key.includes('searchJobPosts')), [], 'search records released');
+  assert.ok(registry.written.some((key) => key.includes('getJobsCursor')), 'live copies keep their records');
+  assert.deepEqual(registry.epochs, [], 'no group or reconcile needs an epoch');
+});
+
+test('CR3 a newer edit discards an older reconcile only for the fields it touched', async () => {
+  const s = scenario('job');
+  s.net.route('GET /search/jobs', () => [s.server.entity]);
+  await s.prime();
+  await s.store.dispatch(S.searchJobPosts.initiate({ query: 'x' }));
+  s.edit({ budget: 50 });
+  await flush();
+  // The budget PATCH commits but reports failure; the reconcile GET is held.
+  s.server.entity = s.v.make({ budget: 50 });
+  s.net.hold('/jobPostings/jp1');
+  s.net.hold('/jobPostings/jp1');
+  s.net.hold('/jobPostings/feed');
+  s.net.patches[0].respond(500);
+  await settle();
+  s.edit({ title: 'X' });
+  await flush();
+  s.server.entity = s.v.make({ budget: 50, title: 'X' });
+  s.net.patches[1].respond(200, s.server.entity);
+  await settle();
+  s.net.release('/jobPostings/jp1', s.v.make({ budget: 50 }));
+  await settle();
+  const copies = [...s.occurrences(), searchRow(s.store, 'jp1')];
+  assert.equal(copies.length, 3);
+  assert.deepEqual(copies.map((row) => pick(row, ['budget', 'title'])), copies.map(() => ({ budget: 50, title: 'X' })));
+});
+
+test('CR4 a search that started while the reconcile waited shows the reconciled count', async () => {
+  const s = scenario('job');
+  s.net.route('GET /search/jobs', () => [s.server.entity]);
+  await s.prime();
+  await s.store.dispatch(S.searchJobPosts.initiate({ query: 'x' }));
+  s.vote('up');
+  await flush();
+  s.net.hold('/jobPostings/jp1');
+  s.forceDetail();
+  await flush();
+  s.net.patches[0].respond(500);
+  await settle();
+  // The reconcile is waiting on the pending detail GET; a search starts now and captures the old count.
+  s.net.hold('/search/jobs');
+  const staleSearch = s.store.dispatch(S.searchJobPosts.initiate({ query: 'x' }, { forceRefetch: true, subscribe: false }));
+  await flush();
+  s.server.entity = s.v.make({ upvotes: 3 });
+  s.net.release('/jobPostings/jp1', s.v.make());
+  await settle();
+  assert.equal(J.getJobPosting.select('jp1')(s.store.getState()).data.upvotes, 3, 'the reconcile read the newer count');
+  s.net.release('/search/jobs', [s.v.make()]);
+  await staleSearch;
+  await settle();
+  assert.equal(searchRow(s.store, 'jp1').upvotes, 3);
+});
+
+test('CR6 a posting deleted while a feed append is in flight does not come back', async () => {
+  const s = feedScenario({ 1: feedBody('jobPostings', [posting('jp1'), posting('jp2')], 'c1'),
+    2: feedBody('jobPostings', [posting('jp3')]) });
+  s.net.route('DELETE /jobPostings/jp1', () => new Response(null, { status: 204 }));
+  await s.v.copies[0].prime(s.store);
+  s.net.hold('/jobPostings/feed');
+  const next = s.next();
+  await flush();
+  await s.store.dispatch(J.deleteJobPosting.initiate('jp1')).unwrap();
+  await flush();
+  assert.deepEqual(feedIdsOf(s.store), [['jp2']], 'the immediate filter');
+  // Freeze any feed refetch, so only the append itself is observed.
+  s.net.hold('/jobPostings/feed');
+  s.net.hold('/jobPostings/feed');
+  s.net.release('/jobPostings/feed', feedBody('jobPostings', [posting('jp3')]));
+  await next;
+  await settle();
+  assert.deepEqual(feedIdsOf(s.store), [['jp2'], ['jp3']]);
 });
 
 test('A27 the session token survives focus and online events', async () => {

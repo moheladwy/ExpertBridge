@@ -6,6 +6,7 @@ import {
 import { apiSlice } from "../api/apiSlice";
 import {
 	editIntent,
+	recordRemoval,
 	runOptimistic,
 	serializedQueryFn,
 	trackLocatedRead,
@@ -221,6 +222,10 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 			onQueryStarted: async (postingId, lifecycleApi) => {
 				try {
 					await lifecycleApi.queryFulfilled;
+
+					// A feed append already in flight carries the pages it read at request start; it gets the
+					// same removal when it lands.
+					recordRemoval(lifecycleApi, "jobPosting", postingId);
 
 					// The feed patch must run before the invalidation below. updateQueryData recomputes the
 					// feed's provided tags, so {JobPosting, id} stops matching the feed; otherwise an

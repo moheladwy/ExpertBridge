@@ -532,7 +532,8 @@ async function mountChat(t, props) {
   await render(props);
   await settle();
   const until = (condition) => waitFor(act, condition);
-  return { render, settle, until, text, buttons, composer };
+  const banner = () => mount.querySelector('[role="status"]');
+  return { render, settle, until, text, buttons, composer, banner };
 }
 
 const refetchChat = (chatId) => store.dispatch(endpoint.initiate(chatId, { forceRefetch: true, subscribe: false }));
@@ -566,6 +567,11 @@ test('C16b a failed refresh keeps the loaded chat and composer and shows a banne
   assert.match(view.text(), /Couldn't refresh messages/);
   assert.doesNotMatch(view.text(), /Failed to load messages/);
   assert.equal(view.buttons().includes('Retry'), true);
+  // Theme-backed error colours (CSS variables), as in ProfileCommentCard, not fixed palette shades.
+  const classes = view.banner().getAttribute('class').split(/\s+/);
+  for (const token of ['bg-destructive/10', 'text-destructive', 'border-destructive/20'])
+    assert.ok(classes.includes(token), `banner uses ${token}`);
+  assert.deepEqual(classes.filter((name) => /-(red|rose)-\d+$/.test(name)), [], 'no fixed red shades');
 });
 
 test('C16c an empty loaded chat whose refresh fails shows the banner, not the fatal panel', { timeout: 10000 }, async (t) => {

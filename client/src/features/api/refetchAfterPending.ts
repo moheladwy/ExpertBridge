@@ -88,6 +88,8 @@ export const releaseLifecycle = (api: StoreApi, endpoint: string, arg: unknown, 
 interface InflightRead {
 	requestId: string;
 	settled: Promise<void>;
+	/** How this request ended. The cache entry may already show a later read by the time a caller looks. */
+	outcome: Promise<ReadResult>;
 }
 
 const inflight = new WeakMap<Dispatch, Map<string, InflightRead>>();
@@ -98,20 +100,27 @@ const inflight = new WeakMap<Dispatch, Map<string, InflightRead>>();
  * on this registry first.
  */
 export const trackInflightRead = (
-	api: { dispatch: Dispatch; requestId: string; queryFulfilled: Promise<unknown> },
+	api: { dispatch: Dispatch; requestId: string; queryFulfilled: Promise<{ data: unknown }> },
 	endpoint: string,
 	arg: unknown,
 ) => {
 	const reads = getOrCreate(inflight, api.dispatch, () => new Map<string, InflightRead>());
 	const key = entryKey(endpoint, arg);
 	let done!: () => void;
-	const read: InflightRead = { requestId: api.requestId, settled: new Promise<void>((resolve) => { done = resolve; }) };
+	const outcome = api.queryFulfilled.then(
+		({ data }): ReadResult => ({ isSuccess: true, data }),
+		(): ReadResult => ({ isSuccess: false }),
+	);
+	const read: InflightRead = {
+		requestId: api.requestId,
+		settled: new Promise<void>((resolve) => { done = resolve; }),
+		outcome,
+	};
 	reads.set(key, read);
-	const finish = () => {
+	void outcome.then(() => {
 		if (reads.get(key) === read) reads.delete(key);
 		done();
-	};
-	api.queryFulfilled.then(finish, finish);
+	});
 };
 
 const nextTurn = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
@@ -121,6 +130,8 @@ const nextTurn = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); 
 interface Slot {
 	token: string;
 	lifecycle?: Lifecycle;
+	/** Told the request id of every read the loop sends; the last one is the read whose result is returned. */
+	onSend: Set<(requestId: string) => void>;
 	dirty: boolean;
 	loop: Promise<ReadResult | undefined> | null;
 }
@@ -138,13 +149,14 @@ const slots = new WeakMap<Dispatch, Map<string, Slot>>();
  * - The loop stops (resolving to `undefined`) when the session resets or, with `lifecycle`, when this
  *   lifecycle no longer owns the entry, so a removed or replaced entry is never re-created or overwritten.
  *
- * Each caller gets the loop promise: the result of a read sent after its trigger, or `undefined`.
+ * Each caller gets the loop promise: the result of a read sent after its trigger, or `undefined`. `onSend`
+ * is told the request id of each read sent for it; the last one is the read whose result is returned.
  */
 export function refetchAfterPending(
 	api: StoreApi,
 	endpoint: string,
 	arg: unknown,
-	{ lifecycle }: { lifecycle?: Lifecycle } = {},
+	{ lifecycle, onSend }: { lifecycle?: Lifecycle; onSend?: (requestId: string) => void } = {},
 ): Promise<ReadResult | undefined> {
 	const { dispatch, getState } = api;
 	const target = cacheEndpoint(endpoint);
@@ -162,10 +174,11 @@ export function refetchAfterPending(
 	if (!live()) return Promise.resolve(undefined);
 	let found = bySlot.get(key);
 	if (!found || found.token !== token || found.lifecycle !== lifecycle) {
-		found = { token, lifecycle, dirty: false, loop: null };
+		found = { token, lifecycle, onSend: new Set(), dirty: false, loop: null };
 		bySlot.set(key, found);
 	}
 	const slot = found;
+	if (onSend) slot.onSend.add(onSend);
 	slot.dirty = true;
 	slot.loop ??= (async () => {
 		let last: ReadResult | undefined;
@@ -180,7 +193,11 @@ export function refetchAfterPending(
 				// A skipped initiate means another read of this entry is pending: wait for it, then try again.
 				if (entry().requestId !== request.requestId) continue;
 				slot.dirty = false;
-				last = await request;
+				for (const notify of slot.onSend) notify(request.requestId);
+				// Prefer this request's own outcome: awaiting `request` reports the entry's state when it settles,
+				// which is already `pending` if another read of the entry started in between.
+				const own = inflight.get(dispatch)?.get(key);
+				last = own?.requestId === request.requestId ? await own.outcome : await request;
 				if (!live()) return undefined;
 			}
 			return last;

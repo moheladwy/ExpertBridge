@@ -241,7 +241,7 @@ export const ChatComponent: React.FC<ChatComponentProps> = ({
 			{error && (
 				<div
 					role="status"
-					className="bg-red-50 border-b border-red-200 px-4 py-2 text-sm text-red-700 flex items-center justify-between shrink-0"
+					className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 text-sm text-destructive flex items-center justify-between shrink-0"
 				>
 					<span>Couldn't refresh messages</span>
 					<button

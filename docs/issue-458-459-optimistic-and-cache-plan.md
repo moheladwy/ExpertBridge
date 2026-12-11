@@ -13,7 +13,7 @@ Base: `main` at `6916114e`. Branch: `fix/458-459-optimistic-and-cache`. Revision
 - Mounted-component tests use linkedom (`tests/job-application-rejection.test.mjs:79-108`).
 - Baseline: 85 pass / 0 fail.
 
-**Scratch probes.** Every RTK/SignalR claim below is backed by a probe. Run them from `client/` with `node --import ./tests/register.mjs <file>`; all are in `~/.hermes/cache/scratch/eb458/`.
+**Scratch probes (historical review evidence, not in the repo).** During plan review every RTK/SignalR claim below was checked with a throwaway probe under `~/.hermes/cache/scratch/eb458/` on the reviewer's machine. A checkout does not contain them and they are not meant to be run; the list is kept as a record of what was checked. The tracked tests that now cover each case are mapped after the list; run them with `npm run test:client` from `client/`.
 - `p1-design.mjs`:
   - P1: queryFn chains serialize same-key requests.
   - P2: `transformResponse` is not applied to `queryFn` results.
@@ -56,6 +56,25 @@ Base: `main` at `6916114e`. Branch: `fix/458-459-optimistic-and-cache`. Revision
   - N6 (iii) during `[1, 4]` (RED), after fail `[0, 4]` (guard);
   - C5(c) legacy→id: 1 row with `id: undefined` and 2 actions; id→legacy: 2 actions (both RED).
 - Reviewer probes: `e1`-`e7`, `eb458-review-probe.mjs`, `r2-probe.mjs`, `r3-finally-race.mjs` (Opus R3-1).
+- Round 4: `p9-gpt-round4.mjs`, `p10-gpt-round4-rollback.mjs` (GPT N6/N8), `p11-round4-candidates.mjs`, `r4-probe.mjs` (Opus R4-1/R4-2).
+
+**Where each probed case is tested now** (files under `client/tests/`):
+
+| Probed case | Tracked tests | File |
+|---|---|---|
+| P1 same-key serialization; P2 `queryFn` skips `transformResponse` | A1; A6 | `optimistic-rollback.test.mjs` |
+| P3 lifecycle `dispatch` identity, per-store registries | A19, CR2 | `optimistic-rollback.test.mjs` |
+| P4/P7 multi-page and cached-arg writes | A15, A16 | `optimistic-rollback.test.mjs` |
+| P5 reset aborts in-flight and queued requests; session sentinel (p4c) | A18, A27 | `optimistic-rollback.test.mjs` |
+| P6 a forced refetch joins a pending read; N5 re-wait; R3-1 trailing read | A24, C10a, C10b | `optimistic-rollback.test.mjs`, `chat-live-merge.test.mjs` |
+| p2 / p4a race, opposite-direction, 7→0, partial-edit and transform fixtures | A2–A11, A2b, A20, A23 | `optimistic-rollback.test.mjs` |
+| p4b `onQueryStarted` on refetches, forced reads and infinite pages | A13, A17, A26 | `optimistic-rollback.test.mjs` |
+| p4d `mock.timers` with an RTK store | C9b, C11 (fallback) | `chat-live-merge.test.mjs` |
+| p3 catch-up after reset; N1 replaced entry; N8 replacement read | C12, C12b, C12c (all four) | `chat-live-merge.test.mjs` |
+| p3 millisecond identity; N7 frozen frame | C3–C8b; C5 (c)/(d) | `chat-live-merge.test.mjs` |
+| p3 delayed invalidation | B1-8 | `job-posting-delete.test.mjs` |
+| N6 carried infinite pages (p6/p7/p8, p9/p10) | A26 (i)–(v) | `optimistic-rollback.test.mjs` |
+| R4-1 guard order (r4-probe) | R4-1 | `optimistic-rollback.test.mjs` |
 
 ## Principles
 - **Strict TDD.** Write each test against the real slice or component first, and watch it fail on the assertion named in the test list (genuine RED). Then make the smallest fix (GREEN). Tests marked *guard* pass today; they pin behaviour the change must keep.
@@ -668,9 +687,9 @@ The page guards from step 6 are checked in the browser (see Verification).
   - `npm run lint -- --quiet`.
   - `npx tsc --noEmit -p tsconfig.app.json`, then `npm run build` (`tsc -b`, `package.json:11`). Don't use a bare root `tsc`: `tsconfig.json` is a solution file with empty `files`.
 - **Server** (`cd server`):
-  - `~/.dotnet/dotnet build ExpertBridge.slnx`: 0 errors.
-  - `~/.dotnet/dotnet test ExpertBridge.Tests.Unit/ExpertBridge.Tests.Unit.csproj`: report counts.
-  - `~/.dotnet/dotnet test ExpertBridge.Tests.Integration/ExpertBridge.Tests.Integration.csproj --filter 'FullyQualifiedName~Messag'`: report counts. This needs Docker (Testcontainers); if Docker is unavailable, report the run as blocked rather than skipping it silently.
+  - `dotnet build ExpertBridge.slnx`: 0 errors.
+  - `dotnet test ExpertBridge.Tests.Unit/ExpertBridge.Tests.Unit.csproj`: report counts.
+  - `dotnet test ExpertBridge.Tests.Integration/ExpertBridge.Tests.Integration.csproj --filter 'FullyQualifiedName~Messag'`: report counts. This needs Docker (Testcontainers); if Docker is unavailable, report the run as blocked rather than skipping it silently.
 - **Whitespace:** `git -c core.whitespace=cr-at-eol diff --check`, and check the CRLF files with `git ls-files --eol`.
 - **RED evidence:** paste the failing assertion for every test marked RED, captured before its fix.
 - **Browser** (local dev server against a local API):
