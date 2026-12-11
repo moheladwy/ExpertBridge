@@ -122,11 +122,6 @@ export const jobOffersApiSlice = apiSlice.injectEndpoints({
 			providesTags: (result) => [offerListTag, ...(result ?? []).map(({ id }) => ({ type: "JobOffer" as const, id }))],
 		}),
 
-		getJobOfferById: builder.query<JobOfferResponse, string>({
-			query: (id) => `/jobs/offers/${id}`,
-			providesTags: (result, error, id) => [{ type: "JobOffer", id }],
-		}),
-
 		updateJobOfferStatus: builder.mutation<JobOfferResponse, { id: string; status: "accepted" | "declined" }>({
 			query: ({ id, status }) => ({ url: `/jobs/offers/${id}/status`, method: "PATCH", body: { status } }),
 			invalidatesTags: (_result, _error, { id }) => [offerListTag, { type: "JobOffer", id }, "Job", "JobPosting"],
@@ -146,7 +141,6 @@ export const {
 	useCreateJobOfferMutation,
 	useGetMyJobOffersQuery,
 	useGetReceivedJobOffersQuery,
-	useGetJobOfferByIdQuery,
 	useUpdateJobOfferStatusMutation,
 	useDeleteJobOfferMutation,
 } = jobOffersApiSlice;

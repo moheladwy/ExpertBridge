@@ -12,6 +12,13 @@ import {
 } from "@reduxjs/toolkit";
 import { apiSlice } from "../api/apiSlice";
 import {
+	editIntent,
+	runOptimistic,
+	serializedQueryFn,
+	trackLocatedRead,
+	voteIntent,
+} from "../api/optimisticEntity";
+import {
 	AddPostRequest,
 	Post,
 	PostResponse,
@@ -94,6 +101,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 					body: pageParam,
 				};
 			},
+			onQueryStarted: trackLocatedRead("post", "getPostsCursor"),
 			infiniteQueryOptions: {
 				initialPageParam: { pageSize: 10, page: 1 },
 				getNextPageParam: (
@@ -140,6 +148,7 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 
 		getPost: builder.query<Post, string>({
 			query: (postId) => `/posts/${postId}`,
+			onQueryStarted: trackLocatedRead("post", "getPost"),
 			providesTags: (result, error, arg) => [{ type: "Post", id: arg }],
 			transformResponse: postResponseTransformer,
 		}),
@@ -199,211 +208,43 @@ export const postsApiSlice = apiSlice.injectEndpoints({
 		}),
 
 		upvotePost: builder.mutation<Post, Post>({
-			query: (post) => ({
-				url: `/posts/${post.id}/upvote`,
-				method: "PATCH",
-			}),
-			transformResponse: postResponseTransformer,
+			queryFn: serializedQueryFn(
+				(post: Post) => `post:vote:${post.id}` as const,
+				(post) => ({ url: `/posts/${post.id}/upvote`, method: "PATCH" }),
+				postResponseTransformer
+			),
 			invalidatesTags: (result, error) => !error && result ? [...profileHistoryTags("posts", result.author.id), { type: "ProfileHistoryPost", id: result.id }] : [],
-			onQueryStarted: async (post, lifecycleApi) => {
-				let upvotes = post.upvotes;
-				let downvotes = post.downvotes;
-				let isUpvoted = post.isUpvoted;
-				let isDownvoted = post.isDownvoted;
-
-				// toggle
-				if (post.isUpvoted) {
-					upvotes -= 1;
-					isUpvoted = false;
-				} // change opposites
-				else if (post.isDownvoted) {
-					downvotes -= 1;
-					upvotes += 1;
-					isDownvoted = false;
-					isUpvoted = true;
-				} // new vote
-				else {
-					upvotes += 1;
-					isUpvoted = true;
-				}
-
-				const getPostsPatchResult = lifecycleApi.dispatch(
-					postsApiSlice.util.updateQueryData(
-						"getPostsCursor",
-						undefined,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							// const updateCandidate = draft.entities[post.id];
-							const posts = transformPagesToFlatPosts(
-								draft.pages
-							);
-							const updateCandidate = posts.find(
-								(p) => p.id === post.id
-							);
-
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getPostPatchResult = lifecycleApi.dispatch(
-					postsApiSlice.util.updateQueryData(
-						"getPost",
-						post.id,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							if (draft) {
-								draft.upvotes = upvotes;
-								draft.downvotes = downvotes;
-								draft.isUpvoted = isUpvoted;
-								draft.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getPostsPatchResult.undo();
-					getPostPatchResult.undo();
-				}
-			},
+			onQueryStarted: (post, lifecycleApi) =>
+				runOptimistic(lifecycleApi, voteIntent("post", post, "up")),
 		}),
 
 		downvotePost: builder.mutation<Post, Post>({
-			query: (post) => ({
-				url: `/posts/${post.id}/downvote`,
-				method: "PATCH",
-			}),
-			transformResponse: postResponseTransformer,
+			queryFn: serializedQueryFn(
+				(post: Post) => `post:vote:${post.id}` as const,
+				(post) => ({ url: `/posts/${post.id}/downvote`, method: "PATCH" }),
+				postResponseTransformer
+			),
 			invalidatesTags: (result, error) => !error && result ? [...profileHistoryTags("posts", result.author.id), { type: "ProfileHistoryPost", id: result.id }] : [],
-			onQueryStarted: async (post, lifecycleApi) => {
-				let upvotes = post.upvotes;
-				let downvotes = post.downvotes;
-				let isUpvoted = post.isUpvoted;
-				let isDownvoted = post.isDownvoted;
-
-				// toggle
-				if (post.isDownvoted) {
-					downvotes -= 1;
-					isDownvoted = false;
-				} // change opposites
-				else if (post.isUpvoted) {
-					downvotes += 1;
-					upvotes -= 1;
-					isDownvoted = true;
-					isUpvoted = false;
-				} // new vote
-				else {
-					downvotes += 1;
-					isDownvoted = true;
-				}
-
-				const getPostsPatchResult = lifecycleApi.dispatch(
-					postsApiSlice.util.updateQueryData(
-						"getPostsCursor",
-						undefined,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							const posts = transformPagesToFlatPosts(
-								draft.pages
-							);
-							const updateCandidate = posts.find(
-								(p) => p.id === post.id
-							);
-
-							if (updateCandidate) {
-								updateCandidate.upvotes = upvotes;
-								updateCandidate.downvotes = downvotes;
-								updateCandidate.isUpvoted = isUpvoted;
-								updateCandidate.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				const getPostPatchResult = lifecycleApi.dispatch(
-					postsApiSlice.util.updateQueryData(
-						"getPost",
-						post.id,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							if (draft) {
-								draft.upvotes = upvotes;
-								draft.downvotes = downvotes;
-								draft.isUpvoted = isUpvoted;
-								draft.isDownvoted = isDownvoted;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getPostsPatchResult.undo();
-					getPostPatchResult.undo();
-				}
-			},
+			onQueryStarted: (post, lifecycleApi) =>
+				runOptimistic(lifecycleApi, voteIntent("post", post, "down")),
 		}),
 
 		updatePost: builder.mutation<
 			Post,
 			{ postId: string; title?: string; content?: string }
 		>({
-			query: ({ postId, ...updateData }) => ({
-				url: `/posts/${postId}`,
-				method: "PATCH",
-				body: updateData,
-			}),
+			queryFn: serializedQueryFn(
+				(request: { postId: string }) => `post:edit:${request.postId}` as const,
+				({ postId, ...updateData }) => ({
+					url: `/posts/${postId}`,
+					method: "PATCH",
+					body: updateData,
+				}),
+				(post: Post) => post
+			),
 			invalidatesTags: (result, error) => !error && result ? [...profileHistoryTags("posts", result.author.id), { type: "ProfileHistoryPost", id: result.id }] : [],
-			onQueryStarted: async (request, lifecycleApi) => {
-				const getPostsPatchResult = lifecycleApi.dispatch(
-					postsApiSlice.util.updateQueryData(
-						"getPostsCursor",
-						undefined,
-						(draft) => {
-							// const updateCandidate = draft.entities[request.postId];
-							const updateCandidate = draft.pages.flatMap(page => page.posts)
-								.find(post => post.id === request.postId);
-							if (updateCandidate) {
-								updateCandidate.title =
-									request.title ?? updateCandidate.title;
-								updateCandidate.content =
-									request.content ?? updateCandidate.content;
-							}
-						}
-					)
-				);
-
-				const getPostPatchResult = lifecycleApi.dispatch(
-					postsApiSlice.util.updateQueryData(
-						"getPost",
-						request.postId,
-						(draft) => {
-							// The `draft` is Immer-wrapped and can be 'mutated' like in createSlice
-							if (draft) {
-								draft.title = request.title ?? draft.title;
-								draft.content =
-									request.content ?? draft.content;
-							}
-						}
-					)
-				);
-
-				try {
-					await lifecycleApi.queryFulfilled;
-				} catch {
-					getPostsPatchResult.undo();
-					getPostPatchResult.undo();
-				}
-			},
+			onQueryStarted: (request, lifecycleApi) =>
+				runOptimistic(lifecycleApi, editIntent("post", request.postId, request)),
 		}),
 
 		deletePost: builder.mutation<null, { postId: string; authorId: string }>({

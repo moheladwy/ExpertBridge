@@ -34,6 +34,7 @@ public sealed class MessageRealtimePublisherTests
         var publisher = new MessageRealtimePublisher(hubContext);
         var message = new RealtimeMessage
         {
+            Id = "message-1",
             SenderId = "sender-profile",
             ReceiverId = "recipient-profile",
             ChatId = "chat-1",

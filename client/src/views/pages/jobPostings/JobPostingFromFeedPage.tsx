@@ -36,6 +36,10 @@ const JobPostingFromFeedPage: React.FC = () => {
 		navigate,
 	]);
 
+	// Render nothing once the delete succeeded: the effect above navigates home, and this avoids a
+	// redirect, skeleton or "not found" flash in between. All hooks run before this return.
+	if (deleteResult.isSuccess) return null;
+
 	if (!jobPosting) {
 		return <Navigate to={`/job/${jobPostingId}`} />;
 	}

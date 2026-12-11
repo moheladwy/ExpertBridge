@@ -1,6 +1,7 @@
 import { createEntityAdapter, EntityState } from "@reduxjs/toolkit";
 import { Post, PostResponse } from "@/features/posts/types";
 import { apiSlice } from "@/features/api/apiSlice";
+import { trackLocatedRead } from "@/features/api/optimisticEntity";
 import {
 	SearchJobPostsRequest,
 	SearchUsersResponse,
@@ -65,6 +66,7 @@ export const searchApiSlice = apiSlice.injectEndpoints({
 				},
 			}),
 			transformResponse: postsResponseTransformer,
+			onQueryStarted: trackLocatedRead("post", "searchPosts"),
 		}),
 		searchUsers: builder.query<SearchUsersResponse[], string>({
 			query: (searchTerm) => ({
@@ -88,6 +90,7 @@ export const searchApiSlice = apiSlice.injectEndpoints({
 				},
 			}),
 			transformResponse: jobPostingsResponseTransformer,
+			onQueryStarted: trackLocatedRead("jobPosting", "searchJobPosts"),
 		}),
 	}),
 });

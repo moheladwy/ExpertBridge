@@ -45,10 +45,26 @@ public sealed class MessageQueriesTests : IDisposable
 
         // Assert
         result.ShouldNotBeNull();
+        result.Id.ShouldBe("msg1");
         result.SenderId.ShouldBe("sender1");
         result.ChatId.ShouldBe("chat1");
         result.Content.ShouldBe("Hello, world!");
         result.CreatedAt.ShouldNotBe(default);
+    }
+
+    [Fact]
+    public void SelectMessageResponseFromFullMessage_EntityOverload_Should_Project_Id()
+    {
+        // Arrange
+        var message = TestDataBuilder.CreateMessage("sender1", "chat1", "Hello", id: "msg2");
+
+        // Act
+        var result = message.SelectMessageResponseFromFullMessage();
+
+        // Assert
+        result.Id.ShouldBe("msg2");
+        result.ChatId.ShouldBe("chat1");
+        result.CreatedAt.ShouldBe(message.CreatedAt!.Value);
     }
 
     [Fact]

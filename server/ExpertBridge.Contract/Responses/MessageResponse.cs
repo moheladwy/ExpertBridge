@@ -13,6 +13,15 @@ namespace ExpertBridge.Contract.Responses;
 public sealed class MessageResponse
 {
     /// <summary>
+    ///     Gets or sets the unique identifier of the message.
+    /// </summary>
+    /// <remarks>
+    ///     The same identifier appears in chat history, the send response and the live SignalR frame,
+    ///     so clients can de-duplicate a message delivered through more than one path.
+    /// </remarks>
+    public required string Id { get; set; }
+
+    /// <summary>
     ///     Gets or sets the unique identifier of the message sender.
     /// </summary>
     public required string SenderId { get; set; }

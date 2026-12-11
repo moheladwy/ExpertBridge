@@ -16,7 +16,9 @@ Notification tests exercise the real RTK Query store and synthetic HTTP/SignalR 
 `@microsoft/signalr` resolves to `tests/support/signalr-double.mjs`. Each connection keeps its own
 handlers under its concrete hub URL. `hubs.emit(url, event, payload)` delivers only to open
 connections on that URL and returns how many handlers ran, so a chat frame sent to the notifications hub
-reaches no listener. Reset it with `hubs.reset()` after each test.
+reaches no listener. Reset it with `hubs.reset()` after each test. Lifecycle callbacks
+(`onreconnecting`, `onreconnected`, `onclose`) are kept apart from hub event handlers;
+`hubs.fireReconnecting(url)` and `hubs.fireReconnected(url)` run them on open connections.
 
 Before implementation, both page wiring checks failed on the eager legacy hooks;
 the legacy endpoint characterization confirmed unbounded posts and comments URLs.

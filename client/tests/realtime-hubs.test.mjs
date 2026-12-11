@@ -50,12 +50,14 @@ test('chat and notifications subscribed together each handle only their own hub 
   await settle();
 
   assert.deepEqual(hubs.all().map((connection) => connection.url).sort(), [MESSAGING_HUB, NOTIFICATIONS_HUB]);
-  assert.deepEqual([...hubs.latest(MESSAGING_HUB).handlers.keys()], ['ReceiveMessage']);
+  // MessagingReady is a messaging-hub event too; handlers is a Map in registration order, hence the sort.
+  assert.deepEqual([...hubs.latest(MESSAGING_HUB).handlers.keys()].sort(), ['MessagingReady', 'ReceiveMessage']);
   assert.deepEqual([...hubs.latest(NOTIFICATIONS_HUB).handlers.keys()], ['ReceiveNotification']);
 
   // A legacy chat frame on the notifications hub, or a notice on the messaging hub, reaches no listener.
   assert.equal(hubs.emit(NOTIFICATIONS_HUB, 'ReceiveMessage', chatMessage('legacy')), 0);
   assert.equal(hubs.emit(MESSAGING_HUB, 'ReceiveNotification', notice('wrong-hub')), 0);
+  assert.equal(hubs.emit(NOTIFICATIONS_HUB, 'MessagingReady'), 0);
   assert.deepEqual(messages(), []);
   assert.deepEqual(notifications(), []);
 

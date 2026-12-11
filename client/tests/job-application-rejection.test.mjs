@@ -4,6 +4,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { apiSlice } from '../src/features/api/apiSlice.ts';
 import { jobsApiSlice } from '../src/features/jobs/jobsSlice.ts';
 import { jobPostingsApiSlice } from '../src/features/jobPostings/jobPostingsSlice.ts';
+import { waitFor } from './support/wait-for.mjs';
 
 for (const status of [204, 409, 404]) {
   test(`reject PATCH ${status} is not retried and refreshes only the relevant list when appropriate`, async (t) => {
@@ -95,12 +96,23 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   const mount = window.document.querySelector('main');
   const reactRoot = createRoot(mount);
   const pending = [];
+  // Hold the page's 50 ms announcement timer so the clear-then-restore sequence is asserted deterministically,
+  // not raced on a slow runner. linkedom's window timers are the global ones (RTK batches through them too),
+  // so every other delay passes straight through.
+  const heldAnnouncements = [];
+  const realSetTimeout = window.setTimeout;
+  window.setTimeout = (callback, ms, ...args) => {
+    if (ms !== 50) return realSetTimeout(callback, ms, ...args);
+    heldAnnouncements.push(callback);
+    return { heldAnnouncement: true }; // inert handle: clearTimeout ignores it, never a real timer id
+  };
   t.after(async () => {
     // Settle every held response first so a failed assertion cannot leave cleanup waiting forever.
     for (const held of pending) held.resolve(Response.json({}, { status: 500 }));
     await act(async () => reactRoot.unmount());
     store.dispatch(apiSlice.util.resetApiState());
     globalThis.fetch = originalFetch;
+    window.setTimeout = realSetTimeout;
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else delete globalThis[key];
@@ -148,6 +160,7 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
     element(MemoryRouter, { initialEntries: ['/job/primary/applications'] }, element(Routes, {},
       element(Route, { path: '/job/:jobPostingId/applications', element: element(Page) }))))));
   await act(async () => { await Promise.all(store.dispatch(apiSlice.util.getRunningQueriesThunk())); });
+  await waitFor(act, () => candidates().length === 3);
   assert.equal(candidates().length, 3);
   let focused;
   window.HTMLElement.prototype.focus = function focus() { focused = this; };
@@ -189,7 +202,7 @@ test('mounted owner page confirms, guards both actions, and preserves a confirme
   assert.equal(Boolean(focused && candidates()[0].contains(focused)), true, 'focus stays on the rejected row');
   const announced = () => mount.querySelector('[aria-live="polite"]')?.textContent ?? '';
   // The region is cleared first and the message restored in a later task, so repeated text is a real change.
-  const nextTask = () => act(async () => { await new Promise((resolve) => { setTimeout(resolve, 100); }); });
+  const nextTask = () => act(async () => { for (const restore of heldAnnouncements.splice(0)) restore(); });
   assert.equal(announced(), '');
   await nextTask();
   assert.equal(announced(), 'Rejected the application from Jane Test.');
