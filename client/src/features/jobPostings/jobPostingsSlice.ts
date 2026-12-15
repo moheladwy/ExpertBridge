@@ -225,7 +225,7 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 
 					// A feed append already in flight carries the pages it read at request start; it gets the
 					// same removal when it lands.
-					recordRemoval(lifecycleApi, "jobPosting", postingId);
+					const removalApplied = recordRemoval(lifecycleApi, "jobPosting", postingId);
 
 					// The feed patch must run before the invalidation below. updateQueryData recomputes the
 					// feed's provided tags, so {JobPosting, id} stops matching the feed; otherwise an
@@ -243,6 +243,11 @@ export const jobPostingsApiSlice = apiSlice.injectEndpoints({
 							}
 						)
 					);
+
+					// Wait until an overlapping feed append has landed and re-applied the removal. Until then the
+					// append restores the deleted posting's tag from its carried pages, and the invalidation would
+					// evict an unsubscribed feed with every page it had loaded (#461).
+					await removalApplied;
 
 					// Unsubscribed entries are removed; subscribed ones refetch and end rejected with 404.
 					lifecycleApi.dispatch(
