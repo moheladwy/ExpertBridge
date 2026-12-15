@@ -288,6 +288,8 @@ interface Removal {
 	kind: EntityKind;
 	id: string;
 	cutoff: number;
+	/** Called once no read that started before the delete is still in flight. */
+	settled: () => void;
 }
 
 /** The occurrence keys written into one cache entry, so they can be released with the entry. */
@@ -471,7 +473,12 @@ const pruneGuards = (reg: Registry) => {
 	const starts = [...reg.reads.values()];
 	const needed = ({ cutoff }: { cutoff: number }) => starts.some((start) => start < cutoff);
 	reg.guards = reg.guards.filter(needed);
-	reg.removals = reg.removals.filter(needed);
+	const kept: Removal[] = [];
+	for (const removal of reg.removals) {
+		if (needed(removal)) kept.push(removal);
+		else removal.settled();
+	}
+	reg.removals = kept;
 };
 
 const installGuard = (reg: Registry, guard: Guard) => {
@@ -607,11 +614,18 @@ export const runOptimistic = async (api: MutationLifecycle, spec: OptimisticSpec
 /**
  * Records a successful delete. The caller still filters the cached copies at once; this re-applies the removal to
  * located reads already in flight (an infinite append carries the pages it read at request start).
+ *
+ * The returned promise resolves once every located read that started before the delete has landed and applied the
+ * removal. Invalidate the deleted entity's tags only then: a landing append recomputes the feed's provided tags from
+ * the carried pages, so an earlier invalidation would still match the feed and evict an unsubscribed one.
  */
-export const recordRemoval = (api: StoreApi, kind: EntityKind, id: string) => {
+export const recordRemoval = (api: StoreApi, kind: EntityKind, id: string): Promise<void> => {
 	const reg = registry(api);
-	reg.removals.push({ kind, id, cutoff: ++reg.seq });
+	let resolve!: () => void;
+	const promise = new Promise<void>((settled) => { resolve = settled; });
+	reg.removals.push({ kind, id, cutoff: ++reg.seq, settled: resolve });
 	pruneGuards(reg);
+	return promise;
 };
 
 /**

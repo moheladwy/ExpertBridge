@@ -1074,6 +1074,30 @@ test('CR6 a posting deleted while a feed append is in flight does not come back'
   assert.deepEqual(feedIdsOf(s.store), [['jp2'], ['jp3']]);
 });
 
+test('CR6 (unsubscribed) the feed keeps its loaded pages when a posting is deleted during an append', async () => {
+  const s = feedScenario({ 1: feedBody('jobPostings', [posting('jp1'), posting('jp2')], 'c1'),
+    2: feedBody('jobPostings', [posting('jp3')]) });
+  s.net.route('DELETE /jobPostings/jp1', () => new Response(null, { status: 204 }));
+  const feed = s.v.copies[0].prime(s.store);
+  await feed;
+  s.net.hold('/jobPostings/feed');
+  const next = s.next();
+  await flush();
+  // The user opens the posting: the feed loses its subscribers while the append is still in flight.
+  feed.unsubscribe();
+  next.unsubscribe();
+  await s.store.dispatch(J.deleteJobPosting.initiate('jp1')).unwrap();
+  await flush();
+  assert.deepEqual(feedIdsOf(s.store), [['jp2']], 'the immediate filter');
+  s.net.release('/jobPostings/feed', feedBody('jobPostings', [posting('jp3')]));
+  await next;
+  await settle();
+  const entry = J.getJobsCursor.select(undefined)(s.store.getState());
+  assert.equal(entry.status, 'fulfilled', 'the unsubscribed feed entry survives the delete');
+  assert.deepEqual(feedIdsOf(s.store), [['jp2'], ['jp3']]);
+  assert.equal(s.net.count('POST /jobPostings/feed'), 2, 'no refetch from page 1');
+});
+
 test('A27 the session token survives focus and online events', async () => {
   const s = scenario('job');
   const token = sessionToken(s.store);
