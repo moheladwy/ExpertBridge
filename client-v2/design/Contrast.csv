@@ -1,0 +1,50 @@
+Foreground/background,Ratio,Layers,Example
+102f3a/ffffff,14.096,6536,C24 / Sign in / Desktop / Light
+ffffff/006653,6.941,1611,C24 / Sign in / Desktop / Light
+ffd16a/102f3a,9.787,86,C24 / Sign in / Desktop / Light
+ffffff/102f3a,14.096,479,C24 / Sign in / Desktop / Light
+ffffff/103e49,11.62,198,C24 / Sign in / Desktop / Light
+46626a/ffffff,6.531,1703,C24 / Sign in / Desktop / Light
+006653/ffffff,6.941,1838,C24 / Sign in / Desktop / Light
+46626a/f3f7f6,6.047,2343,C24 / Sign in / Desktop / Light
+102f3a/f3f7f6,13.053,2465,C24 / Sign in / Desktop / Light
+f1faf8/112a33,14.093,6536,C24 / Sign in / Desktop / Dark
+072c26/71e3c0,9.626,1611,C24 / Sign in / Desktop / Dark
+ffd16a/103e49,8.067,86,C24 / Sign in / Desktop / Dark
+f1faf8/103e49,10.939,275,C24 / Sign in / Desktop / Dark
+b3c9c9/112a33,8.636,1703,C24 / Sign in / Desktop / Dark
+71e3c0/112a33,9.588,1622,C24 / Sign in / Desktop / Dark
+b3c9c9/091b22,10.168,2343,C24 / Sign in / Desktop / Dark
+f1faf8/091b22,16.593,2174,C24 / Sign in / Desktop / Dark
+006653/d9f5eb,6.019,2608,C27 / Choose interests / Desktop / Light
+71e3c0/16463e,6.794,2608,C27 / Choose interests / Desktop / Dark
+102f3a/ffd16a,9.787,30,C01 / Landing / Desktop / Light
+006653/f3f7f6,6.427,1575,C03 / Ask a question / Desktop / Light
+71e3c0/091b22,11.289,1467,C03 / Ask a question / Desktop / Dark
+102f3a/d9f5eb,12.224,48,C21 / Project & chat / Desktop / Light
+f1faf8/16463e,9.986,48,C21 / Project & chat / Desktop / Dark
+004c40/d9f5eb,8.64,52,A01 / Users and profiles / Desktop / Light
+a52932/fdebec,6.166,781,A40 / Moderation reports / Desktop / Light
+85500b/f3f7f6,6.174,21,A40 / Moderation reports / Desktop / Light
+ff939d/49232f,6.335,781,A40 / Moderation reports / Desktop / Dark
+ffd16a/091b22,12.237,21,A40 / Moderation reports / Desktop / Dark
+a52932/f3f7f6,6.563,16,Action · C13-Name / Phone / Light
+ff939d/091b22,8.319,16,Action · C13-Name / Phone / Dark
+a52932/ffffff,7.087,34,Action · C13-Name / Tablet / Light
+ff939d/112a33,7.066,34,Action · C13-Name / Tablet / Dark
+ffffff/004c40,9.963,1,"Theme=Light, State=Hover"
+072c26/99f1d5,11.377,1,"Theme=Dark, State=Hover"
+46626a/d9f5eb,5.663,11,"Theme=Light, State=Hover"
+b3c9c9/16463e,6.119,11,"Theme=Dark, State=Hover"
+335bce/f3f7f6,5.511,-,light: ring on background
+637e86/f3f7f6,4.002,-,light: input on background
+335bce/ffffff,5.952,-,light: ring on card
+637e86/ffffff,4.322,-,light: input on card
+9fbfff/102f3a,7.633,-,light: ring on brand-panel
+637e86/102f3a,3.262,-,light: input on brand-panel
+9fbfff/091b22,9.543,-,dark: ring on background
+85a6ae/091b22,6.767,-,dark: input on background
+9fbfff/112a33,8.105,-,dark: ring on card
+85a6ae/112a33,5.748,-,dark: input on card
+9fbfff/103e49,6.291,-,dark: ring on brand-panel
+85a6ae/103e49,4.461,-,dark: input on brand-panel

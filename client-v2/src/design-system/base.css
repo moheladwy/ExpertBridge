@@ -1,0 +1,89 @@
+@import "./tailwind.css";
+@import "@fontsource/manrope/latin-800.css";
+@import "@fontsource/source-sans-3/latin-400.css";
+@import "@fontsource/source-sans-3/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/noto-sans-arabic/arabic-400.css";
+:root {
+  color-scheme: light;
+  --span-ink: #102f3a;
+  --span-paper: #fff;
+}
+.dark {
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  color: var(--foreground);
+  background: var(--background);
+  font:
+    400 1rem/1.48 "Source Sans 3",
+    "Noto Sans Arabic",
+    sans-serif;
+}
+:lang(ar) {
+  font-family: var(--font-arabic);
+  line-height: 1.75;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--font-heading);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.22;
+}
+h1 {
+  font-size: clamp(1.75rem, 4vw, 2.25rem);
+}
+h2 {
+  font-size: 1.5rem;
+}
+h3 {
+  font-size: 1.25rem;
+}
+button:enabled,
+summary,
+select:enabled {
+  cursor: pointer;
+}
+.span-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+  forced-color-adjust: none;
+}
+.span-brand {
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+  padding: 9px;
+  align-items: center;
+}
+.span-paper {
+  background: var(--span-paper);
+}
+.span-ink {
+  background: var(--span-ink);
+}
+@media (forced-colors: active) {
+  .span-icon {
+    color: CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

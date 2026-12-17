@@ -1,0 +1,99 @@
+:root {
+  --background: #f3f7f6;
+  --card: #ffffff;
+  --foreground: #102f3a;
+  --muted-foreground: #46626a;
+  --primary: #006653;
+  --primary-foreground: #ffffff;
+  --primary-hover: #004c40;
+  --secondary: #d9f5eb;
+  --accent: #ffd16a;
+  --border: #d5e1df;
+  --input: #637e86;
+  --ring: #335bce;
+  --destructive: #a52932;
+  --error-subtle: #fdebec;
+  --warning: #85500b;
+  --success: #006653;
+  --brand-panel: #102f3a;
+  --brand-on-panel: #ffffff;
+}
+.dark {
+  --background: #091b22;
+  --card: #112a33;
+  --foreground: #f1faf8;
+  --muted-foreground: #b3c9c9;
+  --primary: #71e3c0;
+  --primary-foreground: #072c26;
+  --primary-hover: #99f1d5;
+  --secondary: #16463e;
+  --accent: #ffd16a;
+  --border: #33525b;
+  --input: #85a6ae;
+  --ring: #9fbfff;
+  --destructive: #ff939d;
+  --error-subtle: #49232f;
+  --warning: #ffd16a;
+  --success: #71e3c0;
+  --brand-panel: #103e49;
+  --brand-on-panel: #f1faf8;
+}
+:root {
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-16: 16px;
+  --radius-24: 24px;
+  --radius-100: 100px;
+  --space-1: 1px;
+  --space-6: 6px;
+  --radius-10: 10px;
+  --space-50: 50px;
+  --space-72: 72px;
+  --space-38: 38px;
+  --radius-22: 22px;
+  --space-44: 44px;
+  --space-2: 2px;
+  --space-22: 22px;
+  --space-42: 42px;
+  --space-19: 19px;
+  --space-14: 14px;
+  --space-9: 9px;
+  --radius-50: 50px;
+  --radius-18: 18px;
+  --space-27: 27px;
+  --space-17: 17px;
+  --space-7: 7px;
+  --radius-20: 20px;
+  --radius-15: 15px;
+  --space-18: 18px;
+  --space-10: 10px;
+  --space-3: 3px;
+  --space-30: 30px;
+  --space-26: 26px;
+  --radius-14: 14px;
+  --space-36: 36px;
+  --space-58: 58px;
+  --space-21: 21px;
+  --space-23: 23px;
+  --radius-3: 3px;
+  --radius-5: 5px;
+  --space-15: 15px;
+  --space-13: 13px;
+  --space-11: 11px;
+  --space-68: 68px;
+  --radius-4: 4px;
+  --space-31: 31px;
+}
+:root { --font-heading: Manrope, sans-serif; --font-body: "Source Sans 3", sans-serif; --font-data: "IBM Plex Mono", monospace; --font-arabic: "Noto Sans Arabic", sans-serif; }
+.span-brand-panel { --ring:#9fbfff; }
+:focus-visible { outline:3px solid var(--ring); outline-offset:3px; }

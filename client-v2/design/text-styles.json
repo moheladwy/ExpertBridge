@@ -1,0 +1,1246 @@
+[
+  [
+    "Span/Display",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    64,
+    {
+      "unit": "PIXELS",
+      "value": 76
+    },
+    {
+      "unit": "PERCENT",
+      "value": -4
+    }
+  ],
+  [
+    "Span/Heading",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    36,
+    {
+      "unit": "PIXELS",
+      "value": 44
+    },
+    {
+      "unit": "PERCENT",
+      "value": -3
+    }
+  ],
+  [
+    "Span/Title",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    24,
+    {
+      "unit": "PIXELS",
+      "value": 32
+    },
+    {
+      "unit": "PERCENT",
+      "value": -2
+    }
+  ],
+  [
+    "Span/Card",
+    {
+      "family": "Manrope",
+      "style": "Bold",
+      "variationSettings": {
+        "wght": 700
+      }
+    },
+    20,
+    {
+      "unit": "PIXELS",
+      "value": 28
+    },
+    {
+      "unit": "PERCENT",
+      "value": -1
+    }
+  ],
+  [
+    "Span/Body",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    16,
+    {
+      "unit": "PIXELS",
+      "value": 24
+    },
+    {
+      "unit": "PERCENT",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Lead",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    20,
+    {
+      "unit": "PIXELS",
+      "value": 30
+    },
+    {
+      "unit": "PERCENT",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Action",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    16,
+    {
+      "unit": "PIXELS",
+      "value": 24
+    },
+    {
+      "unit": "PERCENT",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Small",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 20
+    },
+    {
+      "unit": "PERCENT",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Label",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 20
+    },
+    {
+      "unit": "PERCENT",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Data",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    13,
+    {
+      "unit": "PIXELS",
+      "value": 20
+    },
+    {
+      "unit": "PERCENT",
+      "value": 1
+    }
+  ],
+  [
+    "Span/Body/16 SemiBold",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    16,
+    {
+      "unit": "PIXELS",
+      "value": 19.84000015258789
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/16 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    16,
+    {
+      "unit": "PIXELS",
+      "value": 23.68000030517578
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/14 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 20.299999237060547
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/14 Regular · v2",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 20.719999313354492
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/16 SemiBold · v2",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    16,
+    {
+      "unit": "PIXELS",
+      "value": 23.68000030517578
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/14 SemiBold",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 20.719999313354492
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/15 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    15,
+    {
+      "unit": "PIXELS",
+      "value": 22.200000762939453
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/15 SemiBold",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    15,
+    {
+      "unit": "PIXELS",
+      "value": 18.600000381469727
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/15 SemiBold · v2",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    15,
+    {
+      "unit": "PIXELS",
+      "value": 22.200000762939453
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/14 SemiBold · v2",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 17.360000610351562
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/17 SemiBold",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    17,
+    {
+      "unit": "PIXELS",
+      "value": 25.15999984741211
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/14 SemiBold · v3",
+    {
+      "family": "Source Sans 3",
+      "style": "SemiBold",
+      "variationSettings": {
+        "wght": 600
+      }
+    },
+    14,
+    {
+      "unit": "PIXELS",
+      "value": 20.299999237060547
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/19 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    19,
+    {
+      "unit": "PIXELS",
+      "value": 28.5
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/17 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    17,
+    {
+      "unit": "PIXELS",
+      "value": 25.5
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/13 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    13,
+    {
+      "unit": "PIXELS",
+      "value": 18.850000381469727
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Body/20 Regular",
+    {
+      "family": "Source Sans 3",
+      "style": "Regular",
+      "variationSettings": {
+        "wght": 400
+      }
+    },
+    20,
+    {
+      "unit": "PIXELS",
+      "value": 31
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/12 Medium · Caps",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    12,
+    {
+      "unit": "PIXELS",
+      "value": 18
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0.7200000286102295
+    }
+  ],
+  [
+    "Span/Mono/13 Medium",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    13,
+    {
+      "unit": "PIXELS",
+      "value": 20.149999618530273
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0.32499998807907104
+    }
+  ],
+  [
+    "Span/Mono/13 Medium · v2",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    13,
+    {
+      "unit": "PIXELS",
+      "value": 20.149999618530273
+    },
+    {
+      "unit": "PIXELS",
+      "value": 1.2999999523162842
+    }
+  ],
+  [
+    "Span/Mono/12 Medium",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    12,
+    {
+      "unit": "PIXELS",
+      "value": 18
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/13 Medium · Caps",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    13,
+    {
+      "unit": "PIXELS",
+      "value": 20.149999618530273
+    },
+    {
+      "unit": "PIXELS",
+      "value": 1.0399999618530273
+    }
+  ],
+  [
+    "Span/Mono/13 Regular",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Regular"
+    },
+    13,
+    {
+      "unit": "PIXELS",
+      "value": 19.239999771118164
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/11 Medium",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    11,
+    {
+      "unit": "PIXELS",
+      "value": 16.5
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/6.5 Regular",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Regular"
+    },
+    6.5,
+    {
+      "unit": "PIXELS",
+      "value": 9.600000381469727
+    },
+    {
+      "unit": "PIXELS",
+      "value": 1
+    }
+  ],
+  [
+    "Span/Mono/11 Medium · Caps",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    11,
+    {
+      "unit": "PIXELS",
+      "value": 16.5
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/12 Medium · v2",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Medium"
+    },
+    12,
+    {
+      "unit": "PIXELS",
+      "value": 18.600000381469727
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0.30000001192092896
+    }
+  ],
+  [
+    "Span/Mono/6.5 Regular · v2",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Regular"
+    },
+    6.5,
+    {
+      "unit": "PIXELS",
+      "value": 9.600000381469727
+    },
+    {
+      "unit": "PIXELS",
+      "value": 1.1100000143051147
+    }
+  ],
+  [
+    "Span/Mono/6.5 Regular · v3",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Regular"
+    },
+    6.5,
+    {
+      "unit": "PIXELS",
+      "value": 9.600000381469727
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/5.9 Regular",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Regular"
+    },
+    5.900000095367432,
+    {
+      "unit": "PIXELS",
+      "value": 8.699999809265137
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Mono/5.9 Regular · v2",
+    {
+      "family": "IBM Plex Mono",
+      "style": "Regular"
+    },
+    5.900000095367432,
+    {
+      "unit": "PIXELS",
+      "value": 8.699999809265137
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0.5600000023841858
+    }
+  ],
+  [
+    "Span/Heading/20 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    20,
+    {
+      "unit": "PIXELS",
+      "value": 24.399999618530273
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1
+    }
+  ],
+  [
+    "Span/Heading/22 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    22,
+    {
+      "unit": "PIXELS",
+      "value": 26.84000015258789
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.100000023841858
+    }
+  ],
+  [
+    "Span/Heading/19 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    19,
+    {
+      "unit": "PIXELS",
+      "value": 23.18000030517578
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.3799999952316284
+    }
+  ],
+  [
+    "Span/Heading/18 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    18,
+    {
+      "unit": "PIXELS",
+      "value": 21.959999084472656
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.36000001430511475
+    }
+  ],
+  [
+    "Span/Heading/24 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    24,
+    {
+      "unit": "PIXELS",
+      "value": 29.280000686645508
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.8159999847412109
+    }
+  ],
+  [
+    "Span/Heading/21 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    21,
+    {
+      "unit": "PIXELS",
+      "value": 25.6200008392334
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.7139999866485596
+    }
+  ],
+  [
+    "Span/Heading/20 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    20,
+    {
+      "unit": "PIXELS",
+      "value": 24.399999618530273
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.6800000071525574
+    }
+  ],
+  [
+    "Span/Heading/34 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    34,
+    {
+      "unit": "PIXELS",
+      "value": 41.47999954223633
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.156000018119812
+    }
+  ],
+  [
+    "Span/Heading/23 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    23,
+    {
+      "unit": "PIXELS",
+      "value": 28.059999465942383
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.149999976158142
+    }
+  ],
+  [
+    "Span/Heading/22 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    22,
+    {
+      "unit": "PIXELS",
+      "value": 26.399999618530273
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Heading/28 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    28,
+    {
+      "unit": "PIXELS",
+      "value": 34.15999984741211
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.9520000219345093
+    }
+  ],
+  [
+    "Span/Heading/26 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    26,
+    {
+      "unit": "PIXELS",
+      "value": 31.719999313354492
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.8840000033378601
+    }
+  ],
+  [
+    "Span/Heading/22 ExtraBold · v3",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    22,
+    {
+      "unit": "PIXELS",
+      "value": 26.84000015258789
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.7480000257492065
+    }
+  ],
+  [
+    "Span/Heading/36 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    36,
+    {
+      "unit": "PIXELS",
+      "value": 43.91999816894531
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.2239999771118164
+    }
+  ],
+  [
+    "Span/Heading/38 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    38,
+    {
+      "unit": "PIXELS",
+      "value": 42.560001373291016
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.5199999809265137
+    }
+  ],
+  [
+    "Span/Heading/32 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    32,
+    {
+      "unit": "PIXELS",
+      "value": 39.040000915527344
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.0880000591278076
+    }
+  ],
+  [
+    "Span/Heading/27 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    27,
+    {
+      "unit": "PIXELS",
+      "value": 32.939998626708984
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.9179999828338623
+    }
+  ],
+  [
+    "Span/Heading/24 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    24,
+    {
+      "unit": "PIXELS",
+      "value": 30.479999542236328
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.5759999752044678
+    }
+  ],
+  [
+    "Span/Heading/21 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    21,
+    {
+      "unit": "PIXELS",
+      "value": 26.670000076293945
+    },
+    {
+      "unit": "PIXELS",
+      "value": -0.5040000081062317
+    }
+  ],
+  [
+    "Span/Heading/32 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    32,
+    {
+      "unit": "PIXELS",
+      "value": 38.400001525878906
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.2799999713897705
+    }
+  ],
+  [
+    "Span/Heading/26 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    26,
+    {
+      "unit": "PIXELS",
+      "value": 31.200000762939453
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.0399999618530273
+    }
+  ],
+  [
+    "Span/Heading/20 ExtraBold · v3",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    20,
+    {
+      "unit": "PIXELS",
+      "value": 24
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Heading/26 ExtraBold · v3",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    26,
+    {
+      "unit": "PIXELS",
+      "value": 31.200000762939453
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Heading/46 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    46,
+    {
+      "unit": "PIXELS",
+      "value": 51.52000045776367
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.9320000410079956
+    }
+  ],
+  [
+    "Span/Heading/54 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    54,
+    {
+      "unit": "PIXELS",
+      "value": 60.47999954223633
+    },
+    {
+      "unit": "PIXELS",
+      "value": -2.2679998874664307
+    }
+  ],
+  [
+    "Span/Heading/36 ExtraBold · v2",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    36,
+    {
+      "unit": "PIXELS",
+      "value": 40.31999969482422
+    },
+    {
+      "unit": "PIXELS",
+      "value": -1.5119999647140503
+    }
+  ],
+  [
+    "Span/Heading/60 ExtraBold",
+    {
+      "family": "Manrope",
+      "style": "ExtraBold",
+      "variationSettings": {
+        "wght": 800
+      }
+    },
+    60,
+    {
+      "unit": "PIXELS",
+      "value": 72
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ],
+  [
+    "Span/Arabic/15 Regular",
+    {
+      "family": "Noto Sans Arabic",
+      "style": "Regular"
+    },
+    15,
+    {
+      "unit": "PIXELS",
+      "value": 26.25
+    },
+    {
+      "unit": "PIXELS",
+      "value": 0
+    }
+  ]
+]

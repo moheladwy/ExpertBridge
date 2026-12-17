@@ -1,0 +1,39 @@
+name: Span design system
+on:
+  pull_request:
+    branches: [main, testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gallery:
+    name: Client v2 / Span gallery
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run gallery:build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: span-chromium
+          path: client-v2/test-results/
+          retention-days: 7
