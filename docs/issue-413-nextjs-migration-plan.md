@@ -1,456 +1,187 @@
-# Issue #413: Migrate the web client from Vite and React Router to Next.js
+# #413 — Build ExpertBridge’s Next.js client from scratch in `client-v2/`
 
-Status: **draft for review**
-Baseline: `main` at `a0235920` (2026-12-15)
-Tracking issue: [#413](https://github.com/moheladwy/ExpertBridge/issues/413)
-Design input: [#462](https://github.com/moheladwy/ExpertBridge/issues/462), the Span design system (closed and complete)
+**Status:** Revised plan for review; no application code or production changes in this planning revision.
 
----
+**Tracking:** [#413](https://github.com/moheladwy/ExpertBridge/issues/413) · [#462 Span design handoff](https://github.com/moheladwy/ExpertBridge/issues/462#issuecomment-7737936393) · [Editable Figma](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge)
 
-## 1. Goal and non-goals
+**Baseline:** `origin/main` at `a0235920`; re-pin at kickoff and reconcile again before cutover.
 
-### Goal
+## 1. Decisions and scope
 
-Move `client/` from Vite 8 and React Router 7 to the Next.js App Router, with five outcomes:
+- **New application, new directory.** Build a standalone Next.js App Router app in **`client-v2/`** with its own package, lockfile, build, tests and staging deployment. Start from an empty directory. Do not recover the old `client-v2/` from Git or move, import, wrap, or copy code, styles, routing, state, tests, or infrastructure from `client/`. New components may use independently selected platform primitives; no compatibility layer for the legacy router. CI rejects dependencies on either legacy source tree, including transitive cross-directory imports and shared build aliases into `client/`.
+- **Design system first.** The first implementation milestone is the real Span foundation, shared components and assets from Figma, verified in an isolated component gallery. A minimal framework scaffold and component-test harness enable that work. No product pages, application shell with real session state, feature flows, or production integrations start before the design-system gate passes. The real shell and every feature then consume that library; no placeholder legacy theme or later rebrand phase.
+- **Preserve contracts, not implementations.** Keep published URL forms, supported browser behavior, backend contracts, user capabilities and intentional outcomes. Derive new flows from the Span journeys, role rules and current API contracts. Use existing issue reports and tests as evidence of expected outcomes and regressions to prevent; write new fixtures and assertions in `client-v2/`. If the old implementation and design disagree, record the decision and verify it against the API or get product approval. Do not perpetuate a known defect for parity, or invent an API just because a Figma hotspot exists.
+- **One router per application.** Next owns all routes on the v2 host. No Vite embed, SPA catch-all, dual-routing adapter or page-by-page production traffic switch. `client/` remains the separate production application and rollback target, with no #413 changes to its source, tests, dependencies or build. If an urgent legacy fix is needed, track it separately; capture the behavioral expectation in v2 without importing the patch.
+- **Existing backend, new frontend.** Keep ASP.NET Core as authorization authority and Firebase as identity provider. No private SSR or new server session, no Blazor redesign or deployment change. Backend changes require separate review and must serve both clients during rollback (e.g. exact-origin configuration or a narrow visibility correction).
+- **Related work:** #462 supplies the design; #402 is closed as standalone work and its navbar requirements are implemented in v2’s first shared library; #461 is fixed in production and is a mandatory behavioral regression test; #254, #333 and #359 remain separate. Initial v2 includes existing media playback, not #254’s custom player. No new Markdown authoring, Contact Us workflow, or pre-hire chat. Keep project chat in `/my-jobs/:jobId`.
 
-1. Eligible public pages serve crawlable HTML and link-preview metadata in the first response.
-2. Every existing URL, query parameter, redirect, and workflow keeps working.
-3. The authentication model and the RTK Query cache behaviour from #449–#465 are unchanged.
-4. The client deploys and rolls back independently of the ASP.NET Core API.
-5. The client adopts the Span tokens and components from #462.
+## 2. Evidence and compatibility baseline
 
-### Non-goals
+| Verified input | Consequence for v2 |
+|---|---|
+| `client/src/routes.tsx:148–399` defines 27 named paths plus `*`; the #462 `Client-route-index.csv` lists the same C01–C28. | Preserve supported URLs and write an independent acceptance manifest (§6). A sample record, drawer or modal is not a new URL. |
+| `.github/workflows/lint-typescript.yml:34–51` uses Node 22; the Astra baseline run passed 212 client tests on Node 22. | Legacy pipeline remains intact. Inventory expected behaviors from those tests into v2’s own acceptance cases; the legacy count is not evidence that v2 passes. |
+| `client/netlify.toml:1–9` and `client/public/_redirects:1` define SPA fallbacks. | Neither config nor the legacy public tree ships in the Next artifact. Verify build-site settings separately. |
+| `server/ExpertBridge.Api/Program.cs:120–149` selects the CORS policy and maps `/api/messagingHub` and `/api/notificationsHub`; `server/ExpertBridge.Extensions/CORS/Cors.cs:55–66` lists exact origins. | Verify a fixed staging origin. Two independent live channels, no new hub endpoints assumed. |
+| `PostsController.cs:89–110`, `ProfilesController.cs:68–79`, `JobPostingsController.cs:83–103` expose anonymous detail actions (under `server/ExpertBridge.Api/Controllers/`). | Anonymous access alone is insufficient to opt an endpoint into SSR; verify visibility and project safe fields (§5.1). |
+| `server/ExpertBridge.Api/Services/JobPostingService.cs:447–458` uses the ordinary job query in the detail path. `server/ExpertBridge.Data/DatabaseContexts/PublicContentQueries.cs:12–25` defines a distinct public-author filter. `ProfileService.cs:214–230` includes private-contact candidates in its DTO. | Do not blindly render job or profile DTOs. Public job SSR needs an explicit visibility decision and proof; profiles need an allowlisted projection. |
+| The former `client-v2/` arrived through #414, #415 and #417; `5a1fbebb` removed it. The removal commit does not explain why. There are 47 commits touching `client/` from that removal through this baseline. | Reuse the directory name only. Track new routes, features and backend contract changes against the launch ledger so a parallel build does not lose later fixes. |
 
-- **Server-side sessions or private server rendering.** Firebase Auth stays in the browser. The API stays the only authorization boundary (§6.2).
-- **Changes to the Blazor admin app** (`server/ExpertBridge.Admin`).
-- **New product features:**
-  - Markdown (#359), Contact Us (#333) and the video player (#254) ship separately under their own issues.
-  - The new stack must not block them. Where a migrated component touches one of them (for example `MediaCarousel`), this plan only keeps today's behaviour.
-- **API changes** beyond what the new origin needs: CORS (§9.3) and possibly rate-limit keying (§12, R7).
+**Toolchain at kickoff.** Registry check for this revision returned Next.js 16.5.3 as the latest stable 16.x patch. Recheck the [support policy](https://nextjs.org/support-policy), registry and security advisories at kickoff and before release. Pin the verified Next, React and React DOM versions together in the new lockfile; pin compatible Node 22/npm for local, CI and deploy (or agree on a different supported LTS if the host requires it). Validate with `npm ci`; no canary in production. Tailwind 4 via PostCSS. Keep a scheduled security patch check with an owner; do not assume automation is enabled. Record the chosen Node, npm, React, Next, Tailwind and adapter versions in `client-v2/README.md` and the deploy manifest.
 
----
+## 3. P0 — Span assets and shared components (first implementation milestone)
 
-## 2. Current state (verified on `a0235920`)
+### 3.1 Pin and import the design inputs
 
-| Area | Fact | Evidence |
-|---|---|---|
-| Stack | React 19.2, React Router 7, Redux Toolkit 2 with RTK Query, Tailwind 4, Firebase 12, `@microsoft/signalr`, `react-player` and `@vidstack/react` | `client/package.json` |
-| Size | 193 TS/TSX files, about 29.3k lines. 55 files import `react-router`. 109 `Link`, 71 `useNavigate`, 18 `useParams`, 8 `useSearchParams`, 6 `useLocation` and 6 `<Navigate>` uses. | grep over `client/src` |
-| Routes | 28 entries: 23 children of `App`, plus `login`, `signup`, `verify-email`, `onboarding` and `*`. All are lazy, wrapped in `ErrorBoundary` + `Suspense` through `lazyWithRetry`. This matches the 28 client routes in the #462 route inventory. | `client/src/routes.tsx` |
-| Store | A module-level singleton: `export const store = configureStore(...)`, plus `setupListeners(store.dispatch)` at import time | `client/src/app/store.ts:7-19` |
-| Folder clash | `client/src/app/` holds the store, hooks and listener middleware. Next.js treats `src/app/` as the App Router root. | `client/src/app/{store,hooks,listenerMiddleware,withTypes}.ts` |
-| Env | `import.meta.env.VITE_*` in `lib/util/config.ts` and `lib/firebase/index.ts`. Values are baked in at build time; the Dockerfile passes them as `ARG`s. | `client/src/lib/util/config.ts:2-8`, `client/Dockerfile` |
-| Firebase | `initializeApp`, `getAuth` and `getMessaging` run when the module loads. `getMessaging` throws outside a browser. | `client/src/lib/firebase/index.ts:15-17` |
-| Auth | Browser-only Firebase. `TokenManager` caches the ID token, and `AuthStateManager` owns the single `onAuthStateChanged` listener. `ProtectedRoute` guards on the client and redirects to `/login`. | `client/src/lib/services/*`, `client/src/routes/ProtectedRoute.tsx` |
-| Data | RTK Query `apiSlice` with retry. The session token (`features/api/session.ts`) and the optimistic and removal registry (`features/api/optimisticEntity.ts`) are keyed per store `dispatch`. | `client/src/features/api/*` |
-| Realtime | Two hubs, `/api/messagingHub` and `/api/notificationsHub`. They connect with `access_token` in the query string and start inside RTK cache lifecycles. | `features/messages/messagesSlice.ts:194`, `features/notifications/notificationsSlice.ts:82`, `server/ExpertBridge.Api/Extensions/Firebase.cs:119-121` |
-| Uploads | Presigned S3 `PUT` straight from the browser | `client/src/features/media/mediaSlice.ts:21-48` |
-| Browser state | `localStorage`: drafts (`post-draft`, `job-posting-draft`, `post-edit-draft-<id>`), `recentSearches`, theme key, and legacy `user`/`token` | grep `localStorage` |
-| Tests | 212 Node `node:test` tests under `client/tests`. A custom loader resolves `@/` to `src/` and stubs config, token, auth, Firebase and SignalR. | `client/tests/register.mjs`, `npm run test:client` |
-| CI | Node 22: `tsc --noEmit`, `eslint --quiet`, `test:client`, `build` | `.github/workflows/lint-typescript.yml:34-51` |
-| Hosting | Netlify site `expert-bridge`. `base=client`, `publish=dist`, SPA rewrite `/* → /` (200). Netlify deploys `main` automatically, with deploy previews per PR. | `client/netlify.toml` |
-| API | `https://expertbridge.aladawy.duckdns.org` through Caddy to the `ExpertBridgeApi` container on the VPS | `~/docker/caddy/config/Caddyfile` (host) |
-| API CORS | One policy, `SignalRClients`, applies to every request through `app.UseCors(...)`. It allows credentials for five fixed origins: localhost 5173/3000/5174, `expert-bridge.netlify.app` and `khabier.netlify.app`. | `server/ExpertBridge.Extensions/CORS/Cors.cs:55-66`, `server/ExpertBridge.Api/Program.cs:123` |
-| Guest API | Controllers are `[Authorize]` by default. Guest reads are `[AllowAnonymous]`: post by ID and similar posts, post feed, job posting by ID, similar and suggested jobs, job feed, post and job comments, profile by ID, paged posts and comments, skills, suggested, top reputation, and the whole search controller. | `PostsController.cs:89-243`, `JobPostingsController.cs:83-169`, `ProfilesController.cs:68-280`, `CommentsController.cs:121-163`, `SearchController.cs:18` |
+1. Pin Figma version **`2433227641823907119`** and the handoff linked in #462. Start from the [library](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge?node-id=1346-258), [interaction variants](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge?node-id=1346-19905), [layout](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge?node-id=1347-61658), [focus](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge?node-id=1347-61670), [Next.js handoff](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge?node-id=1347-61694) and [assets guide](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge?node-id=1347-61718). Obtain the approved `ExpertBridge-Span.zip` or a fresh export of that version; do not depend on a workstation or a scratch path in CI. The audited handoff ZIP SHA-256 is `252a9144c65f5c5641039d83f275676527fa3020a4fd15a1d4f1fcbc9fabf3c4`. A different approved export requires recording its source and validating its contents again.
+2. Use `tokens.json`, `tokens.css`, `tailwind.css`, `text-styles.json` and `Contrast.csv`. Vendor the approved web inputs under `client-v2/` and record their provenance and hashes in `design/span-manifest.json`; keep token generation or adaptation deterministic and test CSS/Tailwind mapping. No second parallel palette. Inventory the five brand SVGs and 53 icon exports; approve web-safe files and pin the Lucide license. Use stable local asset URLs or vetted typed icon components, not implicit SVG-to-string imports. Test for unsafe markup, duplicate IDs across mounted icons, missing glyphs, broken URLs and unwanted image transformations. No Figma access needed at runtime.
+3. Set up Manrope for headings, Source Sans 3 for body and IBM Plex Mono for metadata per the handoff. Verify approved font licenses, weight/axis coverage, local reproducible builds, Arabic fallback and right-to-left labels. Use semantic light/dark tokens, spacing, radii, focus and elevation. Set the theme at the root, including portal content; verify initial render/hydration, system theme, explicit choice and reduced motion. A theme setting is not private session storage.
 
-### 2.1 Prior attempt
+### 3.2 Implement and verify the shared library
 
-An earlier Next.js app, `client-v2/` (Next 16.1.1, App Router, a `makeStore` StoreProvider), arrived through #414, #415 and #417 in January 2026. It was deleted from `main` on 2026-03-20 in `5a1fbebb`, and the commit message gives no reason.
+Use an independent gallery (e.g. Storybook or a test-only Next app entry) with synthetic props and deterministic screenshots. Do not publish the gallery on the production route tree. Build generic components first; no Firebase, RTK Query, SignalR or API imports anywhere in the design library. Pass data, hrefs and callbacks as props. Keep compositions and role logic in features. Use native controls where possible; use an accessible primitive only when it implements the intended keyboard behavior.
 
-It was a **parallel rewrite** with its own components and slices. Since then, `client/` has taken 91 more commits, including the whole optimistic, cache and realtime work from #449–#465. Reviving `client-v2` would discard that work.
+| Figma component families | First milestone deliverable and acceptance |
+|---|---|
+| Button, Field, Dropdown | Buttons and links retain native semantics; pressed is for toggles, not action buttons generally. Field label and error association, required state, focus on first invalid field, disabled and async busy states. Use native select where suitable, keyboard-tested popup where needed. |
+| Navigation, Tabs | Responsive app-nav component driven by target links, current path and session-display props; skip link, stable header, no forced 800 px width or shrinking-width animation. Correct landmarks, `aria-current`, accessible trigger, keyboard/Escape/focus return; use links for routed tabs, roving focus for in-page tab widgets. Integrate with real Next navigation after P0. |
+| Card, List, Table | Record cards without nested interactive links, cursor/list states with explicit load/retry controls, accessible tables with associated headers and readable phone layout. Preserve long and bilingual labels; no color-only status cues. |
+| Media, Notification | Aspect-ratio-safe media presentation and fallback, accessible controls and retry, neutral notification rows with read/unread states and safe destination props. Media fixtures test presentational behavior only; connected uploads, real playback and hub events are later milestones. |
+| Dialog, Toast | Named dialogs with correct initial focus (Cancel for destructive confirmation), trapping only for modal interactions, Escape/dismissal and focus return. Polite announcements for routine feedback, distinguish urgent errors; repeat the same message twice in the announcement test. |
 
-**This plan does not revive `client-v2`. It migrates `client/` in place** (§4). Open question Q1 (§13) asks why the first attempt stopped, so the same failure mode can be checked against this plan.
+**P0 gate — no feature implementation before sign-off:**
 
----
+- [ ] Manifest accounts for both themes, all 12 component sets and the 154 design variants: one row per Figma variant mapped to a component, story/state fixture or justified many-to-one mapping. Keep route-specific interactions for feature milestones. Map assets and fonts to exact provenance, licensing and local paths. Every row is reviewed; no silently omitted variants.
+- [ ] All assets used by the library resolve in `next build` / production-like gallery builds. Test remote image policy later with actual approved storage origins. Capture branded component fixtures at 375, 768 and 1280 px in both themes and compare representative states against Figma. Exercise 320 px, 767/768, 799/800, 1023/1024, 200% zoom, long text and mixed direction. Record and approve meaningful differences rather than claiming exact pixel parity.
+- [ ] UI tests cover default/hover/pressed/focus/disabled/loading and invalid/expanded/error/destructive where applicable; keyboard, touch, reduced motion, automated axe and manual focus/screen-reader smoke. Verify AA text/control and focus contrast on actual rendered surfaces (4.5:1 body, 3:1 large text and applicable UI contrasts; 3 px ring per guide, `#9FBFFF` on Ink). Meet the handoff’s 44 px target where prescribed. Figma’s prior checks are input, not a production accessibility claim.
+- [ ] Publish a component usage guide and screenshots as review artifacts. No direct design colors or duplicate primitive implementations in feature code without an approved design exception. Pass lint, typecheck, gallery tests and build. Review the navbar against #402 at this gate and again when integrated.
 
-## 3. Version targets
+## 4. Architecture after the P0 gate
 
-- **Next.js:** the latest 16.x patch at kickoff. Today that is **16.5.2**, the 2026-12-15 security release.
-  - Next.js 16 is the current LTS line.
-  - Pin an exact version. Dependabot bumps patches.
-  - Re-check the [support policy](https://nextjs.org/support-policy) at kickoff, and again before cutover.
-- **Node.js:** 22 LTS in CI and in the Netlify build (`NODE_VERSION=22`). Next 16 requires `>=20.9`.
-- **React:** keep 19.2.x, as pinned in `client/package.json`. Don't upgrade React in the same PRs.
-- **Tailwind:** keep v4. Switch from `@tailwindcss/vite` to `@tailwindcss/postcss`.
-- **Netlify runtime:** `@netlify/plugin-nextjs` v5, the OpenNext-based runtime. Netlify installs it automatically; pin it in `netlify.toml` for reproducibility.
-
----
-
-## 4. Strategy: an in-place, incremental migration
-
-This follows the official *Migrating from Vite* path:
-
-1. **Stage A: Next hosts the existing SPA.**
-   - A single optional catch-all route, `app/[[...slug]]/page.tsx`, renders today's `RouterProvider` app inside a client component loaded with `dynamic(..., { ssr: false })`.
-   - Behaviour is identical. Only the build tool changes.
-2. **Stage B: strangle routes into the App Router**, one route group per PR (§7).
-   - A migrated route gets a real `app/<segment>/page.tsx`. Next resolves the specific segment before the catch-all, so it takes over.
-   - The SPA keeps the routes that haven't moved yet.
-3. **Stage C: remove React Router**, once the catch-all serves only the 404 page.
-
-**Why not a parallel app:** one codebase means the RTK slices, the optimistic registry and the 212 tests keep working throughout. No code gets copied, and that rules out the drift that sank `client-v2`.
-
-**Why not a big-bang rewrite:** every PR stays shippable. Stage A on its own already proves the deploy and rollback path.
-
-### Keeping production on Vite until cutover
-
-`client/package.json` keeps two build scripts until cutover:
-
-- `build:vite`: `tsc -b && vite build`. Production uses this, unchanged.
-- `build:next`: `next build`. Staging uses it (§9).
-
-Both builds compile from the same `src/`. CI runs both (§10.1). The Netlify production context keeps `build:vite` and `publish=dist` until the cutover PR (§11).
-
----
-
-## 5. Prerequisite refactors (PR 1, shipped on Vite with no behaviour change)
-
-These are safe on the current stack and make the Next.js build possible. Each item gets a regression test or uses the existing suite.
-
-1. **Rename `src/app/` to `src/store/`.**
-   - Update every import: `@/app/hooks`, `@/app/store`, `./app/store.ts` and `listenerMiddleware`.
-   - Update the test loader stub `'@/app/hooks'` in `client/tests/register.mjs`.
-   - Done when `grep -r "@/app/" client/src client/tests` returns nothing.
-2. **Replace the store singleton with a `makeStore()` factory.**
-   - `src/store/store.ts` exports `makeStore()` and the types derived from it (`AppStore = ReturnType<typeof makeStore>`).
-   - `setupListeners` moves out of module scope into the provider's effect, and the provider calls its unsubscribe on unmount.
-   - `main.tsx` creates the store once with `makeStore()`.
-   - Audit and remove any module that imports the store instance. Today only `main.tsx` does, but re-grep.
-   - **Test:** two `makeStore()` calls share no cache, no session token and no optimistic registry. Dispatch into one and assert the other is unchanged.
-3. **Add an environment shim: `src/lib/util/env.ts`.**
-   - It reads `process.env.NEXT_PUBLIC_*` with static property access, which Next requires for inlining. The Vite build keeps working through `define`/`envPrefix`, or through a small fallback to `import.meta.env` that lives only in the Vite entry.
-   - Map `VITE_SERVER_URL` → `NEXT_PUBLIC_SERVER_URL`, `VITE_API_KEY` → `NEXT_PUBLIC_FIREBASE_API_KEY`, and so on. Keep the full table in `client/.env.example`.
-   - Fix the `VITE_MEAUSUREMENT_ID` typo in the Dockerfile. The code reads `VITE_MEASUREMENT_ID`.
-   - **Test:** `config.ts` resolves the API base URL under both builds.
-4. **Make Firebase browser-safe.**
-   - `lib/firebase/index.ts` initializes lazily: `getFirebaseAuth()`.
-   - `getMessaging` sits behind `await isSupported()` and only runs in the browser. It may not be needed at all: grep finds no consumer of `messaging`, so remove it if that holds.
-   - Add `import "client-only"` to Firebase, `TokenManager`, `AuthStateManager` and the SignalR modules. A server import then fails the build instead of failing at runtime.
-5. **Make storage access SSR-safe.**
-   - Wrap `localStorage`, `window`, `document` and `navigator` access (14 files) in effect-time or guarded helpers.
-   - Keep the storage keys unchanged, so drafts and theme survive the cutover.
-6. **Remove dead legacy storage**, only if verified unused: `localStorage` `user`/`token`.
-
-Exit for PR 1: `test:client` passes with 212 or more tests, `tsc`, lint and `build:vite` pass, and the production deploy preview behaves identically.
-
----
-
-## 6. Target architecture
-
-### 6.1 Layout (`client/`)
-
-```
-client/
-  next.config.ts            # output target per §9, images.remotePatterns for S3 media
-  src/
-    app/                    # App Router (after the rename in §5.1)
-      layout.tsx            # <html>, fonts (next/font), ThemeProvider, Providers
-      providers.tsx         # "use client": StoreProvider, AuthPromptProvider, Toaster
-      not-found.tsx         # real 404 status
-      error.tsx, global-error.tsx
-      (public)/             # server-rendered public pages
-        page.tsx            # landing  /
-        AboutUs/page.tsx    # case kept: /AboutUs
-        privacy-policy/page.tsx
-        posts/[postId]/page.tsx
-        job/[jobPostingId]/page.tsx
-        profile/[userId]/page.tsx
-      (app)/                # client-heavy pages: NavBar shell, auth-aware
-        home/page.tsx  feed/[postId]/page.tsx  jobs/...  search/...  ...
-      (auth)/login  signup  verify-email  onboarding
-      [[...slug]]/page.tsx  # Stage A/B only: the SPA host; removed in Stage C
-    store/                  # renamed from src/app
-    features/ lib/ views/ components/ hooks/ contexts/   # unchanged
+```text
+client-v2/
+  package.json, package-lock.json, next.config.ts, .env.example
+  design/                       # provenance, variant and asset manifest
+  public/span/                  # vetted assets and required notices
+  src/app/                      # one Next.js router; layouts, page entries, error states
+  src/design-system/            # tokens, typography, UI, gallery fixtures; no product I/O
+  src/features/                 # auth, posts, jobs, profiles, search, chat, notifications, media
+  src/contracts/                # versioned route/DTO schemas and pure domain rules
+  src/server/public-content/    # server-only anonymous projection and metadata
+  src/browser/                  # session coordinator, client API/store and realtime lifecycle
+  tests/                        # new unit, integration, browser and contract suites
 ```
 
-### 6.2 Rendering and authorization model
+App Router pages compose outcomes defined in the route ledger. Server Components by default; client islands for forms, interactive actions, Firebase and subscriptions. Keep root layout and basic providers safe to prerender. `client-only` and `server-only` markers and import checks define module boundaries, not lifecycle timing: browser SDK initialization, listeners and storage run after mount/in browser handlers, never on import or SSR. Lazy browser-only dependencies from Client Component wrappers where necessary; do not disable SSR on the entire site to hide a boundary error. Test a deliberately forbidden server import in a scratch build and enforce no transitive dependency on legacy code. Use validated explicit public `NEXT_PUBLIC_*` settings (build-time Firebase/browser API config) and required server-only `SERVER_API_URL` plus trusted canonical origin; document scope and promotion behavior. Do not persist bearer tokens or emit auth headers, token query strings, presign URLs or private records in logs.
 
-| Route class | Render mode | Data |
-|---|---|---|
-| Static: `/`, `/AboutUs`, `/privacy-policy` | Static (prerendered at build) | None, or build-time data |
-| Public detail: `/posts/:postId`, `/job/:jobPostingId`, `/profile/:userId` | Dynamic server rendering (`cache: "no-store"`) of a **guest-only** server fetch; client components hydrate for interaction | Server: anonymous `fetch` to the `[AllowAnonymous]` endpoints only. Client: RTK Query as today |
-| Feed-context detail: `/feed/:postId`, `/jobs/:jobPostingId` | Same server shell and metadata as the canonical URL; the client reads the feed cache first, as `PostFromFeedPage` does today | `<link rel="canonical">` → `/posts/:postId` or `/job/:jobPostingId` |
-| Personalized and authenticated: `/home`, `/jobs`, `/search/*`, `/notifications`, `/offers`, `/my-jobs/*`, `/profile`, `/onboarding`, create and edit pages, `/job/:id/applications` | Static shell plus client components (`"use client"`) | RTK Query in the browser with the Firebase token, unchanged |
-| Auth: `/login`, `/signup`, `/verify-email` | Static shell plus client components | Firebase in the browser |
+### 4.1 Browser auth, state and request lifecycles
 
-Rules:
+- **Fresh, dedicated client data layer.** Use a newly authored browser RTK Query integration to satisfy #413’s use of RTK Query; reuse the library and proven behavior, not `client/src` implementation. Define endpoint DTOs/filters/cache relationships against ASP.NET contracts. One lazily initialized store/provider per mounted browser tree, with listener cleanup. No module-level mutable per-user registries, no private preload or hydration, no browser Redux access in the server data module.
+- **Explicit auth bootstrap:** unknown Firebase state → first observed signed-out/signed-in identity → resolved app profile and verification/onboarding → allowed, denied or recoverable failure. Do not treat timers or a transient null as a resolved restoration; no private data fetch/render or notification connection until the identity and permission state is resolved. Public HTML is never covered by an auth loader. One observer owns transitions and cleanup, including same-origin cross-tab auth changes. Verify sign-in, Google popup, email verification/resend, onboarding, password recovery entry and logout against the real backend in staging. Introduce `returnTo` only as an explicit v2 improvement: route allowlist, internal normalized path only, preserve safe query/fragment, consume once after verification/onboarding, default `/home`.
+- **Session fence:** token refresh work and cached results are keyed by both UID and session generation. On sign-out, direct principal switch or session replacement, invalidate the old generation synchronously before publishing the new identity; cancel requests, close subscriptions, clear old auth/cache/UI state and detach effects. After every awaited refresh, retry, mutation, reconnect or reconciliation, check the captured generation and UID before returning a token, writing, or issuing a follow-up read. A stale operation terminates; it is not replayed with the next user’s credentials. Clear an in-flight entry only if it is still the exact operation being settled. A fresh same-UID session still gets a new generation.
+- **Drafts and history:** no import of unowned v1 drafts/history. Use versioned v2 keys per verified UID for private drafts and history, a distinct guest scope if needed, and clear in-memory forms on switch. Keep sensitive content out of storage by default; document what persists, logout behavior and a safe explicit handoff for any approved legacy draft conversion. Never dual-write a shared key. Check that rollback cannot read v2 private drafts, and do not promise a draft survives rollback unless that behavior was proven and approved.
+- **Cache and mutation behavior:** key reads by all filters and identity scope; keep cursor order, same-argument data, expected scroll restoration and deduplication. Use per-entity serialization or tested operation versions for overlapping writes; reconcile confirmed server state rather than undoing a stale snapshot. Denied/missing responses override stale entries. Remove deleted rows immediately on confirmed success and reconcile overlapping appends without evicting valid pages. Revalidate high-impact offer/application actions before enabling them; do not optimistically declare delivery approval or authority the API has not confirmed. Add tests for each rule before implementation.
 
-- **R-A1.** Server code never receives, forwards or reads a user credential.
-  - Server fetches send no `Authorization` header and no cookies.
-  - They go through one module, `src/lib/server/publicApi.ts`, which has `import "server-only"`. It exposes only the listed guest endpoints.
-  - Private server rendering is out of scope. If it is ever needed, it needs its own design, with a verified server session and tests, before any code.
-- **R-A2.** Protected routes stay client-guarded, as `ProtectedRoute` does today. The API enforces authorization.
-  - Next Proxy (middleware) is **not** used for authorization. Next.js itself does not classify Proxy bypasses as vulnerabilities, so Proxy is not a security boundary.
-  - Proxy may be used for redirects only, if at all.
-- **R-A3.** Server-rendered content is exactly what a signed-out visitor gets from the API today.
-  - When the API returns 404 (including soft-deleted or moderated content), the page calls `notFound()`, which sends a real HTTP 404 and no content.
-  - Detail pages are not cached in this migration: `no-store`. A deleted post can therefore never be served from a stale ISR page. ISR with on-demand revalidation is a later, separate optimization.
-- **R-A4.** Viewer-specific fields in the server payload (`isUpvoted`, `isDownvoted`, ownership flags) are always the guest values.
-  - The client must not show them as the signed-in user's state.
-  - Either (a) don't seed the RTK cache from server data, and let the client query fetch with the token (double fetch, simplest), or (b) seed the cache only when the auth state resolves to signed-out.
-  - Choose (a) for the prototype. Measure, then decide.
+### 4.2 Realtime and media boundaries
 
-### 6.3 Store and session isolation
+- Project chat and notifications attach to different SignalR hubs with per-scope subscription ownership and current-generation token factories. Use backend readiness/ack semantics verified from the current contract; recover history across first-load/reconnect races, deduplicate confirmed and live records by stable IDs and retain the correct conversation on route changes. Reconnect and cleanup must work when a connection is still starting or token refresh is in flight. Sign-out stops old events. Preserve the client-message-ID retry contract where supported; otherwise document and test the actual API behavior before claiming idempotence. Announce new events once, and never rely on a notification’s raw URL as a navigation instruction.
+- Reimplement the presign → direct PUT → attach/display flow against supported API and storage contracts. Progress, cancel, expiry, retry and partial failures need explicit UI. Verify actual image decoding and video time advancing, not only a successful HTTP response. Existing playback is in scope; #254’s new controls are not. Show host health separately from upstream API unavailability and handle old chunks after a redeploy with bounded, user-safe recovery (do not reload away an unsaved draft).
 
-- `providers.tsx` creates the store once per browser tab: `useRef(makeStore())`. That is the documented RTK + Next pattern.
-- No Server Component imports the store, slices or hooks. An ESLint `no-restricted-imports` rule enforces this for `src/app/**/page.tsx` and `layout.tsx` files without `"use client"`.
-- Sign-out keeps its existing `resetApiState` path. `sessionToken` in `features/api/session.ts` already guards in-flight work across resets.
-- **Test (new):** in one tab, sign in as user A, sign out, then sign in as user B. No cache entry, draft or optimistic registry state from A is visible.
-  - Run this in Node with `makeStore`.
-  - Run it in Playwright with two sequential sessions.
-  - Also run it with two parallel browser contexts against a single `next start` server, to prove the server holds no shared state.
+## 5. Public rendering, status and metadata
 
-### 6.4 Navigation adapter
+1. Public static `/`, `/AboutUs`, `/privacy-policy` can prerender. Begin public detail proof with `/posts/:postId`. Allow candidate detail GETs only via a dedicated server module with fixed trusted origin, validated route IDs, rejected external redirects, response schema/matching-ID checks, bounded timeouts and conservative retry (no retry storm, no mutation replay). No forwarded viewer cookies/auth headers or server impersonation. Request-local memoization for metadata and page by primitive ID; prove expected request count. Start `no-store`; no shared persistent content caches, ISR or PPR for these routes until moderation and invalidation are separately proven. Do not prefetch sensitive detail payloads based solely on a stale feed card. Test router history/back, refresh and cache behavior after deletion or moderation as well as fresh document reads.
+2. Project only allowed public fields into HTML, metadata and Flight props. Exclude email, phone, internal IDs where not part of the public URL contract, viewer/owner flags, applicant data, and non-public media URLs. The same guest data may support crawler metadata; authenticated interactions wait for the viewer query. Neither a broad `[AllowAnonymous]` attribute nor a 200 response proves indexing eligibility. Job SSR is blocked pending a public visibility contract test for soft-deleted/banned/hidden records and any narrow backend fix needed. Profile projection gets an explicit field allowlist review. Unknown or intentionally hidden public IDs use an appropriate not-found result, not a cached title. Distinguish auth denial, missing, malformed response, throttling and upstream outage; never present a transient outage as an indexed 404.
+3. Use trusted canonical URLs, sanitized excerpts and approved public preview images. Both detail URL forms must work directly; share guest rendering where eligible, canonicalize feed-context forms to the corresponding entity URL and keep feed-context/private/auth/search/staging out of indexing. Verify crawler head metadata with a preview-bot UA and visible page content with JS disabled; a match inside a Flight script does not count. Keep previews/staging noindex and access-restricted as appropriate. Start sitemap with approved public routes.
+4. **Wire status is a gate, not a Next.js assumption.** No broad SPA catch-all. Check public existence and call `notFound()` before a streaming fallback can flush; no `loading.tsx`/Suspense ancestor that commits the header first on those routes. Unknown paths and missing public entities must return HTTP 404 on an actual document request on both local production build and the chosen host. For protected URLs whose resource is checked only after Firebase restoration, the generic document may be 200; assert the correct denied/missing UI, no private data exposure and noindex. If a candidate host cannot deliver the required wire status, fix the render/host design before deciding the target. Next [not-found](https://nextjs.org/docs/app/api-reference/file-conventions/not-found) documents the streaming distinction.
 
-To keep the per-route diffs small (180+ call sites), add `src/lib/navigation.ts`:
+## 6. Route and flow delivery ledger
 
-- `useAppNavigate()`, `useAppParams()`, `useAppSearchParams()`, `useAppLocation()` and `<AppLink>`.
-- In Stage A and B they delegate to React Router inside the SPA, and to `next/navigation` / `next/link` inside App Router pages. The choice is made by a context the two hosts provide.
-- Migrate the call sites to the adapter in PR 1b: a mechanical change with no behaviour change on Vite. Route PRs then don't touch navigation calls.
-- Stage C turns the adapter into thin re-exports of `next/navigation`, or inlines it.
+Seed a machine-readable parity manifest from this table and `Client-route-index.csv`. Each code needs implementation owner, render/access policy, Figma IDs, mandatory states/actions, fixtures and test evidence. Reconcile `Actions.csv` (89 distinct client action IDs), `States.csv` and `Journeys.csv`: map supported actions to product behavior and separately record demo-only or unsupported ones. Every client action gets a disposition. Validate role and server policy before turning a prototype action into UI. The signed-out/private behavior below is the intended v2 contract to verify, not a claim about today’s Vite behavior.
 
-**Behaviour parity to preserve:**
-
-- `navigate(-1)` → `router.back()`.
-- `replace` semantics.
-- Navigation `state`: grep for its uses. Where state carries data, for example from feed to detail, switch to the RTK cache or to query params.
-- `useSearchParams` in App Router client pages needs a `<Suspense>` boundary.
-
-### 6.5 Realtime, media and browser-only modules
-
-- **SignalR:** connections start only in browser cache lifecycles, as they do now. The `client-only` import guard enforces this. Preserve reconnect, reconnect after token refresh, and cleanup. The existing tests in `realtime-hubs.test.mjs` and `chat-live-merge.test.mjs` must stay green.
-- **Media players** (`MediaCarousel`, `react-player`, `@vidstack/react`): load with `next/dynamic(..., { ssr: false })`. No visual redesign here; that is #254.
-- **Uploads:** the presigned `PUT` is unchanged. The new origin must be in the S3 bucket CORS (§9.3).
-- **Images:** `next/image` is optional and per component. Add the S3 media host to `images.remotePatterns`, which is how `client-v2` did it in `56a4c90c`. Don't convert all `<img>` tags in this issue.
-
-### 6.6 Metadata and SEO
-
-- Each public detail page implements `generateMetadata()` from the same deduplicated guest fetch. React `cache()` wraps `publicApi`, so the page and its metadata share one request.
-  - Fields: `title`, `description` (text excerpt, HTML stripped, about 160 characters), `openGraph` (type, url, images from the first image media) and `twitter` (card).
-- Add the canonical URL (§6.2) and `robots`: `noindex` on authenticated, auth, search and feed-context routes.
-- Add `app/sitemap.ts` (static routes only at first) and `app/robots.ts`.
-- **Verification:** `curl` the staging HTML, without JavaScript, for each public route. Assert `<title>`, `og:title`, `og:description`, canonical, and the main text appear in the initial response. Assert the 404 status for a missing ID.
-
-### 6.7 Styling and Span (#462)
-
-- **Step 1 (Stage A):** keep the current CSS (`index.css`, shadcn CSS variables, Roboto via `@fontsource`). Fonts may move to `next/font` later.
-- **Step 2 (after the routes reach parity, PR "span-tokens"):**
-  - Add Span `tokens.css` from the #462 handoff as `src/styles/span-tokens.css`. Map the shadcn CSS variables (`--background`, `--primary`, `--ring` and the rest) onto the Span semantic tokens, for light and dark. This rebrands every shadcn component globally in one reviewable diff.
-  - Apply Span typography (IBM Plex) and the 3 px focus ring `#9FBFFF`.
-  - Verify contrast is at least 4.5:1 with the #462 `Contrast.csv` pairs.
-- **Step 3 (per component, after Step 2):**
-  - Restyle against the Figma components: Button, Field, Dropdown, Navigation, Tabs, Card, List, Table, Media, Notification, Dialog, Toast.
-  - The new responsive navigation replaces `NavBar` and its resizable navbar. That covers the #402 requirements: no `minWidth: 800px`, no 100%→40% width animation, an accessible mobile menu, a skip link and focus order.
-  - Each component PR links its Figma node and passes the keyboard and focus checks in §10.3.
-
-Separating the framework migration (Steps 1 and Stage B) from the visual rebrand (Steps 2–3) keeps each PR's regression surface to one kind of change.
-
----
-
-## 7. Route migration order (Stage B)
-
-Each row is one PR. It adds `app/...` pages, removes the matching entries from `routes.tsx`, and adds that route's rows to the parity matrix (§10.2).
-
-| # | Routes | Render | Why this order |
+| Wave | Code | Path | First acceptance checks |
 |---|---|---|---|
-| B1 | `/posts/:postId` (public detail prototype) and `/my-jobs/:jobId` (authenticated workflow prototype: job detail plus chat hub) | SSR guest shell / client | The issue's step-1 prototypes. They prove R-A1–A4, metadata, the SignalR lifecycle and protected navigation. |
-| B2 | `/`, `/AboutUs`, `/privacy-policy` | Static | Simplest. Proves the static path and its Lighthouse numbers. |
-| B3 | `/login`, `/signup`, `/verify-email`, `/onboarding` | Client | Auth flows before the feeds. Covers redirect targets and `returnTo`. |
-| B4 | `/home`, `/feed/:postId`, `/posts/create`, `/posts/:postId/edit` | Client (feed-context shell) | Post workflows. Feed cache and optimistic tests. |
-| B5 | `/jobs`, `/jobs/:jobPostingId`, `/job/:jobPostingId`, `/job/:jobPostingId/applications`, `/job-postings/create`, `/job-postings/:jobPostingId/edit` | SSR guest shell for `/job/:id`, client for the rest | Job workflows. Delete and append regression from #461. |
-| B6 | `/profile`, `/profile/:userId` | Client / SSR guest shell | Profile pagination from #448. |
-| B7 | `/search/p`, `/search/u`, `/search/jobs` | Client, `noindex` | Query parameter parity. |
-| B8 | `/notifications`, `/offers`, `/my-jobs` | Client | Notification hub and offer state from #449–#457. |
-| C | Remove `[[...slug]]`, `react-router-dom`, `routes.tsx`, `ProtectedRoute` (replaced by a `RequireAuth` client wrapper), `lazyWithRetry` (Next does chunking and retries), Vite config and `index.html` | | After cutover and the rollback window (§11) |
+| W1 | C04 | `/posts/:postId` | Guest HTML, metadata, comments, safe authenticated controls; missing/removed → real 404. |
+| W1 | C21 | `/my-jobs/:jobId` | Protected participant project shell, live chat, no token/session crossover; denied/missing and recovery. Delivery and approval completed in W4. |
+| W2 | C01 | `/` | Static home, mobile/desktop nav and existing shareable path. |
+| W2 | C22 | `/privacy-policy` | Static legal copy, links and title. |
+| W2 | C23 | `/AboutUs` | Static; keep spelling and compatible case variants using case-aware logic; no self-redirect or unsolicited `/about` change. |
+| W2 | C24 | `/login` | Email and Google, recovery entry, validated return target and failure states. |
+| W2 | C25 | `/signup` | Sign-up, validation, account conflict and verification transition. |
+| W2 | C26 | `/verify-email` | Resend, action target, reload/logout and expired link. |
+| W2 | C27 | `/onboarding` | Verified/incomplete, completion, refresh and failure; no auth loop. |
+| W3 | C02 | `/home` | Guest and personalized feeds; cursors, back/scroll and real card actions. |
+| W3 | C03 | `/posts/create` | Literal path never resolves as post ID; owner-scoped draft, validation, upload and successful navigation. |
+| W3 | C05 | `/posts/:postId/edit` | Owner only; missing/denied; conflicts and safe draft recovery. |
+| W3 | C06 | `/feed/:postId` | Warm feed and cold deep link both work; safe canonical and cache fallback. |
+| W4 | C07 | `/jobs` | Guest/personalized paging; apply link, retained-page delete regression (#461). |
+| W4 | C08 | `/jobs/:jobPostingId` | Feed context; warm/cold loads, comment fragments and safe canonical. |
+| W4 | C09 | `/job/:jobPostingId` | Guest-safe listing; verified visibility first; viewer application state only in browser. |
+| W4 | C10 | `/job/:jobPostingId/applications` | Protected applicant data with owner/other/guest fixtures; selected record and resumable failures. No imaginary pre-hire messaging. |
+| W4 | C11 | `/job-postings/create` | Protected, owner-scoped draft plus listing validation and media. |
+| W4 | C12 | `/job-postings/:jobPostingId/edit` | Owner/other/missing, safe update/delete and conflicts. |
+| W4 | C19 | `/offers` | Protected; received/sent query tabs, latest permission/state before Accept/Decline, enter/back/reload. |
+| W4 | C20 | `/my-jobs` | Protected; active vs historical and correct project links; complete C21 delivery/approval with separate roles. |
+| W5 | C13 | `/profile` | Own profile and edits, paged history and privacy boundaries. |
+| W5 | C14 | `/profile/:userId` | Guest-safe public profile, history/skills; decide and verify own-profile redirect. |
+| W5 | C15 | `/search/p` | `query`, empty and Unicode, encoded characters and refresh. |
+| W5 | C16 | `/search/u` | `query` and profile destinations; no cross-user history. |
+| W5 | C17 | `/search/jobs` | `query`, `area`, `minBudget`, `maxBudget`, `isRemote` and safe reset. |
+| W6 | C18 | `/notifications` | Protected unread reconciliation, safe link targets and deep-link anchors, reconnect and mark read. |
+| W1→W6 | C28 | `*` | Branded real unknown-path 404; distinguish protected failure from public missing. |
 
-**URL parity rules:**
+**URL decisions:** use one normalized route builder and validation for server-generated notification links and canonical URLs. Preserve parameters, query, fragments and Back/Forward through both detail forms and allowed redirects. Test trailing slashes, `/AboutUs` case compatibility excluding the canonical path from any redirect rule, reserved segments (`/posts/create`), and cold/cache-hit paths. The old backend also emits `/jobPostings/:id/#comment-…`; validate payloads in `server/ExpertBridge.Notifications/NotificationFacade.cs` and record whether a safe compatibility alias or separately reviewed producer fix is chosen before cutover. Do not guess on ambiguous destinations such as a `/posts/{jobId}` notification. Default: preserve working URLs; approval required for changes to supported behavior.
 
-- Keep the case-sensitive `/AboutUs`, and add a `301` from `/aboutus` and `/about`. Q3 (§13) asks whether to make the lowercase form canonical.
-- Keep both detail forms: `/posts/:id` with `/feed/:id`, and `/job/:id` with `/jobs/:id`.
-- Keep the cache-miss fallback of the feed-context pages to the network fetch.
-- Unknown paths return a real `404` status. The SPA returns 200 today.
-- Trailing slash: Next's default, no trailing slash. Verify old links with a slash redirect correctly.
+## 7. Build and release sequence
 
----
-
-## 8. Data layer details
-
-- RTK Query endpoints, tags, optimistic helpers and lifecycle code stay as they are.
-- `useAppDispatch` and `useAppSelector` (renamed path) are used only in client components.
-- `keepUnusedDataFor`, `refetchOnFocus` and `refetchOnReconnect` behaviour is unchanged. `setupListeners` now runs in the provider effect.
-- `retry` in `apiSlice` is unchanged.
-- **Hydration:** don't seed the cache in B1 (R-A4 (a)). Record server and client timings in the B1 PR. Seed later only for signed-out visitors.
-- **Server fetch module:** `src/lib/server/publicApi.ts`.
-  - It reads `process.env.SERVER_API_URL`, a server-only variable, and falls back to `NEXT_PUBLIC_SERVER_URL`.
-  - Timeout of 5 seconds. One retry on network error, none on 4xx.
-  - It maps 404 to `notFound()`. Other errors become the route's `error.tsx` with a retry button. It never renders partial content.
-
----
-
-## 9. Deployment
-
-### 9.1 Target decision (made in PR 2, recorded in `docs/client-deployment.md`)
-
-| Option | Pros | Cons |
+| Milestone | Build and merge scope | Mandatory exit before proceeding |
 |---|---|---|
-| **Netlify + OpenNext runtime (recommended first)** | Already the production host. Deploy previews per PR. Atomic deploys with instant rollback ("Publish deploy" on any earlier deploy). SSR runs in Netlify Functions, with no VPS load. No new domain. | Function cold starts on SSR pages. Plan limits on function invocations. Vendor runtime behaviour, so verify the 404 status, streaming and `notFound()`. |
-| Docker `output: "standalone"` on the VPS behind Caddy | Full control. Same box as the API, so lowest latency to it. The VPS has 6 vCPU, 11 GiB RAM and 138 GiB free. | A new container and Caddy site, with health checks and log handling. Rollback means retagging the image. Adds load to the box running the API, worker, Postgres and Ollama. A VPS outage takes down the client too. |
+| **P0.1–P0.2 Design system first** | Fresh `client-v2/` scaffold, toolchain/test harness, approved Span sources/assets, tokens and shared library. Split into reviewable PRs if useful. | All §3 gates pass. No legacy dependency, feature code, real API integration, or change to legacy deployment. |
+| **P1 / W1 Architecture proof** | Fresh session/data boundaries, app-shell composition from approved primitives, real 404, guest post detail and authenticated project/chat slice. Small independent backend/environment items only if required. | Local proof, then fixed-origin staging proof including real auth, SignalR, upload/playback smoke, guest metadata/visibility and no session bleed. Both candidates get the same deployment/restore criteria; decide host in an ADR before expanding route delivery. Capture frozen Vite baseline and fixtures without changing `client/`. |
+| **P2 / W2–W6 Feature delivery** | Vertical slices in ledger order; split Jobs, Offers and Chat if needed. Implement all accepted nested actions with Span components, test first. | For each slice: contract and browser regression coverage, Figma traceability, role and failure states, no skipped route closure, staging preview build and cumulative suite. No production traffic sent to this intermediate feature set. |
+| **P3 Release readiness** | Resolve all route/action dispositions, accessibility and performance review, API compatibility, config and rollback rehearsal. Reconcile current `main` and current live behavior, not just the kickoff snapshot. | §8 and §9 release gates, completed sign-off and approved cutover authority. |
+| **P4 Cutover and observation** | Switch the whole frontend at the established production origin or execute the approved domain plan. Monitor and either retain or restore. | Verified exact production artifact; agreed window completed without an unresolved regression. `client/` stays intact. Retirement of the legacy project, if desired, is separate owner-approved work. |
 
-**Proof required before choosing**, run on a staging deploy of Stage A plus B1:
+While v2 is open, keep a compatibility ledger updated on any live route, API, workflow, auth, cache or deployment change. For each change, mark expected in v2, separately scoped, or not applicable with reasoning, and add affected tests. Do not merge a legacy implementation or recycle the historical draft. Show progress by passed launch gates and feature slices rather than by number of files copied.
 
-1. An SSR detail page returns 200 with metadata. A missing ID returns a real 404.
-2. Static pages are served from the CDN.
-3. Cold-start TTFB p95 under 1.5 s and warm p95 under 400 ms, measured on 20 requests to a public detail page from an external host.
-4. Uploads, both hubs and Google sign-in work from the staging origin.
-5. A rollback rehearsal restores the previous Vite deploy in under 5 minutes, with the time recorded.
+## 8. Test and evidence plan
 
-If Netlify fails 1–4, switch to Docker standalone. The plan doesn't otherwise depend on the choice.
+**Independent CI:** add a dedicated workflow with unambiguous required checks when `client-v2/` or affected contracts change; do not silently skip an expected gate due to path filters. Install with `npm ci` in `client-v2/`, verify dependency boundaries and asset manifest, lint, run real TS project checking with Next typegen, unit/component/integration suites, `npm run build`, production server smoke (`npm run start`), and Playwright smoke plus a full staging matrix before release. Planned scripts: `lint`, `typecheck`, `test`, `test:contracts`, `test:visual`, `test:e2e`, `build`, `start`. Add them and run from a clean checkout in the matching milestone, not merely document them. Keep legacy CI unchanged and run its checks before any deployment configuration switch. Use a controllable network fixture server reachable by both Next and the browser for SSR tests; browser interception alone cannot test outbound server requests. Separate mocked contracts, real staging integration and read-only production smoke results. No real credentials or writes against production in CI.
 
-### 9.2 Environments
-
-- **Production:** `expert-bridge.netlify.app`. It stays on `build:vite` until cutover.
-- **Staging:** a second Netlify site, `expert-bridge-next.netlify.app`, building `build:next` from `main`. Or use a branch deploy context on the same site. Decide in PR 2.
-  - A fixed staging origin is required, because CORS (§9.3) needs an exact origin.
-  - Per-PR preview URLs (`deploy-preview-N--…`) can't call the API with credentials unless they are listed. Previews of Next PRs stay UI-only, or run against a mocked API.
-- **Netlify settings per context:** `NODE_VERSION=22`, `NEXT_PUBLIC_*` values, and `SERVER_API_URL`.
-
-### 9.3 External configuration changes (one checklist, applied before B1 testing)
-
-- [ ] **API CORS:** add the staging origin to `CorsPolicyNames.SignalRClients` (`Cors.cs:57-63`). Use an exact origin; no wildcard together with `AllowCredentials`. Better still, move the origins to configuration (`Cors:AllowedOrigins`) so a deploy doesn't need a code change. That's a small server PR with a unit test.
-- [ ] **Firebase Auth authorized domains:** add the staging domain, for both Google popup and email-link flows.
-- [ ] **S3 bucket CORS:** allow `PUT` and `GET` from the staging origin.
-- [ ] **API rate limiting:** check whether server-side guest fetches from Netlify egress IPs share one limiter bucket (R7). If so, key the limiter for server traffic differently, or raise its limit. Verify before B1 load tests.
-- [ ] **At cutover:** nothing changes if production keeps `expert-bridge.netlify.app`.
-
----
-
-## 10. Testing and verification
-
-### 10.1 CI (`.github/workflows/lint-typescript.yml`)
-
-- **Keep:** `tsc --noEmit`, lint, `test:client` and `build:vite`.
-- **Add:**
-  - `build:next`.
-  - A route-guard lint rule (§6.3).
-  - `npm run e2e` (Playwright, Chromium) against `next start`, with the API mocked by MSW or Playwright route fixtures. Runs on PRs that touch `client/**`.
-  - Later, an e2e job against staging with a test Firebase project and a seeded API (Q4).
-- The Node test loader keeps resolving `@/` to `src/`. Update only the renamed `@/app/hooks` stub.
-
-### 10.2 Route parity matrix (Playwright, generated from one table)
-
-For each of the 28 routes, plus the alias and 404 rows: run direct navigation, a refresh, and in-app navigation into the route. Run them signed-out and signed-in, on desktop (1280) and mobile (375).
-
-Assert:
-
-- status code;
-- final URL, including query parameters;
-- the visible heading;
-- protected routes redirect signed-out users to `/login` and come back afterwards;
-- `/my-jobs/:jobId` chat connects;
-- `/feed/:id` works from the feed and also on a cache miss;
-- unknown paths and missing IDs return 404.
-
-The matrix starts with the Stage A run, where every route is served by the SPA host. That gives a baseline that every later PR must keep green.
-
-### 10.3 Behaviour and accessibility
-
-| Area | Required checks |
+| Area | Test classification and decisive assertion |
 |---|---|
-| Auth | Email sign-up, verification, sign-in, Google popup, onboarding, token refresh past expiry (fake clock), sign-out resetting the cache |
-| Isolation | The A → B session test from §6.3 |
-| Posts and jobs | Create, edit, delete, vote (optimistic and rollback), comment |
-| Jobs workflow | Apply, offer, accept and reject |
-| Chat | Live message, reconnect |
-| Notifications | Unread state and mark-read |
-| Uploads | Upload image and video |
-| Search | Query parameters survive a refresh |
-| Accessibility | axe-core on every matrix route, with zero serious or critical issues. Keyboard: skip link, focus visible (3 px ring), menu traps and escape, focus restored after dialogs. |
+| Components and assets | **New, RED in v2 before implementation.** Missing variant fixture, invalid dialog focus/return or broken asset must fail. Baseline acceptance from Figma, not legacy DOM snapshots. |
+| Account transitions | **Known legacy failure → v2 RED regression.** Synthetic A refresh held; switch to B with no cached token; release A; assert B request receives only B’s token, A operation terminates, no late stale write/retry. Verify successful A and B reads to avoid a vacuous pass. Repeat sign-out→B, same-UID re-login, long auth restore, tab synchronization, pending hub startup/failure recovery and equal cache keys in two stores. |
+| Browser persistence | **Known legacy gap → v2 RED regression.** Seed A’s private draft and history; sign out and open B’s corresponding screens on the same origin; assert A data absent after refresh and switches. Run a positive A restore check. |
+| Guest HTML and status | **New/v2 RED.** Seed valid, unpublished/removed, banned-author, malformed, missing and upstream error fixtures. Assert actual document 200/404/appropriate failure, visible text without JS, real bot head tags, noindex where required, and no private fields in HTML/Flight/metadata/logs. Send distinct synthetic cookie/header markers on concurrent requests and assert none forwarded or bleed into another response. Check warm/cold alias, removed content across router Back and page refresh. |
+| Posts, jobs and cache | **Behavior guards; initially RED in v2.** Test successful and failed overlapping writes, optimistic display if specified, stale fetch after mutation, cursor dedupe/restore and valid pages retained. For #461 hold the next-page request, leave the feed, delete a record, let the append finish, then assert original nondeleted rows plus the appended page remain and no page-1 reload. An empty feed is a failure. |
+| Offers, applications and notifications | **Behavior guards; initially RED in v2.** Two seeded accounts with different roles; stale offer disabled until revalidated, unavailable applicant data on denial, delivery/approval separated. Validate notification hrefs, read/unread and repeated live announcements; exercise wrong-route and wrong-role cases. |
+| Same-route and document navigation | **Behavior guards and new status gates.** For all 27 named paths plus the wildcard and approved aliases: direct URL, refresh, link entry, back/forward; defined authenticated roles and guest on relevant paths. Keep C03 vs dynamic match explicit. Typed query/fragment, scroll and selection, target heading and network outcome; in-app transitions do not assert transport status unless a document is requested. |
+| Hubs, media, outage and browser history | **Behavior guards plus staging gates.** Live/old/duplicate/out-of-order frames, token rotation, connection failure and cleanup, correct room, offline recovery, presign failure/retry, actual upload then image/video playback, dependency unavailable and stale chunk recovery. Require positive delivery after reconnect; a stopped connection sending nothing is insufficient. |
+| Accessibility and performance | **Release gates, not assumed passing today.** At phone/tablet/desktop with both themes, test axe, keyboard/focus restoration, zoom, touch, reduced motion and screen-reader smoke on real states. Measure untouched Vite and v2 on identical seeded routes and a fixed mobile/network/browser profile: landing, feed, post, job, profile, search. Report paired medians for LCP/CLS/lab TBT, repeatable interaction latency separately, compressed JS by route and cold vs warm SSR TTFB tagged by runtime evidence. Agree thresholds, noise floor and sample size against baseline before cutover; no invented improvement percentages. |
 
-### 10.4 Performance gate (Lighthouse CI)
+Record RED output for actual missing behavior, then GREEN and the full applicable suite at each slice. Staging sign-off records linked run IDs, source/env/deploy identity, passed and failed coverage, observed metrics, signed-out and authorized fixtures, outstanding exceptions and approvals. Do not claim parity from the legacy green suite, tests against fake data only, or a Figma audit.
 
-Use six representative routes: `/`, `/home`, `/posts/:id`, `/job/:id`, `/profile/:id` and `/search/p?query=…`. Run them on the same seeded data, Moto G Power mobile emulation with slow 4G, five runs each, and take the median.
+## 9. Hosting, cutover and recovery
 
-Thresholds were agreed before cutover against the **Vite baseline measured in PR 2**:
+1. **Staging first, exact origins.** Prefer evaluating a separate Netlify site with one fixed origin configured for `client-v2/`, its own build/runtime settings, supported OpenNext runtime and `.next` output per the [provider guide](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/). Test Node standalone container behind a controlled proxy as fallback; include static/public assets, TLS, health, timeouts, resource impact and image digest. Staging isolates data: use seeded API/storage and a matching test Firebase project or emulator with compatible server token verification. A fixture-only preview cannot sign off Google, hub or storage integration; no approval means keep testing local without touching prod. Never grant arbitrary per-PR domains access to the real API or production Firebase/storage.
+2. **Before real integration:** document exact staging origin in credentialed API CORS; verify `OPTIONS`/GET/POST, real WebSocket origin/negotiate and fallback transport separately, Firebase authorized domains/verification action URLs/popup behavior, and S3 signed PUT/GET plus required headers. Check effective SSR rate-limit behavior under bounded requests and known trusted proxy topology; no blanket widening. Keep prod/Vite origins valid during the whole rollback window. No credentials in configs, build artifacts or logs.
+3. **Host ADR gate after W1 slices, before remaining features.** Demonstrate correctly routed direct and in-app navigation, guest metadata and true 404, static asset/CDN integrity, warm/cold latency and capacity, real auth/hubs/PUT+playback, and a timed Vite → Next → Vite restore on the same test authority with compatible backend configuration. Record cost, adapter version policy, API origin/env split, failure and rollback owners. No host is selected until it passes the complete proof. A Docker host cannot inherit a `netlify.app` hostname; if the same production URL cannot point to both artifacts through a controlled front door, require a separately approved domain transition covering URLs, auth persistence, browser storage, Firebase, CORS, canonical links and reverse switch. Default priority is keeping the current production origin.
+4. **Production gate:** one complete v2 artifact built from a reviewed commit; tag release and record old/new deploy IDs or image digests, exact environment versions, redirect settings and operational owners. Agree rollback window (21 days proposed) and trigger thresholds before launch. Rehearse restore on staging within seven days before cutover. Keep backend contracts compatible with old and new artifacts; no coupled backend rollback. Switch production only with approval and sign-off; do not enable default auto-publish from an intermediate v2 branch. Verify public and authorized read-only smoke on production, direct deep links, not-found status, permitted identity/visibility, critical asset loads and frontend build ID. Monitor error/availability, auth failures, chat reconnect and denied/missing outcomes without exposing PII.
+5. **Restore:** if regressions exceed agreed thresholds or any isolation fault appears, stop promotion/auto-publish so a new deploy cannot overwrite the restore. Netlify path: restore the pinned Vite deploy and its settings on the same site, verify the artifact and smoke routes then fix/revert before unlocking. Controlled-container path: switch the proxy/front door to the pinned Vite service/image, verify routes and compatible API/auth, retain diagnostics and only roll forward after gates rerun. No need to modify `client/` or redeploy API/admin to reverse a frontend cutover. Keep both reproducible until the window closes; preserve `client/` afterward until the owner explicitly approves retiring it.
 
-| Metric | Threshold |
+## 10. Review resolution and remaining decisions
+
+The first Astra review examined the superseded in-place plan. This table records the disposition of its findings under the new approach; **planned gates are not implemented fixes**.
+
+| Astra IDs | Resolution in this revision |
 |---|---|
-| LCP | Not worse than baseline. Public detail pages must improve by at least 20%, since their HTML is now server-rendered. |
-| CLS | ≤ 0.1, and not worse than baseline |
-| INP or TBT (lab) | Not worse than baseline + 10% |
-| Transferred JS (first load) | Not more than baseline. Report it per route. |
+| F1, F2, F4 | Architectural causes removed: Vite and Next are separate apps, one router per host, no SPA catch-all or app-to-app route crossing. Route and rollback gates still require proof. |
+| F3, F7, F8, F9 | New session coordinator, UID/generation fences, scoped drafts, isolated store and explicit auth restore lifecycle. Make synthetic account switches and browser/SSR boundaries hard release gates. |
+| F5, F10, F12, F13 | Wire-status and visibility checks, public-field projection, explicit route/access ledger, validated aliases and safe return target. Known job visibility needs backend verification before public rendering. |
+| F6, F11, F14 | Independent build config and imports, verified asset URLs, Next-specific type/test scripts, server-reachable fixtures and fixed staging integration. No inherited redirects, SVG semantics, legacy test loader or Vite environment shim. |
+| F15, F16, F17 | Host-specific ADR and rehearsed recovery, corrected baseline/version facts, explicit env and transport verification, safe logs and exact CORS origins. |
+| F18, F19, F20 | Real hub token rotation, playback and health/recovery gates, measured baseline budgets, pinned Figma inputs and design-system-first sign-off. |
 
-### 10.5 Staging sign-off record (`docs/issue-413-staging-signoff.md`)
+**Owner decisions at gates, not blockers to writing the plan:** Where to obtain the approved handoff if unavailable to the team (before P0); staging account, test Firebase project and API/storage setup, host budget/availability and required production origin (before P1 real integration); disputed URL or notification behaviors and any backward-compatible API visibility fixes (before affected slices ship); performance budgets, rollback window and release owner (before P3). Any context on why the original `client-v2/` was removed is useful but not required to restore or change the new architecture.
 
-The record contains:
-
-- the matrix results;
-- the `curl` metadata checks (§6.6);
-- the isolation test;
-- the Lighthouse table;
-- the rollback rehearsal with timing;
-- the external-configuration checklist (§9.3).
-
----
-
-## 11. Cutover and rollback
-
-1. **Preconditions:**
-   - all of Stage B merged;
-   - matrix, e2e, accessibility and performance gates green on staging;
-   - sign-off record complete;
-   - a rollback rehearsal done in the last 7 days.
-2. **Cutover PR:** change the Netlify production context to `build:next`, plus the runtime plugin and publish settings. Keep `build:vite` and its config in the tree. Merge, then smoke-test production with the matrix in read-only mode, signed out plus one test account.
-3. **Rollback** (any time in the window):
-   - Use Netlify "Publish deploy" on the last Vite production deploy. That is instant and needs no code.
-   - Or revert the cutover PR.
-   - Write the exact steps in `docs/client-deployment.md` and rehearse them on staging.
-4. **Rollback window:** 21 days with no rollback-worthy incident. After that, Stage C removes Vite, React Router, `routes.tsx`, the SPA host and `build:vite`, and updates the docs: `client/README.md`, root `CLAUDE.md` and `client/CLAUDE.md` (the `VITE_` env note), `.env.example`, `Dockerfile`/`nginx.conf` (replaced or deleted per §9.1), and CI.
-
----
-
-## 12. Risks
-
-| ID | Risk | Mitigation |
-|---|---|---|
-| R1 | Cross-user data leaks through server rendering | No credentials on the server (R-A1). The store is created per tab and never imported in Server Components (lint). Guest-only `no-store` fetches. Isolation e2e with parallel contexts. |
-| R2 | Server HTML shows guest vote state to a signed-in user | Don't seed the RTK cache in B1 (R-A4). The client refetches with the token. |
-| R3 | Regressions in the optimistic, cache and realtime work from #449–#465 | The code moves unchanged. The 212 Node tests run in CI on both builds. Matrix flows cover deletes, votes, chat and notifications. |
-| R4 | `useSearchParams` and `useParams` behave differently (Suspense, typed params) | The adapter (§6.4), Suspense boundaries, and matrix checks for query-parameter preservation |
-| R5 | Firebase popup or authorized-domain failures on the new origin | §9.3 checklist. Google sign-in is a staging gate. |
-| R6 | Netlify runtime differences: 404 status, cold starts, function limits | The §9.1 proof, with the Docker standalone fallback |
-| R7 | API rate limiter or abuse rules treat SSR egress as one client | Check before B1 load tests (§9.3). Server fetch timeouts with no retry storms. |
-| R8 | Long migration overlaps feature work (#359, #333, #254) | The in-place strategy keeps new features in the same codebase. Feature PRs use the navigation adapter and don't add React Router-specific code. |
-| R9 | The rebrand doubles the diff | The rebrand is separated (§6.7 Steps 2–3), after route parity |
-| R10 | The same failure that ended `client-v2` | Q1. The in-place strategy avoids a second codebase. |
-| R11 | Staging origin hard-coded in `Cors.cs` | Move CORS origins to configuration (§9.3) |
-
----
-
-## 13. Open questions (for the owner)
-
-- **Q1.** Why was `client-v2` removed in `5a1fbebb`? Scope, hosting, or time? The answer may change §4 or §9.
-- **Q2.** Netlify plan limits for functions (invocations and runtime). Is a second Netlify site acceptable for staging?
-- **Q3.** Should `/AboutUs` become `/about`, with a 301 from the old URL?
-- **Q4.** Is there a test Firebase project and a seeded staging API, or should staging use production Firebase with test accounts? This decides whether CI e2e runs against staging or mocks only.
-- **Q5.** What rollback window does the owner want? The plan assumes 21 days.
-- **Q6.** Should the Span rebrand (§6.7 Steps 2–3) ship before or after cutover? The plan assumes after route parity and before Stage C, either way.
-
----
-
-## 14. PR sequence and definition of done
-
-| PR | Content | Done when |
-|---|---|---|
-| 0 | This plan | Reviewed. Open questions answered or deferred. |
-| 1 | Prerequisite refactors (§5) on Vite | Production unchanged. Tests ≥ 212 pass. Store-isolation test added. |
-| 1b | Navigation adapter and call-site migration (§6.4) | No behaviour change. Tests and lint green. |
-| 2 | Stage A: Next config, SPA host, `build:next`, Netlify staging, CI job, Vite Lighthouse baseline, deployment doc | The staging matrix equals production behaviour. Deployment proof §9.1 items 2 and 5 done. |
-| 2s | Server: CORS origins from configuration, plus the staging origin | Unit test. The API is deployed. |
-| 3 | B1 prototypes | §6.6 metadata checks. 404 status. Isolation test. §9.1 proof complete. Deployment target recorded. |
-| 4–10 | B2–B8 | Each passes its matrix rows plus the full suite |
-| 11 | Span tokens (§6.7 Step 2) | Contrast checks pass. Visual review against Figma. |
-| 12+ | Span components and the new navigation (Step 3) | Keyboard and axe checks pass. The #402 requirements are verified. |
-| 13 | Cutover (§11) | Production smoke test green. Rollback documented. |
-| 14 | Stage C cleanup after the window | No Vite or React Router dependencies left. Docs updated. |
-
-**Issue #413 is done** when production serves the Next.js build, every box in the issue is checked with links to evidence (the sign-off record, Lighthouse table and matrix run), the rollback window has closed, and Stage C has merged.
+**Definition of done:** production serves the reviewed greenfield `client-v2/` artifact at the approved origin; 27 named routes plus the not-found case, supported actions and intentional exceptions are accounted for; Span components were verified before feature work and used throughout; all issue #413 gates have release evidence, including isolation, approved public HTML, fresh client behavior, a reversible switch and the observation window. Legacy `client/` was not repurposed or removed.
