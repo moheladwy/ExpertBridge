@@ -202,15 +202,13 @@ test("all 154 specimens retain the Figma artboard dimensions at reference width"
     Dialog: 172,
     Toast: 72,
   };
-  const sizes = await page
-    .locator(".sample")
-    .evaluateAll((els) =>
-      els.map((e) => ({
-        fixture: e.parentElement!.id,
-        w: e.clientWidth,
-        h: e.clientHeight,
-      })),
-    );
+  const sizes = await page.locator(".sample").evaluateAll((els) =>
+    els.map((e) => ({
+      fixture: e.parentElement!.id,
+      w: e.clientWidth,
+      h: e.clientHeight,
+    })),
+  );
   expect(sizes).toHaveLength(154);
   for (const { fixture, w, h } of sizes) {
     expect.soft([w, h], fixture).toEqual([320, heights[fixture.split("-")[0]]]);
@@ -243,4 +241,40 @@ test("touch navigation, mixed-direction content, enlarged type and modal boundar
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(375);
   await page.close();
+});
+test("accessibility tree exposes the selected value once, associated errors and dialog context", async ({
+  page,
+}) => {
+  await page.goto("/components", { waitUntil: "networkidle" });
+  const panel = page.locator(".sandbox");
+  const cdp = await page.context().newCDPSession(page);
+  const selected = async () => {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    return nodes.find(
+      (n) => n.role?.value === "combobox" && n.name?.value === "Sort by date",
+    )?.value?.value;
+  };
+  expect(await selected()).toBe("Newest first");
+  const sort = panel.getByRole("combobox");
+  await sort.press("Enter");
+  await sort.press("End");
+  await sort.press("Enter");
+  expect(await selected()).toBe("Oldest first");
+  const input = panel.getByRole("textbox", { name: "Email address" });
+  await input.fill("bad");
+  await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect(input).toHaveAccessibleDescription(
+    "Enter a valid email address.",
+  );
+  await panel.getByRole("button", { name: "Delete post", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "Delete this post?" });
+  await expect(modal).toHaveAccessibleDescription(
+    "It will leave the community feed.",
+  );
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    modal.getByRole("button", { name: "Delete post" }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(modal.getByRole("button", { name: "Cancel" })).toBeFocused();
 });

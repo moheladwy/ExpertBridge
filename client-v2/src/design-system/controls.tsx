@@ -309,6 +309,10 @@ export function Dropdown({
       dir={dir}
       lang={lang}
     >
+      <span className="span-ctl-dropdown-line">
+        <span id={labelId}>{label}</span>
+        <span aria-hidden="true">{open ? "−" : "+"}</span>
+      </span>
       <button
         ref={triggerRef}
         type="button"
@@ -327,10 +331,6 @@ export function Dropdown({
           requestExpanded(!open);
         }}
       >
-        <span className="span-ctl-dropdown-line">
-          <span id={labelId}>{label}</span>
-          <span aria-hidden="true">{open ? "−" : "+"}</span>
-        </span>
         {!open && (
           <span className="span-ctl-dropdown-value">
             {loading

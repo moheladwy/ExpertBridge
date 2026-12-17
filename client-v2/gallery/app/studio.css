@@ -411,6 +411,10 @@ footer {
 /* Match the reserved option area on the 320px reference sheet. Real fields expand for messages and translation. */
 .sample .span-ctl-dropdown {
   min-block-size: 152px;
+  align-content: start;
+}
+.sample .span-ctl-dropdown-value {
+  padding-top: 8px;
 }
 
 .sample .span-ctl-field[data-invalid] .span-ctl-field-input {
