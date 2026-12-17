@@ -1,6 +1,6 @@
 # #413 — Build ExpertBridge’s Next.js client from scratch in `client-v2/`
 
-**Status:** Revised plan for review; no application code or production changes in this planning revision.
+**Status:** Plan review complete. GPT 6.3 Astra found no outstanding Blocker or Major at `932cdf22`; this revision applies the remaining wording correction. Implementation and release verification have not started.
 
 **Tracking:** [#413](https://github.com/moheladwy/ExpertBridge/issues/413) · [#462 Span design handoff](https://github.com/moheladwy/ExpertBridge/issues/462#issuecomment-7737936393) · [Editable Figma](https://www.figma.com/design/HvfmixKD8swRqucbFpgVkd/ExpertBridge)
 
@@ -13,7 +13,7 @@
 - **Preserve contracts, not implementations.** Keep published URL forms, supported browser behavior, backend contracts, user capabilities and intentional outcomes. Derive new flows from the Span journeys, role rules and current API contracts. Use existing issue reports and tests as evidence of expected outcomes and regressions to prevent; write new fixtures and assertions in `client-v2/`. If the old implementation and design disagree, record the decision and verify it against the API or get product approval. Do not perpetuate a known defect for parity, or invent an API just because a Figma hotspot exists.
 - **One router per application.** Next owns all routes on the v2 host. No Vite embed, SPA catch-all, dual-routing adapter or page-by-page production traffic switch. `client/` remains the separate production application and rollback target, with no #413 changes to its source, tests, dependencies or build. If an urgent legacy fix is needed, track it separately; capture the behavioral expectation in v2 without importing the patch.
 - **Existing backend, new frontend.** Keep ASP.NET Core as authorization authority and Firebase as identity provider. No private SSR or new server session, no Blazor redesign or deployment change. Backend changes require separate review and must serve both clients during rollback (e.g. exact-origin configuration or a narrow visibility correction).
-- **Related work:** #462 supplies the design; #402 is closed as standalone work and its navbar requirements are implemented in v2’s first shared library; #461 is fixed in production and is a mandatory behavioral regression test; #254, #333 and #359 remain separate. Initial v2 includes existing media playback, not #254’s custom player. No new Markdown authoring, Contact Us workflow, or pre-hire chat. Keep project chat in `/my-jobs/:jobId`.
+- **Related work:** #462 supplies the design; #402 is closed as standalone work and its navbar requirements are implemented in v2’s first shared library; #461 is fixed on the pinned `main` baseline and is a mandatory behavioral regression test; verify the live build at cutover. #254, #333 and #359 remain separate. Initial v2 includes existing media playback, not #254’s custom player. No new Markdown authoring, Contact Us workflow, or pre-hire chat. Keep project chat in `/my-jobs/:jobId`.
 
 ## 2. Evidence and compatibility baseline
 
