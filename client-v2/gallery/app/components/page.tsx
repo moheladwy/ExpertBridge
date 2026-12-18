@@ -63,7 +63,7 @@ export default function Components() {
                         {Theme} / {State} ↗
                       </a>
                       <div className="sample" inert>
-                        <Specimen family={family} state={State} />
+                        <Specimen family={family} theme={Theme} state={State} />
                       </div>
                     </div>
                   ),

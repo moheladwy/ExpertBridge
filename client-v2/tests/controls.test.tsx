@@ -109,6 +109,11 @@ test("Field associates its label, required state, and error without dropping exi
     "Use a work address.",
     "Enter a valid email address.",
   ]);
+  // Moving focus reads the description; a live region would speak the same error twice.
+  assert.equal(
+    !!screen.getByText("Enter a valid email address.").closest("[aria-live]"),
+    false,
+  );
   await user.click(screen.getByText("Email address"));
   assert.equal(document.activeElement, input);
   await user.type(input, "noor@example.com");

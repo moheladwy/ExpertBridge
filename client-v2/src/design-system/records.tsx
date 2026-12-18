@@ -640,14 +640,14 @@ export function Media(props: MediaProps) {
   return (
     <figure
       {...surface("Media", props, props.error ? "error" : undefined)}
-      aria-labelledby={props.caption != null ? id : undefined}
+      aria-labelledby={!props.loading && props.caption != null ? id : undefined}
     >
       {props.loading ? (
         <LoadingBlock label={props.loadingLabel} />
       ) : (
         <MediaSource key={props.src} {...props} />
       )}
-      {props.caption != null && (
+      {!props.loading && props.caption != null && (
         <figcaption id={id}>{props.caption}</figcaption>
       )}
     </figure>

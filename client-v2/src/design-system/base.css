@@ -87,3 +87,44 @@ select:enabled {
     scroll-behavior: auto !important;
   }
 }
+
+.span-theme {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.span-theme select {
+  background: var(--span-ink);
+  color: var(--span-paper);
+  border: 1px solid currentColor;
+  min-height: 44px;
+  padding-inline: 8px;
+  border-radius: var(--radius-8);
+}
+
+.span-nav-brand {
+  display: inline-flex;
+}
+.span-nav-brand > .span-brand {
+  display: none;
+}
+@media (width < 768px) {
+  :root:not(.dark) .span-nav-brand > [data-artwork="Mark-Tide"],
+  :root.dark .span-nav-brand > [data-artwork="Mark-Sun"] {
+    display: inline-flex;
+  }
+  .span-nav-header .span-theme {
+    font-size: 0;
+    gap: 0;
+  }
+  .span-nav-header .span-theme select {
+    font-size: 1rem;
+  }
+}
+@media (width >= 768px) {
+  :root:not(.dark) .span-nav-brand > [data-artwork="Lockup"],
+  :root.dark .span-nav-brand > [data-artwork="Reverse"] {
+    display: inline-flex;
+  }
+}

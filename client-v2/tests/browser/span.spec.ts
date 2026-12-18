@@ -278,3 +278,106 @@ test("accessibility tree exposes the selected value once, associated errors and 
   await page.keyboard.press("Tab");
   await expect(modal.getByRole("button", { name: "Cancel" })).toBeFocused();
 });
+test("live Span spacing survives the browser layout", async ({ page }) => {
+  await page.goto("/components", { waitUntil: "networkidle" });
+  await page.evaluate(() => document.fonts.ready);
+  for (const theme of ["Light", "Dark"]) {
+    const specimen = (name: string, state = "Default") =>
+      page.locator(`#${name}-${theme}-${state} .sample`);
+    for (const [family, part, x, y] of [
+      ["Card", ".span-rec-heading", 16, 41],
+      ["Card", ".span-rec-meta", 16, 82],
+      ["Dialog", ".span-ctl-dialog-confirm", 146, 106],
+      ["Notification", ".span-rec-avatar", 16, 18],
+      ["Table", "thead th:first-child", 16, 4],
+      ["Media", "figcaption", 16, 102],
+    ] as const) {
+      const offset = await specimen(family)
+        .locator(part)
+        .evaluate((el) => {
+          const parent = el.closest(".sample")!.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return [
+            Math.round(box.left - parent.left),
+            Math.round(box.top - parent.top),
+          ];
+        });
+      expect
+        .soft(Math.abs(offset[0] - x), `${family} ${theme} ${part} x`)
+        .toBeLessThanOrEqual(2);
+      expect
+        .soft(Math.abs(offset[1] - y), `${family} ${theme} ${part} y`)
+        .toBeLessThanOrEqual(2);
+    }
+    await expect
+      .soft(specimen("Navigation").locator("a").first())
+      .toHaveCSS("text-decoration-line", "none", { timeout: 200 });
+    for (const family of ["Card", "Media", "Table", "Notification", "List"]) {
+      const bars = await specimen(family, "Loading")
+        .locator(".span-rec-skeleton i")
+        .evaluateAll((nodes) =>
+          nodes.map((el) => Math.round(el.getBoundingClientRect().width)),
+        );
+      expect.soft(bars, `${family} loading`).toEqual([164, 268, 210]);
+    }
+    await expect
+      .soft(specimen("Media", "Loading").locator("figcaption"))
+      .toHaveCount(0, { timeout: 200 });
+  }
+});
+
+test("shelf artwork uses the Figma primary for each specimen, not the OS theme", async ({
+  page,
+}) => {
+  await page.goto("/components", { waitUntil: "networkidle" });
+  for (const [theme, rgb] of [
+    ["Light", [0, 102, 83]],
+    ["Dark", [113, 227, 192]],
+  ] as const) {
+    const pixel = await page
+      .locator(`#Media-${theme}-Default img`)
+      .evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        return Array.from(ctx.getImageData(88, 16, 1, 1).data).slice(0, 3);
+      });
+    expect(pixel).toEqual(rgb);
+  }
+});
+
+test("navigation fits one row at normal zoom and keeps focus visible on Ink", async ({
+  page,
+}) => {
+  for (const mode of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: mode });
+    await page.goto("/navigation", { waitUntil: "networkidle" });
+    for (const width of [320, 375, 767, 768, 799, 800, 1023, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 820 });
+      const header = page.locator(".span-nav-header");
+      const height = await header.evaluate((e) => e.clientHeight);
+      expect.soft(height, `${width} ${mode}`).toBeLessThanOrEqual(76);
+      const mark = header.locator(".span-brand img:visible");
+      await expect(mark).toHaveCount(1);
+      expect
+        .soft(await mark.getAttribute("src"))
+        .toContain(
+          mode === "dark"
+            ? width < 768
+              ? "Mark-Sun"
+              : "Reverse"
+            : width < 768
+              ? "Mark-Tide"
+              : "Lockup",
+        );
+    }
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    const select = page.getByLabel("Theme");
+    await select.focus();
+    await expect(select).toHaveCSS("outline-width", "3px");
+    expect
+      .soft(await select.evaluate((el) => getComputedStyle(el).outlineColor))
+      .toBe(mode === "dark" ? "rgb(159, 191, 255)" : "rgb(51, 91, 206)");
+  }
+});

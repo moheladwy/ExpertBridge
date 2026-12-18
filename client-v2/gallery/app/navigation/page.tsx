@@ -1,10 +1,10 @@
 import { Navigation } from "../../../src/design-system/navigation";
-import { Brand } from "../../../src/design-system/identity";
+import { NavigationBrand } from "../../../src/design-system/identity";
 import { ThemeChoice } from "../../../src/design-system/theme";
 export default function Demo() {
   return (
     <Navigation
-      brand={<Brand />}
+      brand={<NavigationBrand />}
       actions={<ThemeChoice />}
       currentPath="#home"
       items={[

@@ -38,7 +38,7 @@ Import `base.css`, `controls.css`, `navigation.css` and `records.css` once at th
 
 | Module | API and intended use |
 | --- | --- |
-| `identity`, `theme` | `Brand` takes a mark or lockup variant, `Icon` a typed icon name. Give icon-only buttons a text alternative; decorative glyphs remain hidden. Use `ThemeChoice` with the initial theme bootstrap from the gallery layout to avoid flashing the wrong theme. |
+| `identity`, `theme` | `NavigationBrand` chooses the compact mark or full lockup before hydration. `Brand` takes a mark or lockup variant, `Icon` a typed icon name. Give icon-only buttons a text alternative; decorative glyphs remain hidden. Use `ThemeChoice` with the initial theme bootstrap from the gallery layout to avoid flashing the wrong theme. |
 | `controls` | `Button` defaults to non-submit. Supply a `loadingLabel` for pending work. `Field` associates errors with the input; its form owns validation and focuses the first invalid input. `Dropdown` supports arrows, typeahead and controlled selection. |
 | `controls` | Use `Dialog` with `open`, `onDismiss`, `onConfirm` and explicit labels. Destructive confirmations start on Cancel. `DialogPanel` is the inline specimen, not a modal replacement. Keep `Toast` mounted, update `announcementKey` on repeated messages and reserve urgent delivery for time-critical errors. |
 | `navigation` | `Navigation` wraps a single main area. Use `currentPath` and unique links. Phone uses a modal menu, tablet a 288 px primary rail plus secondary menu, desktop full links. `NavLinks` shows the compact strip. `Tabs` uses arrows to move and Enter/Space to select panels; use ordinary links instead for route changes. |
@@ -47,3 +47,7 @@ Import `base.css`, `controls.css`, `navigation.css` and `records.css` once at th
 ### Visual review boundaries
 
 The reference sheet pins hover/pressed/focus styles for inspection and reserves the dropdown option area. Actual controls use native interactions. Real error fields can grow to keep draft and message visible. Phone tables deliberately stack rather than shrink into a desktop thumbnail. The gallery-only shelf fixture illustrates shape and aspect ratio; it is not a product photo. Use the per-example Figma links to compare type, colour, spacing and exact source states. Verify keyboard wrapping, return focus, announcements, screen-reader labels, real browser zoom, and long/bidirectional labels before sign-off. Do not equate box-size equality with pixel-perfect rendering or a WCAG certification.
+
+## Review evidence
+
+See [P0 verification](design/P0-review.md) and [fixture measurements](design/P0-variants.csv) for the comparison against the live Figma children. The comparison sheets show the mapped 1× artwork and the browser side by side. [Rendered samples](design/P0-contrast.csv) cover foreground, focus-ring and field-boundary contrast; these are sampled controls, not a site-wide certificate.

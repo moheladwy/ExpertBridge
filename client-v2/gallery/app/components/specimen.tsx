@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Button,
   Field,
@@ -31,7 +32,15 @@ const posts = [
   { id: "P-1085", status: "Resolved" },
 ];
 const heading = "Build oak bookshelves";
-export function Specimen({ family, state }: { family: string; state: string }) {
+export function Specimen({
+  family,
+  state,
+  theme,
+}: {
+  family: string;
+  state: string;
+  theme: string;
+}) {
   const props = {
     disabled: state === "Disabled",
     loading: state === "Loading",
@@ -73,9 +82,9 @@ export function Specimen({ family, state }: { family: string; state: string }) {
       return (
         <Card
           {...props}
-          eyebrow="Maadi / Carpentry"
+          eyebrow="Maadi    /    Carpentry"
           heading={heading}
-          meta="EGP 3,500 · 3 applications"
+          meta="EGP 3,500    ·    3 applications"
         />
       );
     case "List":
@@ -119,9 +128,9 @@ export function Specimen({ family, state }: { family: string; state: string }) {
       return (
         <Media
           {...props}
-          src="/shelves.svg"
+          src={theme === "Dark" ? "/shelves-dark.svg" : "/shelves.svg"}
           alt="Three shelves in front elevation"
-          caption={state === "Error" ? undefined : "Oak shelves / 1 of 3"}
+          caption={state === "Error" ? undefined : "Oak shelves    /    1 of 3"}
           error={state === "Error" ? "Image unavailable" : undefined}
           retryLabel="Retry upload"
           onRetry={() => {}}
@@ -174,7 +183,8 @@ export function Playground() {
         onSubmit={(e) => {
           e.preventDefault();
           const valid = e.currentTarget.checkValidity();
-          setInvalid(!valid);
+          // Publish the description before focus moves so it is read once.
+          flushSync(() => setInvalid(!valid));
           if (valid) setNotice((n) => n + 1);
           else e.currentTarget.querySelector("input")?.focus();
         }}

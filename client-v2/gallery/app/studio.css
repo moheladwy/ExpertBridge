@@ -30,20 +30,6 @@
   border-inline-start: 1px solid currentColor;
   padding-inline-start: 24px;
 }
-.span-theme {
-  margin-inline-start: auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.span-theme select {
-  background: var(--span-ink);
-  color: var(--span-paper);
-  border: 1px solid currentColor;
-  min-height: 44px;
-  padding-inline: 8px;
-  border-radius: var(--radius-8);
-}
 .catalog {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -270,7 +256,8 @@ footer {
 .sandbox .span-ctl-button {
   justify-self: start;
 }
-.catalog main a {
+.catalog main > section > p a,
+.specimen > a {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -360,6 +347,9 @@ footer {
   ) {
   color: var(--primary-foreground);
 }
+[data-preview="Disabled"] .sample {
+  --card: var(--background);
+}
 [data-preview="Disabled"] .sample .span-nav-strip {
   opacity: 0.55;
 }
@@ -390,15 +380,45 @@ footer {
   content: "Loading…";
   position: absolute;
   inset: 0;
-  padding: 12px 16px;
+  padding: 9px 16px;
   text-align: right;
   font-size: 14px;
   color: var(--muted-foreground);
   border-radius: 12px;
-  background:
-    linear-gradient(var(--border), var(--border)) 16px 16px/50% 12px no-repeat,
-    linear-gradient(var(--border), var(--border)) 16px 38px/80% 12px no-repeat,
-    var(--card);
+  background: var(--card);
+}
+[data-preview="Loading"]
+  .sample
+  > :is(
+    .span-ctl-field,
+    .span-ctl-dialog,
+    .span-ctl-dropdown,
+    .span-ctl-toast
+  )::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 16px;
+  width: min(164px, calc(100% - 122px));
+  height: 12px;
+  border-radius: 8px;
+  background: var(--border);
+  box-shadow:
+    0 22px 0 var(--border),
+    min(104px, 30vw) 22px 0 var(--border),
+    0 44px 0 var(--border),
+    46px 44px 0 var(--border);
+}
+[data-preview="Loading"] .sample > .span-ctl-toast::before {
+  box-shadow:
+    0 22px 0 var(--border),
+    min(104px, 30vw) 22px 0 var(--border);
+}
+.sample .span-rec-eyebrow,
+.sample .span-rec-meta,
+.sample figcaption {
+  white-space: pre-wrap;
 }
 @media (max-width: 767px) {
   .catalog > nav {

@@ -15,7 +15,7 @@
 }
 .span-rec-card {
   min-height: 120px;
-  padding: 12px 16px;
+  padding: 13px 16px 12px;
 }
 .span-rec-eyebrow {
   font: 500 12px/1.5 var(--font-data);
@@ -23,7 +23,14 @@
   text-transform: uppercase;
   color: var(--highlight);
 }
+.span-rec-eyebrow + .span-rec-heading {
+  margin-block-start: 10px;
+}
+.span-rec-heading:not(:has(.span-rec-hit)) + .span-rec-meta {
+  margin-block-start: 16px;
+}
 .span-rec-heading {
+  letter-spacing: -0.05em;
   font-size: 1.25rem;
   line-height: 1.22;
 }
@@ -80,6 +87,7 @@
 }
 .span-rec-notification .span-rec-row {
   min-height: 92px;
+  padding-bottom: 24px;
 }
 .span-rec-notification[data-state="unread"] .span-rec-meta {
   font-weight: 600;
@@ -112,7 +120,7 @@
   color: var(--destructive);
 }
 .span-rec-table {
-  padding: 8px 16px;
+  padding: 4px 16px;
 }
 .span-rec-table-grid {
   table-layout: fixed;
@@ -190,19 +198,27 @@
   min-height: 0;
 }
 .span-rec-media figcaption {
-  margin-top: 8px;
-  padding-inline: 4px;
+  margin: 10px 4px 0;
+  line-height: 1.24;
 }
 .span-rec-media:has([role="alert"]) {
   box-shadow: inset 0 0 0 1px var(--destructive);
 }
+.span-rec-surface:has(> .span-rec-loading) {
+  padding: 0;
+}
 .span-rec-loading {
-  padding: 14px 16px;
+  position: relative;
+  padding: 14px 16px 10px;
   color: var(--muted-foreground);
-  font-size: 0.875rem;
+  font: 400 0.875rem/1.45 var(--font-body);
 }
 .span-rec-loading span {
-  float: inline-end;
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-end: 16px;
+  max-width: 45%;
+  overflow-wrap: anywhere;
 }
 .span-rec-skeleton {
   display: grid;
@@ -213,13 +229,13 @@
   background: var(--border);
   border-radius: 8px;
   height: 12px;
-  width: 68%;
+  width: min(164px, calc(100% - 92px));
 }
 .span-rec-skeleton i:nth-child(2) {
-  width: 92%;
+  width: min(268px, 100%);
 }
 .span-rec-skeleton i:nth-child(3) {
-  width: 74%;
+  width: min(210px, 100%);
 }
 .span-rec-media {
   min-height: 140px;
@@ -232,7 +248,4 @@
 }
 .span-rec-notification {
   min-height: 92px;
-}
-.span-rec-list .span-rec-loading {
-  padding-block: 12px;
 }

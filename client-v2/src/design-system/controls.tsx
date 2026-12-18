@@ -103,7 +103,7 @@ export function Field({
             .join(" ") || undefined
         }
       />
-      <p className="span-ctl-field-error" id={errorId} aria-live="polite">
+      <p className="span-ctl-field-error" id={errorId}>
         {error}
       </p>
     </div>
