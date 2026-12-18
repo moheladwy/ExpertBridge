@@ -37,3 +37,37 @@ jobs:
           name: span-chromium
           path: client-v2/test-results/
           retention-days: 7
+  architecture:
+    name: Client v2 / Next routes and SignalR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      W1_SCREENSHOTS: test-results/w1
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: npm ci --engine-strict
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm run test:boundaries
+      - run: npm run test:e2e
+      - run: npm run test:loopback
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: client-v2-w1
+          path: client-v2/test-results/w1/
+          retention-days: 7

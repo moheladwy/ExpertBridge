@@ -1,6 +1,6 @@
-# ExpertBridge · Span foundations
+# ExpertBridge · Client v2
 
-Phase P0 of [#413](https://github.com/moheladwy/ExpertBridge/issues/413). This is an independent Next.js application workspace. There are **no product routes yet**. `gallery/` is a separate Next project for design review; it is not the product entry point and must not be published to production. No Firebase credentials, server environment or design-tool login is needed.
+Independent Next.js workspace for [#413](https://github.com/moheladwy/ExpertBridge/issues/413). P0 provides the shared Span library. P1 currently has two proof routes: `/posts/[postId]` and `/my-jobs/[jobId]` (GUIDs) plus `/health`. The rest of the product is not routed here. `gallery/` is a separate Next project for design review; it is not the product entry point and must not be published to production. The gallery needs no Firebase credentials, server environment or design-tool login.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ npm ci
 npm run gallery
 ```
 
-Open `http://localhost:3413/` for the brand, theme, type and icon catalog, `/components` for the interactive examples and variant matrix and `/navigation` for the responsive header. For an optimized gallery use `npm run gallery:build` then `npm run gallery:start`. The `dev`, `build` and `start` product commands belong to the later application milestone; **use the gallery commands for P0**.
+Open `http://localhost:3413/` for the brand, theme, type and icon catalog, `/components` for the interactive examples and variant matrix and `/navigation` for the responsive header. For an optimized gallery use `npm run gallery:build` then `npm run gallery:start`. For the independent product, copy `.env.example` to `.env.local` and supply only isolated nonproduction settings. Use `npm run dev`, or `npm run build` then `npm run start`. See [P1 setup and evidence](design/P1-local.md) before connecting an API.
 
 ## Acceptance checks
 

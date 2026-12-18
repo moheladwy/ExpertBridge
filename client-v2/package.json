@@ -10,7 +10,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "next typegen gallery && tsc --noEmit",
+    "typecheck": "next typegen && next typegen gallery && tsc --noEmit",
+    "test:architecture": "node tests/architecture.mjs",
+    "test:boundaries": "node tests/boundaries.mjs",
+    "test:loopback": "dotnet build tests/loopback --nologo -v:q && node tests/loopback/check.mjs",
+    "test:e2e": "node tests/build-fixtures.mjs",
     "lint": "eslint . --max-warnings=0",
     "test": "node --import tsx --test tests/*.test.*",
     "test:contracts": "node --test tests/design.test.mjs",
@@ -20,13 +24,20 @@
     "gallery:start": "next start gallery -p 3413 -H 127.0.0.1"
   },
   "dependencies": {
+    "@firebase/app": "0.16.2",
+    "@firebase/auth": "1.13.6",
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@fontsource/manrope": "5.3.2",
     "@fontsource/noto-sans-arabic": "5.3.1",
     "@fontsource/source-sans-3": "5.3.2",
+    "@microsoft/signalr": "11.0.0",
+    "@reduxjs/toolkit": "2.16.0",
+    "client-only": "0.0.1",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "react-redux": "9.3.1",
+    "server-only": "0.0.1"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
@@ -38,6 +49,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "axe-core": "4.14.1",
+    "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.3",
     "jsdom": "31.3.0",

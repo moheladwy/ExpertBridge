@@ -1,0 +1,139 @@
+import "client-only";
+import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
+import type { Session } from "./session";
+import { trustedOrigin } from "../contracts/origin";
+export type Notice = { id: string; message: string; isRead: boolean };
+// No raw action URLs leave this boundary. Route-specific destinations belong to C18.
+export function observeInbox(
+  session: Session,
+  origin: string,
+  profile: string,
+  update: (rows: Notice[], phase: "joining" | "live" | "offline") => void,
+) {
+  session.assertCurrent();
+  if (!profile || !session.emailVerified) throw Error("Missing profile");
+  const api = trustedOrigin(origin);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let revision = 0,
+    live = false;
+  const pending = new Map<string, Notice>();
+  let rows = new Map<string, Notice>();
+  function notice(value: unknown) {
+    if (!value || typeof value !== "object") return;
+    const { id, recipientId, message, isRead } = value as Record<
+      string,
+      unknown
+    >;
+    if (
+      recipientId !== profile ||
+      typeof id !== "string" ||
+      !id ||
+      typeof message !== "string" ||
+      typeof isRead !== "boolean"
+    )
+      return;
+    return { id, message, isRead };
+  }
+  async function token() {
+    signal.throwIfAborted();
+    const value = await session.token();
+    signal.throwIfAborted();
+    return value;
+  }
+  const hub = new HubConnectionBuilder()
+    .withUrl(api + "/api/notificationsHub", {
+      accessTokenFactory: token,
+      withCredentials: false,
+    })
+    .configureLogging(LogLevel.None)
+    .withAutomaticReconnect()
+    .build();
+  function receive(value: unknown) {
+    if (signal.aborted) return;
+    const n = notice(value);
+    if (!n) return;
+    if (!live) {
+      pending.set(n.id, n);
+      return;
+    }
+    if (!rows.has(n.id)) {
+      rows.set(n.id, n);
+      update([...rows.values()], "live");
+    }
+  }
+  function offline() {
+    if (signal.aborted) return;
+    revision++;
+    live = false;
+    rows.clear();
+    pending.clear();
+    update([], "offline");
+  }
+  async function synchronize() {
+    if (signal.aborted) return;
+    const pass = ++revision;
+    live = false;
+    update([], "joining");
+    const timeout = setTimeout(() => {
+      if (pass === revision) {
+        offline();
+        close();
+      }
+    }, 15000);
+    try {
+      // ASP.NET dispatches invocations after OnConnectedAsync; that method awaits group membership.
+      const confirmed = await hub.invoke<string>("GetConnectionId");
+      if (signal.aborted || pass !== revision) return;
+      if (!confirmed || confirmed !== hub.connectionId)
+        throw Error("Unconfirmed group");
+      const bearer = await token();
+      if (pass !== revision || signal.aborted) return;
+      const reply = await fetch(api + "/api/notifications", {
+        headers: { Authorization: "Bearer " + bearer },
+        signal,
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
+      if (!reply.ok) throw Error("Cannot read inbox");
+      const all = await reply.json();
+      if (signal.aborted || pass !== revision) return;
+      if (!Array.isArray(all)) throw Error("Invalid inbox");
+      rows = new Map();
+      for (const row of all) {
+        const n = notice(row);
+        if (n) rows.set(n.id, n);
+      }
+      for (const [id, n] of pending) if (!rows.has(id)) rows.set(id, n);
+      pending.clear();
+      live = true;
+      update([...rows.values()], "live");
+    } catch {
+      if (pass === revision) {
+        offline();
+        close();
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  function close() {
+    if (signal.aborted) return;
+    controller.abort();
+    revision++;
+    session.signal.removeEventListener("abort", close);
+    hub.off("ReceiveNotification", receive);
+    rows.clear();
+    pending.clear();
+    void hub.stop().catch(() => {});
+  }
+  hub.on("ReceiveNotification", receive);
+  hub.onreconnecting(offline);
+  hub.onclose(offline);
+  hub.onreconnected(synchronize);
+  session.signal.addEventListener("abort", close, { once: true });
+  void hub.start().then(synchronize).catch(offline);
+  return close;
+}

@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { audit } from "./a11y.mjs";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chromium } from "playwright";
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+const id = "424dc474-4537-4064-95d8-798dc2c80575";
+const path = "/posts/" + id;
+const site = "http://127.0.0.1:3471";
+const origin = "http://127.0.0.1:3472";
+const who = {
+  firstName: "Amr",
+  lastName: "Salem",
+  userId: "hidden-identity",
+  email: "private@example.invalid",
+};
+const post = {
+  id,
+  author: who,
+  title: "What finish brings out the grain in oak?",
+  content:
+    "I sanded back a family dining table. I want a natural finish that can handle hot plates without turning yellow.",
+  upvotes: 39,
+  downvotes: 1,
+  isUpvoted: true,
+  medias: [{ url: "private-object" }],
+};
+const comments = [
+  {
+    postId: id,
+    author: { ...who, firstName: "Dina", lastName: "Fathy" },
+    content: "Test a water-based finish on the underside first.",
+    replies: [
+      { postId: id, author: who, content: "How long should I let it cure?" },
+    ],
+  },
+];
+let commentStatus;
+let status = 200,
+  requests = [];
+const api = createServer((req, res) => {
+  requests.push({ url: req.url, headers: req.headers });
+  const isComment = req.url === "/api" + path + "/comments";
+  res.writeHead(
+    isComment
+      ? (commentStatus ?? status)
+      : req.url === "/api" + path
+        ? status
+        : 404,
+    {
+      "Content-Type": "application/json",
+    },
+  );
+  res.end(JSON.stringify(isComment ? comments : post));
+});
+assert.ok(
+  existsSync("src/app/posts/[postId]/page.tsx"),
+  "C04 has no App Router page",
+);
+api.listen(3472, "127.0.0.1");
+await once(api, "listening");
+const next = spawn(
+  process.execPath,
+  ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "3471"],
+  {
+    env: {
+      ...process.env,
+      SERVER_API_URL: origin,
+      SITE_ORIGIN: "https://staging.example.invalid",
+    },
+    stdio: "inherit",
+  },
+);
+let browser;
+try {
+  for (let i = 0; i < 60; i++) {
+    if (next.exitCode !== null) throw Error("Next exited");
+    try {
+      await fetch(site + "/health");
+      break;
+    } catch {
+      await delay(200);
+    }
+  }
+  browser = await chromium.launch();
+  const page = await browser.newPage({
+    javaScriptEnabled: false,
+    userAgent: "Twitterbot/1.0",
+    extraHTTPHeaders: {
+      Authorization: "Bearer synthetic",
+      Cookie: "example=untrusted",
+    },
+  });
+  const res = await page.goto(site + path);
+  assert.equal(res.status(), 200);
+  assert.match(res.headers()["cache-control"], /no-store/);
+  assert.equal(await page.locator("h1").innerText(), post.title);
+  assert.ok(
+    (await page.locator("body").innerText()).includes(
+      comments[0].replies[0].content,
+    ),
+  );
+  assert.equal(
+    await page.locator("head link[rel=canonical]").getAttribute("href"),
+    "https://staging.example.invalid" + path,
+  );
+  assert.equal(
+    await page
+      .locator('head meta[property="og:title"]')
+      .getAttribute("content"),
+    post.title,
+  );
+  assert.match(
+    await page.locator("meta[name=robots]").first().getAttribute("content"),
+    /noindex/,
+  );
+  assert.doesNotMatch(
+    await res.text(),
+    /hidden-identity|private@example|private-object|isUpvoted|untrusted|synthetic/,
+  );
+  assert.deepEqual(requests.map((r) => r.url).sort(), [
+    "/api" + path,
+    "/api" + path + "/comments",
+  ]);
+  for (const r of requests) {
+    assert.equal(r.headers.authorization, undefined);
+    assert.equal(r.headers.cookie, undefined);
+  }
+  console.log(
+    "PASS guest HTML, metadata, projections, anonymous requests, one read per resource",
+  );
+  const projectPath = "/my-jobs/" + id;
+  const protectedResponse = await fetch(site + projectPath);
+  assert.equal(
+    protectedResponse.status,
+    200,
+    "C21 must serve a generic document",
+  );
+  const protectedHTML = await protectedResponse.text();
+  assert.match(protectedHTML, /noindex/);
+  assert.doesNotMatch(
+    protectedHTML,
+    /private-object|hidden-identity|Build oak bookshelves|staging-only-driver/,
+  );
+  const ui = await browser.newPage();
+  const errors = [];
+  ui.on("pageerror", (err) => errors.push(err.message));
+  for (const [route, title] of [
+    [path, post.title],
+    [projectPath, "Project chat"],
+  ]) {
+    await ui.goto(site + route, { waitUntil: "networkidle" });
+    assert.equal(await ui.locator("h1").innerText(), title);
+    if (route === projectPath && process.env.W1_FIXTURES === "1")
+      await ui.getByLabel("Email address").waitFor();
+    for (const colorScheme of ["light", "dark"]) {
+      await ui.emulateMedia({ colorScheme });
+      for (const width of [320, 375, 767, 768, 1023, 1024, 1280]) {
+        await ui.setViewportSize({ width, height: 900 });
+        await ui.evaluate(() => document.fonts.ready);
+        assert.equal(
+          await ui.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+          true,
+          `${route} ${colorScheme} ${width}`,
+        );
+        if ([375, 768, 1280].includes(width)) await audit(ui);
+        if (process.env.W1_SCREENSHOTS && [375, 768, 1280].includes(width))
+          await ui.screenshot({
+            path: `${process.env.W1_SCREENSHOTS}/${route === path ? "C04" : "C21"}-${colorScheme}-${width}.png`,
+            fullPage: true,
+          });
+      }
+    }
+  }
+  assert.deepEqual(errors, []);
+  console.log(
+    "PASS C21 private document and both routes at seven widths in two themes",
+  );
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./project-browser.mjs")
+    ).projectFlow(browser, site, origin, id);
+  requests = [];
+  for (const unknown of ["/posts/create", "/posts/not-an-id", "/unknown"])
+    assert.equal((await fetch(site + unknown)).status, 404, unknown);
+  assert.equal(requests.length, 0);
+  commentStatus = 404;
+  const removedDuringRead = await page.reload();
+  assert.equal(removedDuringRead.status(), 404);
+  assert.ok(!(await page.content()).includes(post.title));
+  commentStatus = undefined;
+  status = 404;
+  await ui.goBack({ waitUntil: "networkidle" });
+  assert.equal(await ui.locator("h1").innerText(), "Page not found");
+  assert.ok(!(await ui.content()).includes(post.title));
+  console.log("PASS removal between API reads and on history navigation");
+  assert.equal((await page.reload()).status(), 404);
+  assert.ok(!(await page.content()).includes(post.title));
+  for (const code of [403, 429, 503]) {
+    status = code;
+    const failure = await page.reload();
+    assert.notEqual(failure.status(), 404);
+    assert.ok(!(await page.content()).includes(post.title));
+    assert.match(
+      await page.locator("meta[name=robots]").first().getAttribute("content"),
+      /noindex/,
+    );
+  }
+  console.log("PASS missing, removed, denied, throttled and outage documents");
+} finally {
+  next.kill();
+  api.close();
+  api.closeAllConnections();
+  await browser?.close();
+}

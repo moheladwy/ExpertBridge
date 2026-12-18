@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <Hubs>../../../server/ExpertBridge.Notifications</Hubs>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Hubs)/NotificationsHub.cs;$(Hubs)/Messaging/MessagingHub.cs;$(Hubs)/INotificationProfileGroupResolver.cs;$(Hubs)/Models/Message.cs;$(Hubs)/Models/NotificationResponse.cs" />
+  </ItemGroup>
+</Project>

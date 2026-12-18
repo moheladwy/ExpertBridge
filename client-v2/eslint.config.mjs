@@ -4,7 +4,7 @@ import nextTS from "eslint-config-next/typescript";
 export default defineConfig([
   ...nextVitals,
   ...nextTS,
-  { settings: { next: { rootDir: "gallery/" } } },
+  { settings: { next: { rootDir: ["./", "gallery/"] } } },
   globalIgnores([
     "**/.next/**",
     "**/next-env.d.ts",
