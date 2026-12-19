@@ -1,6 +1,6 @@
 # W1 · Architecture proof — local only
 
-**Host decision: open.** There is no cutover, redirect, hosting adapter, production credential or release authorization in this change. Do not promote the test build. The working product uses the Next 16.5.3 App Router, React 19.3.1 and Tailwind 4.3.5. Firebase App and Auth are pinned separately to avoid importing unrelated Firestore and gRPC packages. The lockfile targets Node 22.24.0 and npm 10.9.4.
+**Host decision: open.** See the [isolated TLS and rollback rehearsal](P1-hosting.md) for the container candidate and known dynamic 404 limitation. There is no cutover, redirect, hosting adapter, production credential or release authorization in this change. Do not promote the test build. The working product uses the Next 16.5.3 App Router, React 19.3.1 and Tailwind 4.3.5. Firebase App and Auth are pinned separately to avoid importing unrelated Firestore and gRPC packages. The lockfile targets Node 22.24.0 and npm 10.9.4.
 
 ## Reproduce from a checkout
 

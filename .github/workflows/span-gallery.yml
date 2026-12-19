@@ -37,6 +37,25 @@ jobs:
           name: span-chromium
           path: client-v2/test-results/
           retention-days: 7
+  hosting:
+    name: Client v2 / Offline TLS restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - run: npm ci --engine-strict
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: bash tests/hosting/clean-proof.sh
   architecture:
     name: Client v2 / Next routes and SignalR
     runs-on: ubuntu-latest

@@ -1,0 +1,35 @@
+# Hosting decision record · W1 · open
+
+No host is approved. The local rehearsal below uses synthetic data. It does not change the Netlify site, configure a live origin, start staging, or certify either provider. Do not deploy the rehearsal images or the demo archive.
+
+## Reproduce the offline switch
+
+Run as an ordinary Linux user with a local Docker Engine and BuildKit, Git, Bash, GNU tar, OpenSSL, Node from `.nvmrc`, npm and Chromium's system libraries. From `client-v2/`:
+
+```sh
+npm ci --engine-strict
+npx playwright install --only-shell chromium
+TMPDIR="${TMPDIR:-$HOME/.cache}" bash tests/hosting/clean-proof.sh
+```
+
+The temporary directory must already exist and be accessible to Docker. Use a clean checkout. Each run passes its build's immutable image ID into the probe instead of resolving a potentially stale tag. Builds need access to npm and the image registry. The script archives `HEAD:client` outside the checkout, builds with demo settings, archives the output and Netlify routing settings, extracts and compares the bytes. It builds the standalone candidate from `client-v2` alone; the `.dockerignore` allowlist excludes local env files, legacy source, gallery and test fixtures. The runtime has no access to the build stage. Public SDK configuration is compiled in; `SERVER_API_URL` and `SITE_ORIGIN` are runtime origins. Never pass admin credentials to a build.
+
+The runtime check shares a private network namespace between Node and Nginx. Neither container publishes ports. Both have read-only root filesystems, CPU/memory limits and no extra capabilities. A temporary certificate is trusted only by the probe. It serves the extracted Vite snapshot, switches to Next, tests guest HTML and assets, and restores the snapshot without restarting the front door. Restore timing starts before rewriting the proxy configuration and ends after verification. It excludes archive retrieval and extraction. Test containers and the temporary certificate are removed; the local `eb413-local:proof` tag remains for reruns.
+
+## Local evidence
+
+The rehearsal used Vite source tree `ef960888e6fc13dd4278d7ab112f0592099ae4fc` and a demo build with 204 files (manifest SHA-256 `0da079a7c652c25c79e97b9edf9b7c7f8cc53a091fd33accfd283fd540201747`). A local run of standalone image `sha256:c5ba9fd7a69b87994c524c0b3179a83fb15fffefd08fe1e67965755f55cc5b26` verified nine Next assets, a visible HTML 404 and the separate Flight response. Restoring Vite and checking every file took 3941.4 ms in that run. Timing is local evidence only, not a launch budget.
+
+Each reload tests the pending Nginx file before activation. A failed candidate still triggers a restore and verification attempt. Failures during rollback, logging and cleanup must not replace the first error. `tests/hosting-switch.test.mjs` exercises those branches through fault injection.
+
+## Findings and limits
+
+- Raw Next 16.5.3 returned HTTP 404 for a removed post but without an HTML heading when JavaScript was disabled; the message was only in the Flight payload. The Nginx candidate substitutes the branded unmatched-route response for dynamic document 404s, with no-store. It preserves the original public URL, skips Flight and does not intercept API access failures as missing content. The host test checks the wire response, then replays the exact HTML in Chromium with scripting disabled. Plain `next start` is not a substitute for this front door. A Netlify candidate needs an equivalent passing check independently.
+- The first guest request and median of five subsequent requests use a tiny local fixture and a new TLS connection each time, not production cold-start measurements, a capacity study or a comparison against Vite.
+- The Vite snapshot is a clean source build, **not** downloaded live deploy bytes. SPA fallback and direct asset integrity are checked; existing authenticated tabs, retained lazy chunks across rollout and the ID-independent live-site republish still need rehearsal.
+
+## Required before selecting a host
+
+1. Approve an isolated API, database, storage and Firebase project with fixed test origins; seed participants and an outsider. Verify exact credentialed CORS, WebSocket upgrade and fallback origins, email actions and a real Google popup. Never reuse production users or storage.
+2. Test the same fixture set on a separate Netlify site and the container candidate. Require documented configuration and artifact IDs, real session changes with old/new tabs, reconnect delivery on both hubs, presigned upload/playback and cleanup, visibility after moderation/removal, health, capacity, failure handling and a timed same-origin restore.
+3. Record the deployment owner, cost, adapter/update policy, retained Vite deploy and verified independent archive with effective redirects and headers. Prefer preserving the production origin; a different origin requires an approved domain migration. Rehearse again within seven days of launch. No production switch without sign-off and an agreed observation window.

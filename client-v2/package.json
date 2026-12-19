@@ -11,6 +11,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "next typegen && next typegen gallery && tsc --noEmit",
+    "test:hosting": "node tests/hosting/rehearse.mjs",
     "test:architecture": "node tests/architecture.mjs",
     "test:boundaries": "node tests/boundaries.mjs",
     "test:loopback": "dotnet build tests/loopback --nologo -v:q && node tests/loopback/check.mjs",

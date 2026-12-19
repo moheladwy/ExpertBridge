@@ -89,7 +89,10 @@ try {
   const about = await browser.newPage({ javaScriptEnabled: false });
   const aboutResponse = await about.goto(site + "/AboutUs");
   assert.equal(aboutResponse.status(), 200, "C23 must return HTTP 200");
-  assert.equal(await about.locator("h1").innerText(), "A place for both sides of the job.");
+  assert.equal(
+    await about.locator("h1").innerText(),
+    "A place for both sides of the job.",
+  );
   assert.match(await about.title(), /About.*ExpertBridge/i);
   await about.close();
   const page = await browser.newPage({
@@ -186,12 +189,14 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "PASS C21 private document and both routes at seven widths in two themes",
+    "PASS C21 private document and C04, C21, C23 at seven widths in two themes",
   );
   if (process.env.W1_FIXTURES === "1")
     await (
       await import("./project-browser.mjs")
     ).projectFlow(browser, site, origin, id);
+  await ui.goto(site + path, { waitUntil: "networkidle" });
+  await ui.goto(site + projectPath, { waitUntil: "networkidle" });
   requests = [];
   for (const unknown of ["/posts/create", "/posts/not-an-id", "/unknown"])
     assert.equal((await fetch(site + unknown)).status, 404, unknown);
@@ -199,6 +204,7 @@ try {
   commentStatus = 404;
   const removedDuringRead = await page.reload();
   assert.equal(removedDuringRead.status(), 404);
+  // Dynamic 404 bodies require the hosting fallback; test:hosting runs its JS-off check.
   assert.ok(!(await page.content()).includes(post.title));
   commentStatus = undefined;
   status = 404;
@@ -207,6 +213,12 @@ try {
   assert.ok(!(await ui.content()).includes(post.title));
   console.log("PASS removal between API reads and on history navigation");
   assert.equal((await page.reload()).status(), 404);
+  const missing = await browser.newPage({ javaScriptEnabled: false });
+  assert.equal((await missing.goto(site + "/unknown")).status(), 404);
+  assert.deepEqual(await missing.locator("h1").allInnerTexts(), [
+    "Page not found",
+  ]);
+  await missing.close();
   assert.ok(!(await page.content()).includes(post.title));
   for (const code of [403, 429, 503]) {
     status = code;

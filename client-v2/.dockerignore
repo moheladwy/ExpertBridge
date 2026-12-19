@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!postcss.config.mjs
+!next.config.ts
+!public/
+!public/**
+!src/
+!src/**
+!tests/hosting/check-artifact.mjs
+**/.env*
+**/*.pem
+**/*.key
