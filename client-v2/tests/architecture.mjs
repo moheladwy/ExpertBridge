@@ -85,6 +85,13 @@ try {
     }
   }
   browser = await chromium.launch();
+  // C23 must be a directly accessible, server-rendered public document.
+  const about = await browser.newPage({ javaScriptEnabled: false });
+  const aboutResponse = await about.goto(site + "/AboutUs");
+  assert.equal(aboutResponse.status(), 200, "C23 must return HTTP 200");
+  assert.equal(await about.locator("h1").innerText(), "A place for both sides of the job.");
+  assert.match(await about.title(), /About.*ExpertBridge/i);
+  await about.close();
   const page = await browser.newPage({
     javaScriptEnabled: false,
     userAgent: "Twitterbot/1.0",
@@ -148,6 +155,7 @@ try {
   const errors = [];
   ui.on("pageerror", (err) => errors.push(err.message));
   for (const [route, title] of [
+    ["/AboutUs", "A place for both sides of the job."],
     [path, post.title],
     [projectPath, "Project chat"],
   ]) {
@@ -170,7 +178,7 @@ try {
         if ([375, 768, 1280].includes(width)) await audit(ui);
         if (process.env.W1_SCREENSHOTS && [375, 768, 1280].includes(width))
           await ui.screenshot({
-            path: `${process.env.W1_SCREENSHOTS}/${route === path ? "C04" : "C21"}-${colorScheme}-${width}.png`,
+            path: `${process.env.W1_SCREENSHOTS}/${route === path ? "C04" : route === projectPath ? "C21" : "C23"}-${colorScheme}-${width}.png`,
             fullPage: true,
           });
       }

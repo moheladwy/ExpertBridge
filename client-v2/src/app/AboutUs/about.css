@@ -1,0 +1,39 @@
+.about-page {
+  max-inline-size: 1120px;
+  margin-inline: auto;
+  display: grid;
+  gap: clamp(32px, 6vw, 72px);
+}
+.about-intro {
+  padding: clamp(24px, 5vw, 64px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-16);
+  background: var(--card);
+}
+.about-intro h1 {
+  max-inline-size: 18ch;
+  margin: 0 0 20px;
+  font-size: clamp(2rem, 5vw, 3.75rem);
+}
+.about-intro > p:last-child,
+.about-values p {
+  max-inline-size: 62ch;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+.about-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 20px;
+}
+.about-steps > div,
+.about-values {
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-16);
+  background: var(--card);
+}
+.about-steps h2,
+.about-values h2 { margin: 0 0 12px; }
+.about-steps p,
+.about-values p { margin: 0; }
