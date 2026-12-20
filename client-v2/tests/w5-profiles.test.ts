@@ -1,0 +1,170 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  projectProfile,
+  projectOwnProfile,
+  projectPerson,
+  projectPaged,
+  projectHistoryComment,
+  validateProfile,
+  profileBody,
+  searchQuery,
+  readJobFilters,
+  jobFilterParams,
+} from "../src/contracts/profile";
+import * as profiles from "../src/browser/profiles";
+import type { Session } from "../src/browser/session";
+
+const P = "8f5a6c1e-1b2c-4d3e-8f90-123456789abc";
+const raw = {
+  id: P,
+  userId: "hidden-user",
+  firstName: "Dina",
+  lastName: "Fathy",
+  email: "dina@private.example",
+  phoneNumber: "+201000000000",
+  jobTitle: "Interior architect",
+  bio: "I plan home libraries.",
+  skills: ["Oak", "Interiors"],
+  postCount: 12,
+  commentCount: 46,
+  postsUpvotes: 200,
+  commentsUpvotes: 82,
+  postsDownvotes: 1,
+  commentsDownvotes: 2,
+  rating: 4.8,
+  ratingCount: 9,
+  reputation: 120,
+};
+
+test("public profiles never carry email, phone or user ids", () => {
+  const p = projectProfile(raw);
+  assert.equal(p.name, "Dina Fathy");
+  assert.equal(p.upvotes, 282);
+  assert.doesNotMatch(JSON.stringify(p), /private\.example|\+2010|hidden-user/);
+  assert.equal(projectOwnProfile(raw).phoneNumber, "+201000000000");
+  assert.doesNotMatch(
+    JSON.stringify(projectPerson({ ...raw, rank: 1 })),
+    /private\.example|\+2010/,
+  );
+  assert.throws(() => projectProfile({ ...raw, id: "x" }));
+});
+
+test("paged history and comments", () => {
+  const page = projectPaged(
+    {
+      data: [
+        {
+          id: P,
+          content: "Use a steel bar",
+          postId: P,
+          postTitle: "Oak",
+          createdAt: "2026-12-20T00:00:00Z",
+        },
+        { id: "bad" },
+      ],
+      pagination: { currentPage: 2, pageSize: 10, totalItems: 25 },
+    },
+    projectHistoryComment,
+  );
+  assert.equal(page.rows.length, 1);
+  assert.equal(page.totalPages, 3);
+  assert.equal(page.page, 2);
+});
+
+test("profile validation mirrors the API", () => {
+  const ok = {
+    firstName: "Dina",
+    lastName: "O'Neil-Fathy",
+    username: "dina.f",
+    jobTitle: "Architect",
+    phoneNumber: "+201000000000",
+    bio: "",
+    skills: "Oak, Interiors, Oak",
+  };
+  assert.deepEqual(validateProfile(ok), {});
+  assert.deepEqual(profileBody(ok).skills, ["Oak", "Interiors"]);
+  assert.equal(profileBody(ok).bio, null);
+  const bad = validateProfile({
+    ...ok,
+    firstName: "دينا",
+    username: "bad name",
+    phoneNumber: "123",
+    bio: "<script>x</script>",
+  });
+  assert.deepEqual(Object.keys(bad).sort(), [
+    "bio",
+    "firstName",
+    "phoneNumber",
+    "username",
+  ]);
+});
+
+test("search parameters are normalized and round-trip", () => {
+  assert.equal(searchQuery("  oak\u0000  shelf "), "oak shelf");
+  assert.equal(searchQuery("خشب البلوط"), "خشب البلوط");
+  const f = readJobFilters(
+    new URLSearchParams(
+      "query=oak%20%26%20walnut&area=Maadi&minBudget=100&maxBudget=abc&isRemote=true",
+    ),
+  );
+  assert.deepEqual(f, {
+    query: "oak & walnut",
+    area: "Maadi",
+    minBudget: "100",
+    maxBudget: "",
+    isRemote: true,
+  });
+  assert.equal(
+    jobFilterParams(f).toString(),
+    "query=oak+%26+walnut&area=Maadi&minBudget=100&isRemote=true",
+  );
+});
+
+test("search and profile requests encode input and stay anonymous for guests", async () => {
+  const calls: Request[] = [];
+  const send = async (req: Request) => {
+    calls.push(req);
+    return new Response(JSON.stringify([raw]), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const people = await profiles.searchPeople(
+    null,
+    "http://127.0.0.1:3472",
+    " خشب &x=1 ",
+    send,
+  );
+  assert.equal(people.length, 1);
+  const u = new URL(calls[0].url);
+  assert.equal(u.searchParams.get("query"), "خشب &x=1");
+  assert.equal(u.searchParams.get("x"), null);
+  assert.equal(calls[0].headers.get("authorization"), null);
+  await profiles.searchJobs(
+    null,
+    "http://127.0.0.1:3472",
+    { query: "oak", area: "", minBudget: "10", maxBudget: "", isRemote: false },
+    send,
+  );
+  assert.equal(
+    new URL(calls[1].url).search,
+    "?query=oak&limit=20&isRemote=false&minBudget=10",
+  );
+  const session = {
+    uid: "u",
+    emailVerified: true,
+    signal: new AbortController().signal,
+    token: async () => "t",
+    assertCurrent() {},
+  } as unknown as Session;
+  await assert.rejects(
+    profiles.sendOffer(
+      session,
+      "http://127.0.0.1:3472",
+      "bad",
+      { title: "t", description: "d", area: "a", budget: "1" },
+      send,
+    ),
+  );
+});

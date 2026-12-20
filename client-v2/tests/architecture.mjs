@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { audit } from "./a11y.mjs";
+import { profileDocs } from "./profiles-browser.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -54,6 +55,12 @@ const job = {
 };
 const api = createServer((req, res) => {
   requests.push({ url: req.url, headers: req.headers });
+  // Public profile document (C14) for the W5 browser flow; includes private fields the page must drop.
+  const doc = profileDocs[req.url.replace("/api/profiles/", "")];
+  if (req.url.startsWith("/api/profiles/") && doc) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify(doc));
+  }
   // Public job documents (C08/C09) for the W4 browser flow.
   if (
     req.url === "/api/jobpostings/" + id ||
@@ -218,6 +225,7 @@ try {
     ["/login", "Welcome back"],
     ["/home", "Community"],
     ["/jobs", "Find work"],
+    ["/search/p?query=oak", "Search"],
     ["/signup", "Create your account"],
     [path, post.title],
     [projectPath, "Project chat"],
@@ -249,7 +257,9 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("PASS C01, C02, C04, C07, C21–C25 at seven widths in two themes");
+  console.log(
+    "PASS C01, C02, C04, C07, C15, C21–C25 at seven widths in two themes",
+  );
   if (process.env.W1_FIXTURES === "1")
     await (
       await import("./project-browser.mjs")
@@ -266,6 +276,10 @@ try {
     await (
       await import("./jobs-browser.mjs")
     ).jobsFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./profiles-browser.mjs")
+    ).profilesFlow(browser, site, origin, id);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];

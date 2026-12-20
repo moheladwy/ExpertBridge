@@ -246,6 +246,34 @@
   color: var(--primary-foreground);
   background: var(--destructive);
 }
+.eb-site .eb-avatar-lg {
+  inline-size: 72px;
+  block-size: 72px;
+  font-size: 26px;
+}
+.eb-site .eb-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.eb-site .eb-stats div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+}
+.eb-site .eb-stats dt {
+  font-size: 14px;
+  color: var(--muted-foreground);
+}
+.eb-site .eb-stats dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.eb-site .eb-offer {
+  inline-size: 100%;
+}
 .eb-site .field-error {
   color: var(--destructive);
   font-weight: 400;
@@ -957,6 +985,9 @@
   }
 }
 @container eb-site (max-width: 740px) {
+  .eb-site .eb-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .eb-site .eb-display {
     font-size: 32px;
   }

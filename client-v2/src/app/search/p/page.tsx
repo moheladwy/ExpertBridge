@@ -1,0 +1,19 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { Site } from "@/features/site";
+import { Search } from "@/features/search/search";
+
+export const metadata: Metadata = {
+  title: "Search posts | ExpertBridge",
+  robots: { index: false, follow: true },
+};
+
+export default function Page() {
+  return (
+    <Site>
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <Search kind="p" />
+      </Suspense>
+    </Site>
+  );
+}
