@@ -111,8 +111,11 @@ if (mode === "vite") {
     assert.doesNotMatch(html, /private@example|no-forward|synthetic/);
     assert.equal(page.headers["x-robots-tag"], "noindex, nofollow");
     assert.match(page.headers["cache-control"], /no-store/);
+    // The community side column reads the anonymous showcase feeds once (revalidated every 5 minutes).
+    const showcase = ["/api/posts/feed", "/api/jobpostings/feed"];
+    const own = () => requests.filter((r) => !showcase.includes(r.url));
     assert.deepEqual(
-      requests.map((r) => r.url),
+      own().map((r) => r.url),
       ["/api" + route, "/api" + route + "/comments"],
     );
     const warm = [];
@@ -122,7 +125,11 @@ if (mode === "vite") {
       assert.ok(sample.body.includes(title));
       warm.push(sample.ttfb);
     }
-    assert.equal(requests.length, 12);
+    assert.equal(own().length, 12);
+    assert.ok(
+      showcase.every((u) => requests.filter((r) => r.url === u).length <= 1),
+      "Showcase feeds are cached",
+    );
     assert.ok(requests.every((r) => !r.credentials));
     console.log(
       "HTTPS guest document TTFB (ms): first",
@@ -134,7 +141,7 @@ if (mode === "vite") {
     assert.equal(privatePage.status, 200);
     assert.match(privatePage.body.toString(), /Project chat/);
     assert.equal(
-      requests.length,
+      own().length,
       12,
       "Private shell performed an anonymous lookup",
     );
