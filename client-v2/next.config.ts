@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+
 const config: NextConfig = {
   ...(process.env.SPAN_STANDALONE === "1" ? { output: "standalone" } : {}),
   poweredByHeader: false,

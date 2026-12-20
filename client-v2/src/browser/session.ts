@@ -3,6 +3,7 @@ export interface Principal {
   readonly uid: string;
   readonly email: string | null;
   readonly emailVerified: boolean;
+  readonly displayName?: string | null;
   getIdToken(forceRefresh?: boolean): Promise<string>;
 }
 export class ExpiredSession extends Error {
@@ -25,6 +26,7 @@ export class SessionOwner {
     const controller = new AbortController();
     this.#controller = controller;
     const { uid, email, emailVerified } = user;
+    const displayName = user.displayName ?? null;
     const key = JSON.stringify([uid, ++this.#generation]);
     const assertCurrent = () => {
       if (
@@ -56,6 +58,7 @@ export class SessionOwner {
       key,
       email,
       emailVerified,
+      displayName,
       signal: controller.signal,
       assertCurrent,
       token,

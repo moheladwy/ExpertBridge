@@ -1,13 +1,12 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Access } from "@/browser/coordinator";
-import type { watchAccess } from "@/browser/firebase";
 import type { Outcome } from "@/browser/project-store";
 import { Card } from "@/design-system/records";
 import { Button, Field } from "@/design-system/controls";
 import { ProjectChat } from "./project-chat";
+import { useAccess, useAttempt } from "./access";
 
-type Actions = ReturnType<typeof watchAccess>;
 const info = {
   onboarding: "Complete your profile before opening this project.",
   verify: "Verify your email before opening this project.",
@@ -55,46 +54,8 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
   );
 }
 export function ProjectAccess({ id }: { id: string }) {
-  const [access, set] = useState<Access | { kind: "configuration" }>({
-    kind: "checking",
-  });
-  const actions = useRef<Actions | null>(null);
-  const [pending, busy] = useState(false);
-  const [message, say] = useState("");
-  useEffect(() => {
-    let active = true;
-    import("@/browser/firebase")
-      .then(({ watchAccess }) => {
-        if (active)
-          actions.current = watchAccess((state) => {
-            if (active) {
-              set(state);
-              say("");
-            }
-          });
-      })
-      .catch(() => {
-        if (active) set({ kind: "configuration" });
-      });
-    return () => {
-      active = false;
-      actions.current?.dispose();
-      actions.current = null;
-    };
-  }, []);
-  async function attempt(work: (a: Actions) => Promise<unknown>, success = "") {
-    if (!actions.current || pending) return;
-    busy(true);
-    say("");
-    try {
-      await work(actions.current);
-      say(success);
-    } catch {
-      say("Could not complete this request. Check your details and try again.");
-    } finally {
-      busy(false);
-    }
-  }
+  const access = useAccess();
+  const { pending, message, attempt } = useAttempt();
   if (access.kind === "checking" || access.kind === "configuration")
     return (
       <div className="paper" role="status">

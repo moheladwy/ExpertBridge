@@ -94,6 +94,23 @@ try {
     "A place for both sides of the job.",
   );
   assert.match(await about.title(), /About.*ExpertBridge/i);
+  // Legacy paths were case-insensitive: variants redirect once to the canonical spelling.
+  for (const [variant, canonical] of [
+    ["/aboutus", "/AboutUs"],
+    ["/ABOUTUS?ref=x", "/AboutUs?ref=x"],
+    ["/Privacy-Policy", "/privacy-policy"],
+    ["/Login?returnTo=%2Fjobs", "/login?returnTo=%2Fjobs"],
+  ]) {
+    const r = await fetch(site + variant, { redirect: "manual" });
+    assert.equal(r.status, 307, variant);
+    assert.equal(r.headers.get("location"), canonical, variant);
+  }
+  for (const canonical of ["/AboutUs", "/privacy-policy", "/login"])
+    assert.equal(
+      (await fetch(site + canonical, { redirect: "manual" })).status,
+      200,
+      canonical,
+    );
   await about.close();
   const page = await browser.newPage({
     javaScriptEnabled: false,
@@ -157,12 +174,24 @@ try {
   const ui = await browser.newPage();
   const errors = [];
   ui.on("pageerror", (err) => errors.push(err.message));
+  const codes = {
+    "/": "C01",
+    "/privacy-policy": "C22",
+    "/AboutUs": "C23",
+    "/login": "C24",
+    "/signup": "C25",
+  };
   for (const [route, title] of [
+    ["/", "Who knows how to build this?"],
+    ["/privacy-policy", "Privacy Policy"],
     ["/AboutUs", "A place for both sides of the job."],
+    ["/login", "Welcome back"],
+    ["/signup", "Create your account"],
     [path, post.title],
     [projectPath, "Project chat"],
   ]) {
-    await ui.goto(site + route, { waitUntil: "networkidle" });
+    await ui.goto(site + route, { waitUntil: "load" });
+    // Prefetches of routes delivered in W3–W5 return a streamed 404 that never idles; wait for load instead.
     assert.equal(await ui.locator("h1").innerText(), title);
     if (route === projectPath && process.env.W1_FIXTURES === "1")
       await ui.getByLabel("Email address").waitFor();
@@ -181,22 +210,24 @@ try {
         if ([375, 768, 1280].includes(width)) await audit(ui);
         if (process.env.W1_SCREENSHOTS && [375, 768, 1280].includes(width))
           await ui.screenshot({
-            path: `${process.env.W1_SCREENSHOTS}/${route === path ? "C04" : route === projectPath ? "C21" : "C23"}-${colorScheme}-${width}.png`,
+            path: `${process.env.W1_SCREENSHOTS}/${route === path ? "C04" : route === projectPath ? "C21" : codes[route]}-${colorScheme}-${width}.png`,
             fullPage: true,
           });
       }
     }
   }
   assert.deepEqual(errors, []);
-  console.log(
-    "PASS C21 private document and C04, C21, C23 at seven widths in two themes",
-  );
+  console.log("PASS C01, C04, C21–C25 at seven widths in two themes");
   if (process.env.W1_FIXTURES === "1")
     await (
       await import("./project-browser.mjs")
     ).projectFlow(browser, site, origin, id);
-  await ui.goto(site + path, { waitUntil: "networkidle" });
-  await ui.goto(site + projectPath, { waitUntil: "networkidle" });
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./account-browser.mjs")
+    ).accountFlow(browser, site, origin, id);
+  await ui.goto(site + path, { waitUntil: "load" });
+  await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];
   for (const unknown of ["/posts/create", "/posts/not-an-id", "/unknown"])
     assert.equal((await fetch(site + unknown)).status, 404, unknown);
@@ -208,7 +239,7 @@ try {
   assert.ok(!(await page.content()).includes(post.title));
   commentStatus = undefined;
   status = 404;
-  await ui.goBack({ waitUntil: "networkidle" });
+  await ui.goBack({ waitUntil: "load" });
   assert.equal(await ui.locator("h1").innerText(), "Page not found");
   assert.ok(!(await ui.content()).includes(post.title));
   console.log("PASS removal between API reads and on history navigation");

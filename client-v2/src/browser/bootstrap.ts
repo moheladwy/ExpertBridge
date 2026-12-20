@@ -1,5 +1,7 @@
 import type { Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
+import { providerNames } from "../contracts/account-form";
+import type { Principal } from "./session";
 export type Account =
   | { kind: "ready" | "onboarding"; profileId: string }
   | { kind: "verify" | "conflict" | "unavailable" | "denied" | "reauth" };
@@ -36,7 +38,11 @@ export async function bootstrap(
         referrerPolicy: "no-referrer",
         signal: AbortSignal.any([session.signal, AbortSignal.timeout(10000)]),
         body: provision
-          ? JSON.stringify({ email, providerId: uid })
+          ? JSON.stringify({
+              email,
+              providerId: uid,
+              ...providerNames(session.displayName),
+            })
           : undefined,
       }),
     );
@@ -88,5 +94,47 @@ export async function bootstrap(
   } catch {
     session.assertCurrent();
     return { kind: "unavailable" };
+  }
+}
+/**
+ * Bind a just-created email account before verification so its names are kept.
+ * Separate from bootstrap: a sign-up write is never replayed automatically.
+ */
+export async function register(
+  user: Principal,
+  apiOrigin: string,
+  names: { firstName: string; lastName: string },
+  send: (req: Request) => Promise<Response> = fetch,
+): Promise<"ok" | "conflict" | "unavailable"> {
+  const origin = trustedOrigin(apiOrigin);
+  if (!user.email || !user.uid) return "conflict";
+  try {
+    const response = await send(
+      new Request(origin + "/api/users", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${await user.getIdToken()}`,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({
+          email: user.email,
+          providerId: user.uid,
+          firstName: names.firstName.trim(),
+          lastName: names.lastName.trim(),
+        }),
+      }),
+    );
+    if (response.ok) return "ok";
+    return response.status >= 500 || response.status === 429
+      ? "unavailable"
+      : "conflict";
+  } catch {
+    return "unavailable";
   }
 }

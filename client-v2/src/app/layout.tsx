@@ -4,6 +4,7 @@ import "../design-system/navigation.css";
 import "../design-system/records.css";
 import "./product.css";
 import type { ReactNode } from "react";
+import { AccessProvider } from "@/features/access";
 const themeBoot = `(()=>{let mode='system';try{mode=localStorage.getItem('span.theme')||mode}catch{}document.documentElement.classList.toggle('dark',mode==='dark'||(mode!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches))})()`;
 export const metadata = {
   title: "ExpertBridge",
@@ -15,7 +16,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <AccessProvider>{children}</AccessProvider>
+      </body>
     </html>
   );
 }

@@ -8,9 +8,23 @@ import {
   GoogleAuthProvider,
   signOut,
   sendEmailVerification,
+  sendPasswordResetEmail,
+  createUserWithEmailAndPassword,
+  updateProfile,
 } from "@firebase/auth";
 import { trustedOrigin } from "../contracts/origin";
 import { coordinator, type Access } from "./coordinator";
+import { register } from "./bootstrap";
+import { AccountError } from "./auth-errors";
+
+export type SignupForm = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+};
+// Email action links return to this site; the host must be a Firebase authorized domain.
+const actionLink = (path: string) => ({ url: location.origin + path });
 
 // Called after mount only. A named app keeps the SDK persistence separate from v1.
 export function watchAccess(publish: (state: Access) => void) {
@@ -26,10 +40,8 @@ export function watchAccess(publish: (state: Access) => void) {
     !/^[-a-z0-9.]+$/i.test(config.authDomain)
   )
     throw Error("Missing configuration");
-  const runtime = coordinator(
-    trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
-    publish,
-  );
+  const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
+  const runtime = coordinator(api, publish);
   const auth = getAuth(initializeApp(config, "expertbridge-v2"));
   let closed = false,
     revision = 0;
@@ -67,7 +79,32 @@ export function watchAccess(publish: (state: Access) => void) {
       signInWithEmailAndPassword(auth, email, password),
     google: () => signInWithPopup(auth, new GoogleAuthProvider()),
     verify: async () => {
-      if (auth.currentUser) await sendEmailVerification(auth.currentUser);
+      if (auth.currentUser)
+        await sendEmailVerification(
+          auth.currentUser,
+          actionLink("/verify-email"),
+        );
+    },
+    reset: (email: string) =>
+      sendPasswordResetEmail(auth, email, actionLink("/login")),
+    signup: async (form: SignupForm) => {
+      const { user } = await createUserWithEmailAndPassword(
+        auth,
+        form.email.trim(),
+        form.password,
+      );
+      // Kept on the identity so a later profile reconciliation can still use the names.
+      await updateProfile(user, {
+        displayName: `${form.firstName.trim()} ${form.lastName.trim()}`,
+      }).catch(() => undefined);
+      const bound = await register(user, api, form);
+      await sendEmailVerification(user, actionLink("/verify-email")).catch(
+        () => undefined,
+      );
+      if (bound !== "ok")
+        throw new AccountError(
+          bound === "conflict" ? "account/conflict" : "account/unavailable",
+        );
     },
     refresh: async () => {
       const user = auth.currentUser;

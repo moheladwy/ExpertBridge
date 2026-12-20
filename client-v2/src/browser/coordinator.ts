@@ -5,15 +5,10 @@ export type Identity = Principal & { metadata: { lastSignInTime?: string } };
 export type Access =
   | {
       kind:
-        | "checking"
-        | "guest"
-        | "onboarding"
-        | "verify"
-        | "conflict"
-        | "unavailable"
-        | "denied"
-        | "reauth";
+        "checking" | "guest" | "conflict" | "unavailable" | "denied" | "reauth";
     }
+  | { kind: "verify"; email: string }
+  | { kind: "onboarding"; session: Session; profileId: string; origin: string }
   | {
       kind: "ready";
       session: Session;
@@ -44,6 +39,7 @@ export function coordinator(
           user.email,
           user.emailVerified,
           user.metadata.lastSignInTime,
+          user.displayName ?? null,
         ])
       : "";
     if (last === user && marker === fingerprint) return;
@@ -67,6 +63,15 @@ export function coordinator(
           session,
           projects: projectStore(session, origin, account.profileId, send),
         });
+      else if (account.kind === "onboarding")
+        publish({
+          kind: "onboarding",
+          origin,
+          profileId: account.profileId,
+          session,
+        });
+      else if (account.kind === "verify")
+        publish({ kind: "verify", email: session.email ?? "" });
       else publish({ kind: account.kind });
     } catch {
       if (!session.signal.aborted) publish({ kind: "unavailable" });

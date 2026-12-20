@@ -1,0 +1,1066 @@
+/* Public and account chrome ported from the #462 Span client prototype (Figma-equivalent).
+   Scoped to .eb-site so Span design-system primitives keep their own styles. */
+.eb-site {
+  container: eb-site / inline-size;
+  min-height: 100dvh;
+  background: var(--background);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+  font: 16px/1.48 var(--font-body);
+}
+.eb-site > * {
+  width: 100%;
+}
+.eb-site .eb-skip {
+  position: fixed;
+  left: -2000px;
+  top: 8px;
+}
+.eb-site .eb-skip:focus {
+  left: 16px;
+  background: var(--card);
+  padding: 12px;
+  z-index: 9;
+}
+.eb-site main:focus {
+  outline: none;
+}
+.eb-site a {
+  color: inherit;
+  text-decoration: none;
+}
+.eb-site a.brand {
+  display: inline-flex;
+  align-items: center;
+}
+.eb-site a.btn,
+.eb-site a.action,
+.eb-site a.topic,
+.eb-site a.tool,
+.eb-site .navlinks a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 600;
+  line-height: 1.24;
+}
+.eb-site a.topic {
+  display: flex;
+}
+.eb-site a:hover {
+  color: var(--primary);
+}
+.eb-site a.btn:hover {
+  color: var(--primary-foreground);
+}
+.eb-site .hero a.btn:hover {
+  color: rgb(16, 47, 58);
+}
+.eb-site .navlinks a {
+  padding: 10px 15px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.eb-site .navlinks a:hover {
+  background: var(--background);
+}
+.eb-site .navlinks a[aria-current="page"] {
+  color: var(--primary);
+  background: var(--secondary);
+}
+.eb-site .span-icon {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.eb-site .trio .card > .span-icon {
+  inline-size: 28px;
+  block-size: 28px;
+  color: var(--primary);
+}
+.eb-site .hero .mono {
+  color: var(--accent);
+}
+.eb-site .eb-google {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.eb-site .eb-menu {
+  border: 0;
+  padding: 0;
+  width: min(360px, 92vw);
+  max-height: 90dvh;
+  border-radius: 18px;
+  color: var(--foreground);
+  background: var(--card);
+}
+.eb-site .eb-menu::backdrop {
+  background: rgba(7, 27, 35, 0.667);
+}
+.eb-site .eb-menu nav {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+}
+.eb-site .eb-menu nav a,
+.eb-site .eb-menu nav button {
+  justify-content: flex-start;
+  padding: 0 12px;
+  min-height: 48px;
+  border-radius: 10px;
+}
+.eb-site .eb-h3 {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+.eb-site .eb-center {
+  align-self: center;
+}
+.eb-site ul.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.eb-site h3 .titleBtn {
+  display: block;
+}
+.eb-site .eb-display {
+  font: 800 46px/1.12 var(--font-heading);
+  letter-spacing: -0.042em;
+}
+.eb-site .eb-fill {
+  inline-size: 100%;
+}
+.eb-site .eb-end,
+.eb-site .form .row.eb-end {
+  justify-content: flex-end;
+}
+.eb-site .eb-centerrow {
+  justify-content: center;
+}
+.eb-site .eb-onboarding {
+  max-inline-size: 790px;
+  margin: 0 auto;
+  inline-size: 100%;
+  padding: 26px;
+}
+.eb-site .eb-chiplist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.eb-site .eb-chiplist .span-icon {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.eb-site .eb-toc {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.eb-site .eb-toc a {
+  min-block-size: 32px;
+  justify-content: flex-start;
+  text-align: start;
+}
+.eb-site .policy h2 {
+  scroll-margin-top: 24px;
+}
+.eb-site .eb-sticky {
+  position: sticky;
+  top: 24px;
+}
+.eb-site .eb-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.eb-site .alert:empty,
+.eb-site .note:empty {
+  display: none;
+}
+.eb-site .field input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.eb-site .field-error {
+  color: var(--destructive);
+  font-weight: 400;
+  font-size: 14px;
+}
+.eb-site .hero :focus-visible {
+  outline-color: rgb(159, 191, 255);
+}
+.eb-site button:where(:not(.span-ctl-button)),
+.eb-site input,
+.eb-site textarea,
+.eb-site select {
+  font: inherit;
+  color: inherit;
+}
+.eb-site button:where(:not(.span-ctl-button)),
+.eb-site select {
+  cursor: pointer;
+}
+.eb-site button:where(:not(.span-ctl-button)) {
+  border: 0px;
+  background: none;
+  text-align: left;
+  padding: 0px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 600;
+  line-height: 1.24;
+}
+.eb-site button:where(:not(.span-ctl-button)):hover {
+  color: var(--primary);
+}
+.eb-site button:where(:not(.span-ctl-button)):disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.eb-site h1,
+.eb-site h2,
+.eb-site h3,
+.eb-site p {
+  margin: 0px;
+}
+.eb-site h1,
+.eb-site h2,
+.eb-site h3,
+.eb-site .brand {
+  font-family: var(--font-heading);
+  font-weight: 800;
+  letter-spacing: -0.034em;
+  line-height: 1.22;
+}
+.eb-site h1 {
+  font-size: 36px;
+}
+.eb-site h2 {
+  font-size: 24px;
+}
+.eb-site h3 {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+.eb-site svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.eb-site button:where(:not(.span-ctl-button)) svg {
+  pointer-events: none;
+}
+.eb-site strong,
+.eb-site b {
+  font-weight: 600;
+}
+.eb-site small,
+.eb-site .small {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.eb-site small,
+.eb-site .muted {
+  color: var(--muted-foreground);
+}
+.eb-site .mono {
+  font: 500 13px/1.55 var(--font-data);
+  letter-spacing: 0.025em;
+}
+.eb-site .upper {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.eb-site .ink,
+.eb-site .action {
+  color: var(--primary);
+}
+.eb-site .wrap {
+  max-width: 1224px;
+  margin: auto;
+  padding: 0px 40px;
+}
+.eb-site .bar {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.eb-site .nav,
+.eb-site .row,
+.eb-site .between,
+.eb-site .actions,
+.eb-site .tabs,
+.eb-site .by,
+.eb-site .tagline,
+.eb-site .chips {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.eb-site .nav,
+.eb-site .between {
+  justify-content: space-between;
+}
+.eb-site .nav {
+  min-height: 78px;
+  gap: 20px;
+}
+.eb-site .actions,
+.eb-site .chips,
+.eb-site .tabs {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.eb-site .brand {
+  font-size: 23px;
+  gap: 6px;
+  white-space: nowrap;
+  letter-spacing: -0.05em;
+}
+.eb-site .brand svg {
+  width: 34px;
+  height: 34px;
+  color: var(--primary);
+}
+.eb-site .navlinks,
+.eb-site .end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.eb-site .navlinks button,
+.eb-site .tab {
+  padding: 10px 15px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.eb-site .tab {
+  color: var(--muted-foreground);
+}
+.eb-site .selected,
+.eb-site .tab.selected,
+.eb-site .avatar,
+.eb-site .chip.on {
+  color: var(--primary);
+  background: var(--secondary);
+}
+.eb-site .ico,
+.eb-site .avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+}
+.eb-site .avatar {
+  border-radius: 50%;
+  font-weight: 600;
+}
+.eb-site .avatar.big {
+  width: 80px;
+  height: 80px;
+  font: 800 26px var(--font-heading);
+}
+.eb-site .ico:hover,
+.eb-site .tab:hover,
+.eb-site .navlinks button:hover {
+  background: var(--background);
+}
+.eb-site .iconlink {
+  width: 44px;
+}
+.eb-site .btn {
+  padding: 12px 19px;
+  min-height: 48px;
+  border-radius: 12px;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  text-align: center;
+}
+.eb-site .btn:hover {
+  background: var(--primary-hover);
+  color: var(--primary-foreground);
+}
+.eb-site .outline {
+  border: 1px solid var(--input);
+  background: var(--card);
+  color: var(--foreground);
+}
+.eb-site .outline:hover {
+  background: var(--secondary);
+  color: var(--primary);
+}
+.eb-site .danger {
+  color: var(--destructive);
+  background: var(--error-subtle);
+}
+.eb-site .fill {
+  width: 100%;
+}
+.eb-site .grow {
+  flex: 1 1 0%;
+  min-width: 0px;
+}
+.eb-site .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0px;
+}
+.eb-site .snug {
+  gap: 6px;
+}
+.eb-site .airy {
+  gap: 24px;
+}
+.eb-site .card,
+.eb-site .hero,
+.eb-site .note {
+  border-radius: 18px;
+  padding: 26px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  min-width: 0px;
+}
+.eb-site .hero {
+  background: var(--brand-panel);
+  color: var(--brand-on-panel);
+  border-width: medium;
+  border-style: none;
+  border-color: currentcolor;
+  border-image: none;
+  overflow: hidden;
+}
+.eb-site .hero .mono,
+.eb-site .gold {
+  color: var(--accent);
+}
+.eb-site .hero .btn {
+  background: var(--accent);
+  color: rgb(16, 47, 58);
+}
+.eb-site .hero .action {
+  color: var(--brand-on-panel);
+}
+.eb-site .note {
+  padding: 16px;
+  background: var(--secondary);
+  color: var(--primary);
+  border-width: medium;
+  border-style: none;
+  border-color: currentcolor;
+  border-image: none;
+  border-radius: 12px;
+}
+.eb-site .content {
+  padding-top: 38px;
+  padding-bottom: 72px;
+}
+.eb-site .layout {
+  display: grid;
+  grid-template-columns: minmax(0px, 1fr) 334px;
+  gap: 32px;
+  align-items: start;
+}
+.eb-site .center {
+  max-width: 790px;
+  margin: auto;
+}
+.eb-site .auth {
+  max-width: 1110px;
+  margin: 12px auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--card);
+}
+.eb-site .auth > div {
+  padding: 44px;
+}
+.eb-site .auth .hero {
+  border-radius: 0px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+}
+.eb-site .auth .form {
+  align-self: center;
+}
+.eb-site .auth h1 {
+  font-size: 34px;
+}
+.eb-site .auth .hero h2,
+.eb-site .cover h1 {
+  font-size: 46px;
+  line-height: 1.12;
+  letter-spacing: -0.042em;
+}
+.eb-site .cover {
+  padding: 52px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+  align-items: center;
+}
+.eb-site .cover h1 {
+  font-size: 54px;
+}
+.eb-site .cover p,
+.eb-site .lead {
+  font-size: 19px;
+  line-height: 1.5;
+}
+.eb-site .trio {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+.eb-site .tagline {
+  gap: 8px;
+  font-size: 14px;
+  color: var(--muted-foreground);
+}
+.eb-site .tagline svg {
+  width: 17px;
+}
+.eb-site .chip,
+.eb-site .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+.eb-site .badge {
+  background: var(--secondary);
+  color: var(--primary);
+}
+.eb-site button.chip {
+  border: 1px solid var(--border);
+  min-height: 44px;
+  padding: 10px 14px;
+  font-size: 16px;
+}
+.eb-site .chip.on {
+  border-color: var(--primary);
+}
+.eb-site .divide {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.eb-site .rule {
+  height: 1px;
+  background: var(--border);
+}
+.eb-site .by div {
+  display: flex;
+  flex-direction: column;
+}
+.eb-site .by button {
+  text-align: left;
+  justify-content: start;
+}
+.eb-site .by .avatar {
+  justify-content: center;
+}
+.eb-site .art {
+  width: 100%;
+  height: auto;
+  max-height: 350px;
+}
+.eb-site .plate {
+  border-radius: 12px;
+  background: rgb(16, 62, 73);
+  color: rgb(255, 255, 255);
+  overflow: hidden;
+  position: relative;
+}
+.eb-site .plate .art {
+  max-height: 285px;
+}
+.eb-site .platefoot {
+  padding: 12px 20px;
+  display: flex;
+  justify-content: space-between;
+  background: rgb(16, 47, 58);
+  color: rgb(255, 255, 255);
+  font: 500 12px/1.5 var(--font-data);
+}
+.eb-site .stats {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.eb-site .stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.eb-site .stat b {
+  font: 800 22px var(--font-heading);
+}
+.eb-site .titleBtn {
+  display: block;
+  min-height: 0px;
+  font: 800 24px/1.27 var(--font-heading);
+  letter-spacing: -0.024em;
+  text-align: left;
+}
+.eb-site .price {
+  font: 800 22px var(--font-heading);
+  color: var(--primary);
+}
+.eb-site .split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.eb-site .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+}
+.eb-site .field small {
+  font-weight: 400;
+}
+.eb-site .field input,
+.eb-site .field textarea,
+.eb-site .field select,
+.eb-site .search {
+  border: 1px solid var(--input);
+  background: var(--card);
+  border-radius: 10px;
+  padding: 11px 14px;
+  min-height: 48px;
+  width: 100%;
+  min-width: 0px;
+  font-weight: 400;
+}
+.eb-site .field textarea {
+  min-height: 126px;
+  resize: vertical;
+}
+.eb-site .field input::placeholder,
+.eb-site .field textarea::placeholder,
+.eb-site .search input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.eb-site .search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+}
+.eb-site .search input {
+  padding: 6px 0px;
+  min-width: 0px;
+  flex: 1 1 0%;
+  border: 0px;
+  background: none;
+  min-height: 44px;
+}
+.eb-site .search .btn {
+  min-height: 44px;
+}
+.eb-site .upload {
+  border: 1px dashed var(--input);
+  border-radius: 12px;
+  padding: 16px;
+  color: var(--primary);
+  background: var(--background);
+}
+.eb-site .alert {
+  border-radius: 10px;
+  background: var(--error-subtle);
+  color: var(--destructive);
+  padding: 12px;
+}
+.eb-site .notice {
+  border-left: 4px solid var(--primary);
+}
+.eb-site .policy h2 {
+  margin: 28px 0px 12px;
+}
+.eb-site .policy h3 {
+  margin: 18px 0px 8px;
+}
+.eb-site .policy p,
+.eb-site .policy li {
+  margin-bottom: 10px;
+}
+.eb-site .policy p,
+.eb-site .policy li,
+.eb-site .policy ul {
+  max-width: 70ch;
+}
+.eb-site .policy ul {
+  padding-left: 22px;
+}
+.eb-site .toc {
+  align-items: flex-start;
+}
+.eb-site .toc button {
+  text-align: left;
+  justify-content: flex-start;
+}
+.eb-site .foot {
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 38px;
+  padding: 14px 0px;
+  flex-wrap: wrap;
+}
+.eb-site .phone {
+  display: none;
+}
+.eb-site .line {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.eb-site .vcenter {
+  align-items: center;
+}
+.eb-site .topic {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  min-height: 48px;
+  text-align: left;
+}
+.eb-site .sign {
+  font: 500 13px var(--font-data);
+  color: var(--muted-foreground);
+}
+.eb-site .right {
+  align-self: flex-end;
+}
+.eb-site .tabs .tab {
+  font-size: 15px;
+}
+.eb-site .hero .plate {
+  border: 1px solid rgb(67, 113, 121);
+}
+.eb-site .trio .card > svg {
+  color: var(--primary);
+  width: 28px;
+  height: 28px;
+}
+.eb-site .hero .btn:hover {
+  background: rgb(255, 229, 167);
+}
+.eb-site .or {
+  text-align: center;
+}
+.eb-site .stat small {
+  white-space: nowrap;
+}
+.eb-site .link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.eb-site .results {
+  font-size: 20px;
+}
+.eb-site .tool {
+  padding: 0px 8px;
+}
+.eb-site .read {
+  color: var(--muted-foreground);
+}
+.eb-site .note svg {
+  flex-shrink: 0;
+}
+.eb-site .menuitem {
+  justify-content: flex-start;
+  padding: 0px 12px;
+}
+.eb-site .ui-large {
+  font: 800 60px var(--font-heading);
+  color: var(--primary);
+}
+.eb-site .stick {
+  align-self: start;
+}
+.eb-site .posttool {
+  justify-content: space-between;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.eb-site .outline svg {
+  color: var(--primary);
+}
+.eb-site .centertext {
+  text-align: center;
+}
+.eb-site .form .btn {
+  width: 100%;
+}
+.eb-site .form .row {
+  justify-content: center;
+}
+.eb-site .cap {
+  max-width: 580px;
+}
+.eb-site .by small {
+  font-size: 14px;
+}
+.eb-site .headingline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.eb-site .headingline > .btn {
+  flex-shrink: 0;
+}
+.eb-site button[aria-pressed="true"] {
+  color: var(--primary);
+  background: var(--secondary);
+}
+@container eb-site (max-width: 1023px) {
+  .eb-site .eb-display {
+    font-size: 38px;
+  }
+  .eb-site .eb-sticky {
+    position: static;
+  }
+  .eb-site .wrap {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .eb-site .wideOnly,
+  .eb-site .navlinks {
+    display: none;
+  }
+  .eb-site .phone {
+    display: inline-flex;
+  }
+  .eb-site .layout {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+  .eb-site .layout > aside {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .eb-site .cover {
+    padding: 32px;
+  }
+  .eb-site .cover h1,
+  .eb-site .auth .hero h2 {
+    font-size: 38px;
+  }
+  .eb-site .auth > div {
+    padding: 28px;
+  }
+  .eb-site .trio {
+    gap: 12px;
+  }
+  .eb-site .trio .card {
+    padding: 18px;
+  }
+  .eb-site .nav {
+    min-height: 70px;
+  }
+  .eb-site .brand {
+    font-size: 22px;
+  }
+  .eb-site .phoneOnly {
+    display: none;
+  }
+}
+@container eb-site (max-width: 740px) {
+  .eb-site .eb-display {
+    font-size: 32px;
+  }
+  .eb-site .eb-sticky {
+    position: static;
+  }
+  .eb-site .eb-onboarding {
+    padding: 18px;
+  }
+  .eb-site .wrap {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .eb-site .nav {
+    gap: 6px;
+    min-height: 68px;
+  }
+  .eb-site .end {
+    gap: 2px;
+  }
+  .eb-site .brand {
+    font-size: 20px;
+  }
+  .eb-site .brand svg {
+    height: 30px;
+    width: 30px;
+  }
+  .eb-site .auth,
+  .eb-site .cover,
+  .eb-site .trio,
+  .eb-site .layout > aside,
+  .eb-site .split {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .eb-site .auth {
+    margin: 0px;
+    background: none;
+    border-width: medium;
+    border-style: none;
+    border-color: currentcolor;
+    border-image: none;
+    gap: 16px;
+    overflow: visible;
+  }
+  .eb-site .auth > div,
+  .eb-site .hero,
+  .eb-site .card {
+    padding: 18px;
+    border-radius: 15px;
+  }
+  .eb-site .auth .hero {
+    display: none;
+  }
+  .eb-site .auth .form {
+    width: 100%;
+    border-radius: 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .eb-site .cover {
+    padding: 24px;
+    gap: 16px;
+  }
+  .eb-site .cover h1 {
+    font-size: 36px;
+  }
+  .eb-site .content {
+    padding-top: 22px;
+    padding-bottom: 42px;
+  }
+  .eb-site .airy {
+    gap: 18px;
+  }
+  .eb-site .stack {
+    gap: 14px;
+  }
+  .eb-site .snug {
+    gap: 4px;
+  }
+  .eb-site .headingline {
+    flex-wrap: wrap;
+  }
+  .eb-site .tabs {
+    gap: 3px;
+  }
+  .eb-site .tab {
+    padding: 9px 10px;
+  }
+  .eb-site .nav .ico {
+    width: 44px;
+  }
+  .eb-site .nav .btn {
+    padding: 10px 12px;
+    min-height: 44px;
+  }
+  .eb-site .nav .guestExtra {
+    display: none;
+  }
+  .eb-site .stats {
+    gap: 16px;
+  }
+  .eb-site .stat b {
+    font-size: 20px;
+  }
+  .eb-site h1,
+  .eb-site .auth h1 {
+    font-size: 28px;
+  }
+  .eb-site h2,
+  .eb-site .titleBtn {
+    font-size: 21px;
+  }
+  .eb-site h3 {
+    font-size: 18px;
+  }
+  .eb-site .lead,
+  .eb-site .cover p {
+    font-size: 17px;
+  }
+  .eb-site .btn {
+    padding: 12px 16px;
+  }
+  .eb-site .posttool button {
+    font-size: 14px;
+    gap: 5px;
+  }
+  .eb-site .platefoot {
+    padding: 10px 12px;
+    font-size: 11px;
+  }
+  .eb-site .row {
+    gap: 9px;
+  }
+  .eb-site .chip {
+    padding: 5px 10px;
+  }
+  .eb-site .content .ico {
+    width: 44px;
+  }
+  .eb-site .sign {
+    font-size: 12px;
+  }
+  .eb-site .tool {
+    padding: 0px 5px;
+  }
+  .eb-site .small {
+    font-size: 14px;
+  }
+  .eb-site .tightmobile {
+    gap: 6px;
+  }
+  .eb-site .narrowHide {
+    display: none;
+  }
+  .eb-site .search {
+    gap: 8px;
+  }
+  .eb-site .search .btn {
+    padding: 10px 12px;
+  }
+  .eb-site .foot {
+    gap: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+}
