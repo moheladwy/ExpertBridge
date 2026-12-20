@@ -66,6 +66,25 @@ function safeUrl(value: unknown) {
   return null;
 }
 
+export type Media = { url: string; type: string; name: string };
+/** Shared by posts, comments and job postings: safe image/video URLs only. */
+export function projectMedia(list: unknown): Media[] {
+  return (Array.isArray(list) ? list : [])
+    .flatMap((m) => {
+      try {
+        const r = record(m);
+        const url = safeUrl(r.url);
+        const type = optional(r.type, 60);
+        return url && /^(image|video)\//.test(type)
+          ? [{ url, type, name: optional(r.name, 120) }]
+          : [];
+      } catch {
+        return [];
+      }
+    })
+    .slice(0, 10);
+}
+
 export function projectFeedPost(value: unknown): FeedPost {
   const p = record(value);
   const id = String(p.id ?? "");
@@ -91,18 +110,8 @@ export function projectFeedPost(value: unknown): FeedPost {
     })
     .filter(Boolean)
     .slice(0, 5);
-  const media = (Array.isArray(p.medias) ? p.medias : []).flatMap((m) => {
-    try {
-      const r = record(m);
-      const url = safeUrl(r.url);
-      const type = optional(r.type, 60);
-      return url && /^(image|video)\//.test(type)
-        ? [{ url, type, name: optional(r.name, 120) }]
-        : [];
-    } catch {
-      return [];
-    }
-  });
+  const media = projectMedia(p.medias);
+
   return {
     id,
     title: text(p.title, 256),

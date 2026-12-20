@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { Icon } from "@/design-system/identity";
 import { withReturn } from "@/contracts/return-to";
-import type { FeedPost } from "@/contracts/post";
+import type { FeedPost, Media } from "@/contracts/post";
 import { ShareTool } from "../share";
 
 const minute = 60_000;
@@ -112,33 +112,44 @@ export function PostTools({
   );
 }
 
+export function MediaGallery({
+  media,
+  limit = 4,
+}: {
+  media: Media[];
+  limit?: number;
+}) {
+  if (!media.length) return null;
+  return (
+    <div className="eb-media">
+      {media.slice(0, limit).map((m) =>
+        m.type.startsWith("video/") ? (
+          <video
+            key={m.url}
+            src={m.url}
+            controls
+            preload="metadata"
+            aria-label={m.name || "Attached video"}
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived media URLs cannot use the image optimizer
+          <img
+            key={m.url}
+            src={m.url}
+            alt={m.name || "Attached image"}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
 export function PostBody({ post }: { post: FeedPost }) {
   return (
     <>
-      {post.media.length > 0 && (
-        <div className="eb-media">
-          {post.media.slice(0, 4).map((m) =>
-            m.type.startsWith("video/") ? (
-              <video
-                key={m.url}
-                src={m.url}
-                controls
-                preload="metadata"
-                aria-label={m.name || "Attached video"}
-              />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived media URLs cannot use the image optimizer
-              <img
-                key={m.url}
-                src={m.url}
-                alt={m.name || "Attached image"}
-                loading="lazy"
-                referrerPolicy="no-referrer"
-              />
-            ),
-          )}
-        </div>
-      )}
+      <MediaGallery media={post.media} />
       {post.tags.length > 0 && (
         <ul className="chips" aria-label="Topics">
           {post.tags.map((t) => (

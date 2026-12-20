@@ -1,16 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
-import { Icon } from "@/design-system/identity";
+import { useEffect, useId, useState } from "react";
 import {
-  maxPostMedia,
-  postMediaTypes,
   validatePost,
   type PostErrors,
   type PostForm as Form,
 } from "@/contracts/post";
-import { trustedOrigin } from "@/contracts/origin";
+import { useAttachments } from "../attachments";
 import type { Member } from "../member-gate";
 import { FormField } from "../account/field";
 
@@ -38,13 +35,6 @@ function writeDraft(key: string, form: Form | null) {
   } catch {}
 }
 
-type Attachment = {
-  name: string;
-  type: string;
-  key?: string;
-  state: "uploading" | "ready" | "failed";
-};
-
 export function PostForm({
   member,
   postId,
@@ -63,11 +53,8 @@ export function PostForm({
   const [errors, setErrors] = useState<PostErrors>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [files, setFiles] = useState<Attachment[]>([]);
-  const picker = useRef<HTMLInputElement>(null);
-  const uploads = useRef(new AbortController());
   const pickerId = useId();
-  const mediaOrigin = process.env.NEXT_PUBLIC_MEDIA_ORIGIN;
+  const files = useAttachments(member);
   const editing = Boolean(postId);
 
   useEffect(() => {
@@ -82,45 +69,10 @@ export function PostForm({
       setRestored(true);
     }
   }, [key, initial]);
-  useEffect(() => () => uploads.current.abort(), []);
 
   function update(next: Form) {
     setForm(next);
     writeDraft(key, next);
-  }
-
-  async function attach(list: FileList | null) {
-    if (!list || !mediaOrigin) return;
-    const chosen = [...list].slice(0, maxPostMedia - files.length);
-    for (const file of chosen) {
-      const entry: Attachment = {
-        name: file.name,
-        type: file.type,
-        state: "uploading",
-      };
-      setFiles((now) => [...now, entry]);
-      try {
-        if (!postMediaTypes.includes(file.type)) throw Error("type");
-        const { upload } = await import("@/browser/storage");
-        const k = await upload(
-          member.session,
-          {
-            api: member.origin,
-            storage: trustedOrigin(mediaOrigin),
-            maxFileSize: 100 * 1024 * 1024,
-          },
-          file,
-          uploads.current.signal,
-        );
-        setFiles((now) =>
-          now.map((f) => (f === entry ? { ...f, key: k, state: "ready" } : f)),
-        );
-      } catch {
-        setFiles((now) =>
-          now.map((f) => (f === entry ? { ...f, state: "failed" } : f)),
-        );
-      }
-    }
   }
 
   async function submit() {
@@ -128,16 +80,14 @@ export function PostForm({
     setErrors(next);
     setMessage("");
     if (Object.keys(next).length) return;
-    if (files.some((f) => f.state === "uploading")) {
+    if (files.uploading) {
       setMessage("Wait for attachments to finish uploading.");
       return;
     }
     setBusy(true);
     try {
       const posts = await import("@/browser/posts");
-      const media = files.flatMap((f) =>
-        f.state === "ready" && f.key ? [{ key: f.key, type: f.type }] : [],
-      );
+      const media = files.media();
       const saved = postId
         ? await posts.editPost(member.session, member.origin, postId, form)
         : await posts.createPost(member.session, member.origin, form, media);
@@ -218,59 +168,7 @@ export function PostForm({
             </span>
           )}
         </div>
-        {!editing && mediaOrigin && (
-          <>
-            <input
-              ref={picker}
-              id={pickerId}
-              type="file"
-              hidden
-              multiple
-              accept={postMediaTypes.join(",")}
-              onChange={(e) => {
-                void attach(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="upload"
-              disabled={files.length >= maxPostMedia}
-              onClick={() => picker.current?.click()}
-            >
-              <Icon name="paperclip" />
-              Attach media
-            </button>
-            {files.length > 0 && (
-              <ul className="stack snug eb-files" aria-label="Attachments">
-                {files.map((f, i) => (
-                  <li key={i} className="between">
-                    <span>
-                      <bdi>{f.name}</bdi>{" "}
-                      <small>
-                        {f.state === "uploading"
-                          ? "Uploading…"
-                          : f.state === "failed"
-                            ? "Upload failed"
-                            : "Ready"}
-                      </small>
-                    </span>
-                    <button
-                      type="button"
-                      className="ico"
-                      aria-label={"Remove " + f.name}
-                      onClick={() =>
-                        setFiles((now) => now.filter((x) => x !== f))
-                      }
-                    >
-                      <Icon name="x" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
+        {!editing && files.ui}
         <div className="between divide">
           <Link className="tool" href={postId ? "/posts/" + postId : "/home"}>
             Cancel

@@ -1,6 +1,5 @@
 "use client";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { validateApply, type JobPosting } from "@/contracts/job";
@@ -8,6 +7,9 @@ import { applyVote } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
+import { CommentForm, questionCopy } from "../comments";
+import { MediaGallery } from "../posts/post-card";
+import { trustedOrigin } from "@/contracts/origin";
 
 /** Viewer-specific layer: owner tools, application state and the apply form exist only in the browser. */
 export function JobActions({ id, self }: { id: string; self: string }) {
@@ -153,84 +155,11 @@ export function JobActions({ id, self }: { id: string; self: string }) {
 }
 
 export function QuestionForm({ id, self }: { id: string; self: string }) {
-  const access = useAccess();
-  const router = useRouter();
-  const field = useId();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  if (access.kind !== "ready")
-    return access.kind === "checking" ? null : (
-      <p>
-        <Link
-          className="action"
-          href={withReturn("/login", self + "#questions")}
-        >
-          Sign in to ask a question
-        </Link>
-      </p>
-    );
   return (
-    <form
-      className="stack"
-      noValidate
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const content = text.trim();
-        if (!content) return setMessage("Write a comment first.");
-        if (content.length > 5000)
-          return setMessage("Use 5,000 characters or fewer.");
-        setBusy(true);
-        setMessage("");
-        try {
-          const { apiRequest, json } = await import("@/browser/api");
-          await json(
-            await apiRequest(
-              access.session,
-              access.origin,
-              "POST",
-              "/api/comments",
-              { body: { jobPostingId: id, content } },
-            ),
-          );
-          setText("");
-          router.refresh();
-        } catch (error) {
-          const { failureCopy, ApiFailure } = await import("@/browser/api");
-          setMessage(
-            error instanceof ApiFailure
-              ? failureCopy[error.kind]
-              : failureCopy.unavailable,
-          );
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <div className="field">
-        <label htmlFor={field}>Add a comment</label>
-        <textarea
-          id={field}
-          maxLength={5000}
-          dir="auto"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-      </div>
-      <button
-        className="btn"
-        type="submit"
-        disabled={busy}
-        aria-busy={busy || undefined}
-      >
-        {busy ? "Sending…" : "Send comment"}
-      </button>
-      <p role="alert" className={message ? "alert" : undefined}>
-        {message}
-      </p>
-    </form>
+    <CommentForm parent={{ kind: "job", id }} self={self} copy={questionCopy} />
   );
 }
+
 /** Job posting votes: public net count for guests, personal vote for members. */
 export function JobVotes({
   id,
@@ -246,17 +175,25 @@ export function JobVotes({
   const [job, setJob] = useState<JobPosting | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const ready = access.kind !== "checking";
   useEffect(() => {
-    if (!member) return;
+    if (!ready) return;
     let live = true;
+    // Guests read anonymously too: attached media URLs are signed and never server-rendered.
     import("@/browser/jobs")
-      .then(({ readJob }) => readJob(member.session, member.origin, id))
+      .then(({ readJob }) =>
+        readJob(
+          member?.session ?? null,
+          member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
+          id,
+        ),
+      )
       .then((j) => live && setJob(j))
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [member, id]);
+  }, [ready, member, id]);
   const net = job ? job.upvotes - job.downvotes : votes;
   async function vote(direction: "up" | "down") {
     if (!member || !job || busy) return;
@@ -281,6 +218,7 @@ export function JobVotes({
   }
   return (
     <>
+      {job && <MediaGallery media={job.media} limit={10} />}
       <div className="posttool divide">
         {member && job ? (
           <>

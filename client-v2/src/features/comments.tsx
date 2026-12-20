@@ -14,8 +14,12 @@ import { Icon } from "@/design-system/identity";
 import { commentError, type MemberComment } from "@/contracts/discussion";
 import { applyVote } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
+import { trustedOrigin } from "@/contracts/origin";
 import type { Parent } from "@/browser/comments";
 import { useAccess } from "./access";
+import type { Member } from "./member-gate";
+import { useAttachments } from "./attachments";
+import { MediaGallery } from "./posts/post-card";
 
 type Scope = {
   parent: Parent;
@@ -40,26 +44,27 @@ export function CommentScope({
   const member = access.kind === "ready" ? access : null;
   const [view, setView] = useState<Map<string, MemberComment> | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const ready = access.kind !== "checking";
   useEffect(() => {
-    if (!member) return;
+    if (!ready) return;
     let live = true;
+    const origin =
+      member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
     import("@/browser/comments")
-      .then((c) => c.memberComments(member.session, member.origin, parent))
+      .then((c) => c.memberComments(member?.session ?? null, origin, parent))
       .then((m) => live && setView(m))
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [member, parent.kind, parent.id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, member, parent.kind, parent.id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
   const patch = useCallback(
     (c: MemberComment) => setView((now) => new Map(now ?? []).set(c.id, c)),
     [],
   );
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
   return (
-    <ScopeContext.Provider
-      value={{ parent, self, view: member ? view : null, patch, reload }}
-    >
+    <ScopeContext.Provider value={{ parent, self, view, patch, reload }}>
       {children}
     </ScopeContext.Provider>
   );
@@ -156,6 +161,9 @@ export function CommentTools({
   const mine = scope?.view?.get(id) ?? null;
   const member = access.kind === "ready" ? access : null;
   if (!scope) return null;
+  const gallery = mine?.media.length ? (
+    <MediaGallery media={mine.media} />
+  ) : null;
   const net = mine ? mine.upvotes - mine.downvotes : votes;
   const done = () => {
     setMode("idle");
@@ -172,23 +180,26 @@ export function CommentTools({
   };
   if (!member || !mine)
     return (
-      <div className="posttool">
-        {access.kind === "checking" || member ? (
-          <span className="tool" aria-label={`${net} net votes`}>
-            <Icon name="arrow-up" />
-            {net}
-          </span>
-        ) : (
-          <Link
-            className="tool"
-            href={withReturn("/login", scope.self + "#comment-" + id)}
-            aria-label={`Sign in to vote, ${net} net votes`}
-          >
-            <Icon name="arrow-up" />
-            {net}
-          </Link>
-        )}
-      </div>
+      <>
+        {gallery}
+        <div className="posttool">
+          {access.kind === "checking" || member ? (
+            <span className="tool" aria-label={`${net} net votes`}>
+              <Icon name="arrow-up" />
+              {net}
+            </span>
+          ) : (
+            <Link
+              className="tool"
+              href={withReturn("/login", scope.self + "#comment-" + id)}
+              aria-label={`Sign in to vote, ${net} net votes`}
+            >
+              <Icon name="arrow-up" />
+              {net}
+            </Link>
+          )}
+        </div>
+      </>
     );
   const own = mine.authorId === member.profileId;
   async function vote(direction: "up" | "down") {
@@ -210,6 +221,7 @@ export function CommentTools({
   }
   return (
     <div className="stack snug">
+      {gallery}
       <div className="posttool">
         <button
           type="button"
@@ -335,5 +347,134 @@ export function CommentTools({
         {notice}
       </p>
     </div>
+  );
+}
+type Copy = {
+  signIn: string;
+  anchor: string;
+  label: string;
+  action: string;
+  empty: string;
+};
+export const replyCopy: Copy = {
+  signIn: "Sign in to reply",
+  anchor: "#replies",
+  label: "Your reply",
+  action: "Post reply",
+  empty: "Write a reply first.",
+};
+export const questionCopy: Copy = {
+  signIn: "Sign in to ask a question",
+  anchor: "#questions",
+  label: "Add a comment",
+  action: "Send comment",
+  empty: "Write a comment first.",
+};
+
+/** Top-level comment form for posts (replies) and job postings (questions), with optional media. */
+export function CommentForm({
+  parent,
+  self,
+  copy,
+}: {
+  parent: Parent;
+  self: string;
+  copy: Copy;
+}) {
+  const access = useAccess();
+  if (access.kind !== "ready")
+    return access.kind === "checking" ? null : (
+      <p>
+        <Link
+          className="action"
+          href={withReturn("/login", self + copy.anchor)}
+        >
+          {copy.signIn}
+        </Link>
+      </p>
+    );
+  return <MemberCommentForm member={access} parent={parent} copy={copy} />;
+}
+
+function MemberCommentForm({
+  member,
+  parent,
+  copy,
+}: {
+  member: Member;
+  parent: Parent;
+  copy: Copy;
+}) {
+  const router = useRouter();
+  const scope = useContext(ScopeContext);
+  const field = useId();
+  const files = useAttachments(member);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  return (
+    <form
+      className="stack"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!text.trim()) return setMessage(copy.empty);
+        const problem = commentError(text);
+        if (problem) return setMessage(problem);
+        if (files.uploading)
+          return setMessage("Wait for attachments to finish uploading.");
+        setBusy(true);
+        setMessage("");
+        try {
+          const c = await import("@/browser/comments");
+          await c.addComment(
+            member.session,
+            member.origin,
+            parent,
+            text,
+            null,
+            undefined,
+            files.media(),
+          );
+          setText("");
+          files.reset();
+          scope?.reload();
+          router.refresh();
+        } catch (error) {
+          const { failureCopy, ApiFailure } = await import("@/browser/api");
+          setMessage(
+            error instanceof ApiFailure
+              ? failureCopy[error.kind]
+              : failureCopy.unavailable,
+          );
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="field">
+        <label htmlFor={field}>{copy.label}</label>
+        <textarea
+          id={field}
+          name="message"
+          maxLength={5000}
+          dir="auto"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </div>
+      {files.ui}
+      <button
+        className="btn"
+        type="submit"
+        disabled={busy}
+        aria-busy={busy || undefined}
+      >
+        {busy ? "Sending…" : copy.action}
+      </button>
+      <p role="alert" className={message ? "alert" : undefined}>
+        {message}
+      </p>
+    </form>
   );
 }

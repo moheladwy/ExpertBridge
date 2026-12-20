@@ -1,3 +1,4 @@
+import { projectMedia, type Media } from "./post";
 import { entityId } from "./entity";
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -76,6 +77,7 @@ export type MemberComment = {
   upvotes: number;
   downvotes: number;
   vote: "up" | "down" | null;
+  media: Media[];
 };
 export function projectMemberComment(value: unknown): MemberComment {
   const c = record(value);
@@ -90,6 +92,7 @@ export function projectMemberComment(value: unknown): MemberComment {
     upvotes: n(c.upvotes),
     downvotes: n(c.downvotes),
     vote: c.isUpvoted === true ? "up" : c.isDownvoted === true ? "down" : null,
+    media: projectMedia(c.medias),
   };
 }
 /** Flatten roots and replies of every depth into one id-keyed map. */

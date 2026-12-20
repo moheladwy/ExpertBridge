@@ -1,3 +1,4 @@
+import { projectMedia, type Media } from "./post";
 import { entityId } from "./entity";
 
 /** Browser-safe projections of job postings, applications, offers and projects. */
@@ -17,6 +18,7 @@ export type JobPosting = {
   area: string;
   applied: boolean;
   vote: "up" | "down" | null;
+  media: Media[];
   upvotes: number;
   downvotes: number;
   comments: number;
@@ -140,6 +142,7 @@ export function projectJobPosting(v: unknown): JobPosting {
     area: optional(j.area, 120) || "Remote",
     applied: j.isAppliedFor === true,
     vote: j.isUpvoted === true ? "up" : j.isDownvoted === true ? "down" : null,
+    media: projectMedia(j.medias),
     upvotes: count(j.upvotes ?? 0),
     downvotes: count(j.downvotes ?? 0),
     comments: count(j.comments ?? 0),

@@ -18,7 +18,7 @@ const listPath = (p: Parent) =>
     : `/api/jobPostings/${seg(p.id)}/comments`;
 
 export async function memberComments(
-  session: Session,
+  session: Session | null,
   api: string,
   parent: Parent,
   send?: Send,
@@ -36,15 +36,20 @@ export async function addComment(
   content: string,
   replyTo: string | null,
   send?: Send,
+  media: { key: string; type: string }[] = [],
 ) {
   if (commentError(content) || (replyTo !== null && !entityId(replyTo)))
     throw new ApiFailure("invalid");
   const body: Record<string, string> = { content: content.trim() };
   body[parent.kind === "post" ? "postId" : "jobPostingId"] = parent.id;
   if (replyTo) body.parentCommentId = replyTo;
+  const payload = media.length ? { ...body, media: media.slice(0, 10) } : body;
   return projectMemberComment(
     await json(
-      await apiRequest(session, api, "POST", "/api/comments", { body, send }),
+      await apiRequest(session, api, "POST", "/api/comments", {
+        body: payload,
+        send,
+      }),
     ),
   );
 }

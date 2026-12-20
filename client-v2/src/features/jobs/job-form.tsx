@@ -11,6 +11,7 @@ import {
 import { MemberGate, type Member } from "../member-gate";
 import { FormField } from "../account/field";
 import { forgetJobs } from "./jobs-feed";
+import { useAttachments } from "../attachments";
 
 const empty: Form = { title: "", budget: "", area: "", content: "" };
 function draftKey(uid: string, id?: string) {
@@ -55,6 +56,7 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const bodyId = useId();
+  const files = useAttachments(member);
   useEffect(() => {
     const saved = readDraft(key);
     const base = initial ?? empty;
@@ -104,12 +106,19 @@ function Editor({
           setErrors(next);
           setMessage("");
           if (Object.keys(next).length) return;
+          if (files.uploading)
+            return setMessage("Wait for attachments to finish uploading.");
           setBusy(true);
           try {
             const jobs = await import("@/browser/jobs");
             const saved = id
               ? await jobs.editJob(member.session, member.origin, id, form)
-              : await jobs.createJob(member.session, member.origin, form, []);
+              : await jobs.createJob(
+                  member.session,
+                  member.origin,
+                  form,
+                  files.media(),
+                );
             writeDraft(key, null);
             forgetJobs();
             router.push("/job/" + saved.id);
@@ -171,6 +180,7 @@ function Editor({
             </span>
           )}
         </div>
+        {!id && files.ui}
         <div className="between divide">
           <Link className="tool" href={id ? "/job/" + id : "/jobs"}>
             Cancel

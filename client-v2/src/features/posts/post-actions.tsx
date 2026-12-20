@@ -1,12 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { applyVote, type FeedPost } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess } from "../access";
 import { ShareTool } from "../share";
+import { MediaGallery } from "./post-card";
+import { trustedOrigin } from "@/contracts/origin";
+import { CommentForm, replyCopy } from "../comments";
 
 /** Member layer over the server-rendered post: personal vote state, voting and owner edit. */
 export function PostActions({
@@ -29,17 +32,26 @@ export function PostActions({
   const [notice, setNotice] = useState("");
   const [confirming, setConfirming] = useState(false);
   const router = useRouter();
+  const ready = access.kind !== "checking";
   useEffect(() => {
-    if (!member) return;
+    if (!ready) return;
     let live = true;
+    // Guests read anonymously too: attached media URLs are signed and never server-rendered.
     import("@/browser/posts")
-      .then(({ readPost }) => readPost(member.session, member.origin, postId))
+      .then(({ readPost }) =>
+        readPost(
+          member?.session ?? null,
+          member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
+          postId,
+        ),
+      )
       .then((p) => live && setPost(p))
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [member, postId]);
+  }, [ready, member, postId]);
+
   const net = post ? post.upvotes - post.downvotes : votes;
   async function vote(direction: "up" | "down") {
     if (!member || !post || busy) return;
@@ -64,6 +76,7 @@ export function PostActions({
   }
   return (
     <>
+      {post && <MediaGallery media={post.media} limit={10} />}
       <div className="posttool divide">
         {member && post ? (
           <>
@@ -173,79 +186,11 @@ export function PostActions({
 }
 
 export function ReplyForm({ postId, self }: { postId: string; self: string }) {
-  const access = useAccess();
-  const router = useRouter();
-  const id = useId();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  if (access.kind !== "ready")
-    return access.kind === "checking" ? null : (
-      <p>
-        <Link className="action" href={withReturn("/login", self + "#replies")}>
-          Sign in to reply
-        </Link>
-      </p>
-    );
   return (
-    <form
-      className="stack"
-      noValidate
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const content = text.trim();
-        if (!content) return setMessage("Write a reply first.");
-        if (content.length > 5000)
-          return setMessage("Use 5,000 characters or fewer.");
-        setBusy(true);
-        setMessage("");
-        try {
-          const { apiRequest, json } = await import("@/browser/api");
-          await json(
-            await apiRequest(
-              access.session,
-              access.origin,
-              "POST",
-              "/api/comments",
-              { body: { postId, content } },
-            ),
-          );
-          setText("");
-          router.refresh();
-        } catch (error) {
-          const { failureCopy, ApiFailure } = await import("@/browser/api");
-          setMessage(
-            error instanceof ApiFailure
-              ? failureCopy[error.kind]
-              : failureCopy.unavailable,
-          );
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <div className="field">
-        <label htmlFor={id}>Your reply</label>
-        <textarea
-          id={id}
-          name="message"
-          maxLength={5000}
-          dir="auto"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-      </div>
-      <button
-        className="btn"
-        type="submit"
-        disabled={busy}
-        aria-busy={busy || undefined}
-      >
-        {busy ? "Posting…" : "Post reply"}
-      </button>
-      <p role="alert" className={message ? "alert" : undefined}>
-        {message}
-      </p>
-    </form>
+    <CommentForm
+      parent={{ kind: "post", id: postId }}
+      self={self}
+      copy={replyCopy}
+    />
   );
 }

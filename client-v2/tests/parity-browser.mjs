@@ -15,6 +15,13 @@ export async function parityFlow(browser, site, origin, id) {
       id: root,
       postId: id,
       authorId: "someone-else",
+      medias: [
+        {
+          url: "https://media.example.invalid/sample.jpg",
+          type: "image/jpeg",
+          name: "Finish sample",
+        },
+      ],
       content: "Test a water-based finish on the underside first.",
       upvotes: 4,
       downvotes: 0,
@@ -118,6 +125,24 @@ export async function parityFlow(browser, site, origin, id) {
         return reply_({ jobPostings: [], pageInfo: { hasNextPage: false } });
       if (url.pathname === `/api/posts/${id}/comments` && !auth)
         return reply_(thread);
+      if (url.pathname === `/api/posts/${id}` && !auth)
+        return reply_({
+          id,
+          title: "What finish brings out the grain in oak?",
+          content: "Natural finish please.",
+          author: { id: me },
+          upvotes: 39,
+          downvotes: 1,
+          comments: 2,
+          medias: [
+            {
+              url: "https://media.example.invalid/grain.png",
+              type: "image/png",
+              name: "Table grain",
+            },
+            { url: "javascript:alert(1)", type: "image/png", name: "Bad" },
+          ],
+        });
       if (auth !== "Bearer synthetic-local-session") return reply_({}, 401);
       if (url.pathname === "/api/profiles")
         return reply_({
@@ -237,6 +262,14 @@ export async function parityFlow(browser, site, origin, id) {
       /returnTo=%2Fposts%2F[0-9a-f-]+%23comment-/,
     );
     await page.getByRole("link", { name: "Sealing walnut tables" }).waitFor();
+    // Post and comment media render from signed https URLs in the browser only; unsafe URLs are dropped.
+    await page
+      .getByRole("img", { name: "Table grain" })
+      .waitFor({ state: "attached" });
+    await page
+      .getByRole("img", { name: "Finish sample" })
+      .waitFor({ state: "attached" });
+    assert.equal(await page.getByRole("img", { name: "Bad" }).count(), 0);
     assert.equal(await page.getByRole("link", { name: "Self" }).count(), 0);
 
     // Member: vote, reply to a comment, edit and delete own reply.
