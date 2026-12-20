@@ -139,8 +139,8 @@ export async function JobPage({
               ) : (
                 <Thread rows={comments.value} />
               )}
+              <QuestionForm id={id} self={self} />
             </CommentScope>
-            <QuestionForm id={id} self={self} />
           </section>
         </div>
         <CommunityAside related={["similar-jobs"]} id={id} />

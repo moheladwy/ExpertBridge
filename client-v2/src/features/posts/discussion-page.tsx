@@ -177,8 +177,8 @@ export async function DiscussionPage({
               ) : (
                 <Thread rows={comments.value} />
               )}
+              <ReplyForm postId={postId} self={self} />
             </CommentScope>
-            <ReplyForm postId={postId} self={self} />
           </section>
         </div>
         <CommunityAside related={["similar-posts"]} id={postId} />

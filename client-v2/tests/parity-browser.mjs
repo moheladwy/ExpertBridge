@@ -319,6 +319,22 @@ export async function parityFlow(browser, site, origin, id) {
         parentCommentId: root,
       },
     );
+    // A top-level reply re-reads the member thread so the new comment gets its owner tools at once.
+    const reads = () =>
+      calls.filter(
+        (c) =>
+          c.m === "GET" && c.path === `/api/posts/${id}/comments` && c.auth,
+      ).length;
+    const before = reads();
+    await page.getByLabel("Your reply").last().fill("Thanks, that helps.");
+    await page.getByRole("button", { name: "Post reply" }).last().click();
+    await page.waitForFunction(() => true);
+    for (let i = 0; i < 50 && reads() === before; i++)
+      await page.waitForTimeout(100);
+    assert.ok(
+      reads() > before,
+      "member thread re-read after a top-level reply",
+    );
     await page.getByRole("button", { name: "Edit" }).first().click();
     await page
       .getByLabel("Edit comment")
