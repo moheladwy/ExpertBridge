@@ -1,6 +1,6 @@
-# Hosting decision record · W1 · open
+# Hosting decision record · W1 · awaiting owner decision
 
-No host is approved. The local rehearsal below uses synthetic data. It does not change the Netlify site, configure a live origin, start staging, or certify either provider. Do not deploy the rehearsal images or the demo archive.
+No host is approved. Both candidates now have staging evidence against the isolated `expertbridge-stg-413` authority (below). Production, its Netlify site and its Firebase project were not changed. Do not deploy the rehearsal images or the demo archive.
 
 ## Reproduce the offline switch
 
@@ -33,3 +33,23 @@ Each reload tests the pending Nginx file before activation. A failed candidate s
 1. Approve an isolated API, database, storage and Firebase project with fixed test origins; seed participants and an outsider. Verify exact credentialed CORS, WebSocket upgrade and fallback origins, email actions and a real Google popup. Never reuse production users or storage.
 2. Test the same fixture set on a separate Netlify site and the container candidate. Require documented configuration and artifact IDs, real session changes with old/new tabs, reconnect delivery on both hubs, presigned upload/playback and cleanup, visibility after moderation/removal, health, capacity, failure handling and a timed same-origin restore.
 3. Record the deployment owner, cost, adapter/update policy, retained Vite deploy and verified independent archive with effective redirects and headers. Prefer preserving the production origin; a different origin requires an approved domain migration. Rehearse again within seven days of launch. No production switch without sign-off and an agreed observation window.
+## Staging comparison · 2026-12-20
+
+Same candidate (`2c150f75`), same staging API, database, storage and Firebase project, synthetic participants plus an outsider. The API was exposed for this test only through an exact-host HTTPS gateway: GET-only guest posts, credentialed routes only for the staging site origin, a 20 r/s budget, no cookies forwarded and a scheduled teardown.
+
+| Check | Netlify (`eb413-architecture-stg`, adapter 5.16.13) | Node standalone behind Nginx (VPS) |
+|---|---|---|
+| Guest SSR, canonical, true 404s, Flight | Pass | Pass |
+| Staging email sign-in, project history, live hub send/receive, outsider denial, hard reload, sign-out | Pass | Pass |
+| Signed image and video PUT, readback, decode, cleanup | Pass (browser on the site origin) | Pass |
+| Hydration | **Fails on every SSR page**: Netlify injects a promotional HTML comment into `<head>` on `*.netlify.app`, so React reports error #418 and re-renders the root on the client | Clean |
+| Guest post, 60 requests at concurrency 6 | p50 613 ms, p95 3.7 s (cold function instances; SSR crosses to the VPS API) | p50 542 ms, p95 1.2 s (co-located with the API) |
+| Prerendered page, same load | p50 31 ms, p95 466 ms (CDN) | n/a |
+| Next → Vite restore, through byte verification | 10.4 s (deploy restore API 3.3 s; 202/202 files) | 0.52 s switch, 3.8 s full verification (204/204 files) |
+| Vite login after restore | Pass | Pass |
+| Origin change | None (current production host) | Requires a new production domain, Firebase authorized domain and CORS update |
+| Cost | Free plan; environment-variable scopes are a paid feature | Existing VPS; adds operational load and a single host |
+
+Netlify deployment notes, verified on CLI 27.31.0: `netlify deploy --build` uploaded `.next` without the server function (every route 404), and `--remote` attempted a Git push. A working deploy is `netlify build` followed by `netlify deploy --no-build --dir .netlify/static --functions .netlify/functions-internal`, with the `/_next/static/*` immutable header declared in `netlify.toml` because CLI deploys do not carry the adapter's in-memory configuration.
+
+The Vite production build itself is unaffected by the injected comment because it does not hydrate server HTML. Whether a custom domain avoids the injection on Netlify is unverified.
