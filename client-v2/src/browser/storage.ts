@@ -11,7 +11,12 @@ const formats = new Map([
 ]);
 export async function upload(
   session: Session,
-  origins: { api: string; storage: string; cacheControl?: string },
+  origins: {
+    api: string;
+    storage: string;
+    cacheControl?: string;
+    maxFileSize?: number;
+  },
   file: File,
   cancel: AbortSignal,
   send: Transport = fetch,
@@ -23,12 +28,28 @@ export async function upload(
     !session.emailVerified ||
     !suffix ||
     !file.name.includes(".") ||
+    /\p{Cc}/u.test(file.name) ||
     !formats.get(file.type)?.includes(suffix) ||
     /[\\/<>:"|?*]/.test(file.name) ||
     !file.size ||
     file.size > 100 * 1024 * 1024
   )
     throw Error("Unsupported file");
+  const { maxFileSize, cacheControl } = origins;
+  if (
+    maxFileSize !== undefined &&
+    (!Number.isSafeInteger(maxFileSize) || file.size > maxFileSize)
+  )
+    throw Error("Unsupported file size");
+  // Use one metadata record for the API request and the corresponding signed PUT.
+  const metadata = {
+    contentType: file.type,
+    type: file.type.split("/")[0],
+    // A non-ASCII name cannot be sent directly in a Fetch header.
+    name: encodeURIComponent(file.name),
+    size: file.size,
+    extension: "." + suffix,
+  };
   const signal = AbortSignal.any([
     session.signal,
     cancel,
@@ -52,17 +73,7 @@ export async function upload(
         Authorization: "Bearer " + token,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        files: [
-          {
-            contentType: file.type,
-            type: file.type.split("/")[0],
-            name: file.name,
-            size: file.size,
-            extension: "." + suffix,
-          },
-        ],
-      }),
+      body: JSON.stringify({ files: [metadata] }),
     }),
   );
   signal.throwIfAborted();
@@ -88,7 +99,31 @@ export async function upload(
   )
     throw Error("Unexpected storage target");
   const headers = new Headers({ "Content-Type": file.type });
-  if (origins.cacheControl) headers.set("Cache-Control", origins.cacheControl);
+  if (cacheControl) headers.set("Cache-Control", cacheControl);
+  // Header names come from the presigner; values only from our own validated inputs.
+  const allowed = new Map<string, string | undefined>([
+    ["x-amz-meta-file-name", metadata.name],
+    ["x-amz-meta-file-size", String(metadata.size)],
+    ["x-amz-meta-file-type", metadata.type],
+    ["x-amz-meta-file-extension", metadata.extension],
+    ["x-amz-meta-file-key", key],
+    ["x-amz-meta-cache-control", cacheControl],
+    ["x-amz-meta-max-size", maxFileSize?.toString()],
+  ]);
+  const signed = target.searchParams.get("X-Amz-SignedHeaders");
+  if (signed !== null) {
+    for (const name of signed.split(";")) {
+      if (
+        name === "host" ||
+        name === "content-type" ||
+        (name === "cache-control" && cacheControl)
+      )
+        continue;
+      const value = allowed.get(name);
+      if (!value) throw Error("Missing or unsupported signed header");
+      headers.set(name, value);
+    }
+  }
   const put = await send(
     new Request(target, { ...options, method: "PUT", body: file, headers }),
   );
