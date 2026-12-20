@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { validateApply, type JobPosting } from "@/contracts/job";
+import { applyVote } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
@@ -228,5 +229,103 @@ export function QuestionForm({ id, self }: { id: string; self: string }) {
         {message}
       </p>
     </form>
+  );
+}
+/** Job posting votes: public net count for guests, personal vote for members. */
+export function JobVotes({
+  id,
+  votes,
+  self,
+}: {
+  id: string;
+  votes: number;
+  self: string;
+}) {
+  const access = useAccess();
+  const member = access.kind === "ready" ? access : null;
+  const [job, setJob] = useState<JobPosting | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!member) return;
+    let live = true;
+    import("@/browser/jobs")
+      .then(({ readJob }) => readJob(member.session, member.origin, id))
+      .then((j) => live && setJob(j))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [member, id]);
+  const net = job ? job.upvotes - job.downvotes : votes;
+  async function vote(direction: "up" | "down") {
+    if (!member || !job || busy) return;
+    setBusy(true);
+    setNotice("");
+    const before = job;
+    setJob(applyVote(job, direction));
+    try {
+      const { voteJob } = await import("@/browser/jobs");
+      setJob(await voteJob(member.session, member.origin, id, direction));
+    } catch (error) {
+      setJob(before);
+      const { failureCopy, ApiFailure } = await import("@/browser/api");
+      setNotice(
+        error instanceof ApiFailure
+          ? failureCopy[error.kind]
+          : failureCopy.unavailable,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <div className="posttool divide">
+        {member && job ? (
+          <>
+            <button
+              type="button"
+              className={job.vote === "up" ? "tool on" : "tool"}
+              aria-pressed={job.vote === "up"}
+              aria-label={`Upvote job, ${net} net votes`}
+              disabled={busy}
+              onClick={() => void vote("up")}
+            >
+              <Icon name="arrow-up" />
+              {net}
+            </button>
+            <button
+              type="button"
+              className={job.vote === "down" ? "ico on" : "ico"}
+              aria-pressed={job.vote === "down"}
+              aria-label="Downvote job"
+              title="Downvote"
+              disabled={busy}
+              onClick={() => void vote("down")}
+            >
+              <Icon name="arrow-down" />
+            </button>
+          </>
+        ) : access.kind === "checking" || member ? (
+          <span className="tool">
+            <Icon name="arrow-up" />
+            {net} net votes
+          </span>
+        ) : (
+          <Link
+            className="tool"
+            href={withReturn("/login", self)}
+            aria-label={`Sign in to vote, ${net} net votes`}
+          >
+            <Icon name="arrow-up" />
+            {net} net votes
+          </Link>
+        )}
+      </div>
+      <p role="alert" className={notice ? "alert" : undefined}>
+        {notice}
+      </p>
+    </>
   );
 }

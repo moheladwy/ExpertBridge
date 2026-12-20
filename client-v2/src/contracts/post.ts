@@ -183,7 +183,9 @@ export function orderPosts(posts: FeedPost[], order: FeedOrder) {
 }
 
 /** Apply a vote locally the way the API toggles it, for optimistic display. */
-export function applyVote(post: FeedPost, direction: "up" | "down"): FeedPost {
+export function applyVote<
+  T extends { upvotes: number; downvotes: number; vote: "up" | "down" | null },
+>(post: T, direction: "up" | "down"): T {
   let { upvotes, downvotes } = post;
   if (post.vote === "up") upvotes--;
   if (post.vote === "down") downvotes--;

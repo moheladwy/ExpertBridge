@@ -3,7 +3,8 @@ import { cache } from "react";
 import { notFound } from "next/navigation";
 import { trustedOrigin } from "@/contracts/origin";
 import { entityId } from "@/contracts/entity";
-import { projectJobPosting, person } from "@/contracts/job";
+import { projectJobPosting } from "@/contracts/job";
+import { projectComments } from "@/contracts/discussion";
 
 async function get<T>(path: string, project: (input: unknown) => T) {
   try {
@@ -29,24 +30,6 @@ async function get<T>(path: string, project: (input: unknown) => T) {
   }
 }
 
-function questions(id: string, value: unknown) {
-  if (!Array.isArray(value)) throw Error("Invalid questions");
-  const one = (input: unknown) => {
-    const row =
-      input && typeof input === "object"
-        ? (input as Record<string, unknown>)
-        : null;
-    if (!row || row.jobPostingId !== id || typeof row.content !== "string")
-      throw Error("Unexpected question");
-    return { by: person(row.author).name, content: row.content.trim() };
-  };
-  return value.map((input) => {
-    const replies = (input as Record<string, unknown>)?.replies ?? [];
-    if (!Array.isArray(replies)) throw Error("Invalid replies");
-    return { ...one(input), replies: replies.map(one) };
-  });
-}
-
 /** Anonymous, visibility-checked read of one job posting and its public questions. */
 export const jobListing = cache(async (id: string) => {
   if (!entityId(id)) notFound();
@@ -59,7 +42,7 @@ export const jobListing = cache(async (id: string) => {
   if (job.kind === "missing") notFound();
   if (job.kind !== "ok") return job;
   const comments = await get(`/api/jobPostings/${id}/comments`, (data) =>
-    questions(id, data),
+    projectComments(id, data, "jobPostingId"),
   );
   if (comments.kind === "missing") notFound();
   return { kind: "ok", job: job.value, comments } as const;

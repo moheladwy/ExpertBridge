@@ -27,6 +27,8 @@ export function PostActions({
   const [post, setPost] = useState<FeedPost | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const router = useRouter();
   useEffect(() => {
     if (!member) return;
     let live = true;
@@ -106,12 +108,63 @@ export function PostActions({
         </a>
         <ShareTool url={shareUrl} />
         {member && post?.author.profileId === member.profileId && (
-          <Link className="tool" href={`/posts/${postId}/edit`}>
-            <Icon name="pencil" />
-            Edit
-          </Link>
+          <>
+            <Link className="tool" href={`/posts/${postId}/edit`}>
+              <Icon name="pencil" />
+              Edit
+            </Link>
+            <button
+              type="button"
+              className="tool eb-danger"
+              onClick={() => setConfirming(true)}
+            >
+              <Icon name="trash-2" />
+              Delete
+            </button>
+          </>
         )}
       </div>
+      {confirming && member && (
+        <div className="stack snug" role="group" aria-label="Confirm delete">
+          <p>Delete this post and its replies? This cannot be undone.</p>
+          <div className="actions">
+            <button
+              type="button"
+              className="btn eb-danger"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setNotice("");
+                try {
+                  const { deletePost } = await import("@/browser/posts");
+                  await deletePost(member.session, member.origin, postId);
+                  const { forgetFeeds } = await import("./feed");
+                  forgetFeeds();
+                  router.push("/home");
+                } catch (error) {
+                  const { failureCopy, ApiFailure } =
+                    await import("@/browser/api");
+                  setNotice(
+                    error instanceof ApiFailure
+                      ? failureCopy[error.kind]
+                      : failureCopy.unavailable,
+                  );
+                  setBusy(false);
+                }
+              }}
+            >
+              Delete permanently
+            </button>
+            <button
+              type="button"
+              className="btn outline"
+              onClick={() => setConfirming(false)}
+            >
+              Keep post
+            </button>
+          </div>
+        </div>
+      )}
       <p role="alert" className={notice ? "alert" : undefined}>
         {notice}
       </p>

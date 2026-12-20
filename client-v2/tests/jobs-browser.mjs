@@ -102,6 +102,13 @@ export async function jobsFlow(browser, site, origin, jobId) {
       const auth = req.headers().authorization ?? null;
       const body = req.postDataJSON?.() ?? null;
       const m = req.method();
+      // Discovery panels (W6) are optional side reads; this flow asserts the job calls only.
+      if (/\/(suggested|similar|top-reputation)$/.test(url.pathname))
+        return route.fulfill({
+          status: 404,
+          json: {},
+          headers: { "Access-Control-Allow-Origin": site },
+        });
       calls.push({ m, path: url.pathname, auth, body });
       if (url.pathname === "/api/jobpostings/feed")
         return reply(

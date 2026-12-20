@@ -48,7 +48,10 @@ test("guest projection returns only public text; binds replies to this post and 
         id: null,
         by: "Dina Fathy",
         content: "How about wax?",
-        replies: [{ id: null, by: "Dina Fathy", content: "Try oil." }],
+        votes: 0,
+        replies: [
+          { id: null, by: "Dina Fathy", content: "Try oil.", votes: 0 },
+        ],
       },
     ],
   );

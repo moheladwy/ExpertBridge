@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Site } from "@/features/site";
 import { JobsFeed } from "@/features/jobs/jobs-feed";
+import { Related } from "@/features/related";
 
 export const metadata: Metadata = {
   title: "Find work | ExpertBridge",
@@ -46,6 +47,9 @@ export default function Jobs() {
               Review offers
             </Link>
           </section>
+          <Related kind="suggested-posts" />
+          <Related kind="suggested-experts" />
+          <Related kind="top-experts" />
         </aside>
       </div>
     </Site>

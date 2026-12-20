@@ -16,7 +16,9 @@ export default function Home() {
     <Site>
       <div className="layout">
         <Feed />
-        <CommunityAside />
+        <CommunityAside
+          related={["suggested-jobs", "suggested-experts", "top-experts"]}
+        />
       </div>
     </Site>
   );

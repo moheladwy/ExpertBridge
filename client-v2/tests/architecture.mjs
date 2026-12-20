@@ -30,11 +30,17 @@ const post = {
 };
 const comments = [
   {
+    id: id.slice(0, -1) + "7",
     postId: id,
     author: { ...who, firstName: "Dina", lastName: "Fathy" },
     content: "Test a water-based finish on the underside first.",
     replies: [
-      { postId: id, author: who, content: "How long should I let it cure?" },
+      {
+        id: id.slice(0, -1) + "8",
+        postId: id,
+        author: who,
+        content: "How long should I let it cure?",
+      },
     ],
   },
 ];
@@ -284,6 +290,10 @@ try {
     await (
       await import("./notifications-browser.mjs")
     ).notificationsFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./parity-browser.mjs")
+    ).parityFlow(browser, site, origin, id);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];

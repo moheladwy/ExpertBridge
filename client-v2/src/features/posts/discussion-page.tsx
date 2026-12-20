@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { discussion } from "@/server/public-content/discussion";
+import type { ThreadComment } from "@/contracts/discussion";
 import { trustedOrigin } from "@/contracts/origin";
 import { Icon } from "@/design-system/identity";
 import { Site } from "../site";
 import { CommunityAside } from "./aside";
 import { PostActions, ReplyForm } from "./post-actions";
+import { CommentScope, CommentTools } from "../comments";
 
 export function canonical(id: string) {
   return trustedOrigin(process.env.SITE_ORIGIN) + "/posts/" + id;
@@ -65,6 +67,39 @@ function By({ name }: { name: string }) {
       </div>
     </div>
   );
+}
+
+type Row = ThreadComment & { replies: ThreadComment[] };
+/** Server-rendered thread (guest-safe); CommentTools adds the member layer per comment. */
+export function Thread({ rows }: { rows: Row[] }) {
+  return rows.map((row, i) => (
+    <article
+      className="stack snug divide"
+      key={row.id ?? i}
+      id={row.id ? "comment-" + row.id : undefined}
+    >
+      <By name={row.by} />
+      <p className="eb-prose" dir="auto">
+        {row.content}
+      </p>
+      {row.id && <CommentTools id={row.id} votes={row.votes} root />}
+      {row.replies.map((child, j) => (
+        <div
+          className="stack snug eb-nested"
+          key={child.id ?? j}
+          id={child.id ? "comment-" + child.id : undefined}
+        >
+          <By name={child.by} />
+          <p className="eb-prose" dir="auto">
+            {child.content}
+          </p>
+          {child.id && (
+            <CommentTools id={child.id} votes={child.votes} root={false} />
+          )}
+        </div>
+      ))}
+    </article>
+  ));
 }
 
 export async function DiscussionPage({
@@ -129,45 +164,24 @@ export async function DiscussionPage({
           </article>
           <section className="stack card" aria-labelledby="replies">
             <h2 id="replies">Replies</h2>
-            {comments.kind !== "ok" ? (
-              <p>
-                Replies are unavailable.{" "}
-                <a className="action" href={self + "#replies"}>
-                  Try again
-                </a>
-              </p>
-            ) : !total ? (
-              <p className="muted">No replies yet.</p>
-            ) : (
-              comments.value.map((row, i) => (
-                <article
-                  className="stack snug divide"
-                  key={i}
-                  id={row.id ? "comment-" + row.id : undefined}
-                >
-                  <By name={row.by} />
-                  <p className="eb-prose" dir="auto">
-                    {row.content}
-                  </p>
-                  {row.replies.map((child, j) => (
-                    <div
-                      className="stack snug eb-nested"
-                      key={j}
-                      id={child.id ? "comment-" + child.id : undefined}
-                    >
-                      <By name={child.by} />
-                      <p className="eb-prose" dir="auto">
-                        {child.content}
-                      </p>
-                    </div>
-                  ))}
-                </article>
-              ))
-            )}
+            <CommentScope parent={{ kind: "post", id: postId }} self={self}>
+              {comments.kind !== "ok" ? (
+                <p>
+                  Replies are unavailable.{" "}
+                  <a className="action" href={self + "#replies"}>
+                    Try again
+                  </a>
+                </p>
+              ) : !total ? (
+                <p className="muted">No replies yet.</p>
+              ) : (
+                <Thread rows={comments.value} />
+              )}
+            </CommentScope>
             <ReplyForm postId={postId} self={self} />
           </section>
         </div>
-        <CommunityAside />
+        <CommunityAside related={["similar-posts"]} id={postId} />
       </div>
     </Site>
   );

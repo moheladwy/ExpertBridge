@@ -16,6 +16,7 @@ export type JobPosting = {
   budget: number;
   area: string;
   applied: boolean;
+  vote: "up" | "down" | null;
   upvotes: number;
   downvotes: number;
   comments: number;
@@ -138,6 +139,7 @@ export function projectJobPosting(v: unknown): JobPosting {
     budget: money(j.budget),
     area: optional(j.area, 120) || "Remote",
     applied: j.isAppliedFor === true,
+    vote: j.isUpvoted === true ? "up" : j.isDownvoted === true ? "down" : null,
     upvotes: count(j.upvotes ?? 0),
     downvotes: count(j.downvotes ?? 0),
     comments: count(j.comments ?? 0),

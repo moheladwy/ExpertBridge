@@ -1,3 +1,5 @@
+import { CommentScope } from "../comments";
+import { Thread } from "../posts/discussion-page";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { jobListing } from "@/server/public-content/job";
@@ -6,7 +8,7 @@ import { formatMoney } from "@/contracts/job";
 import { Icon } from "@/design-system/identity";
 import { Site } from "../site";
 import { CommunityAside } from "../posts/aside";
-import { JobActions, QuestionForm } from "./job-actions";
+import { JobActions, QuestionForm, JobVotes } from "./job-actions";
 
 export function jobCanonical(id: string) {
   return trustedOrigin(process.env.SITE_ORIGIN) + "/job/" + id;
@@ -119,41 +121,29 @@ export async function JobPage({
                 ))}
               </ul>
             )}
+            <JobVotes id={id} votes={job.upvotes - job.downvotes} self={self} />
             <JobActions id={id} self={self} />
           </article>
           <section className="stack card" aria-labelledby="questions">
             <h2 id="questions">Questions</h2>
-            {comments.kind !== "ok" ? (
-              <p>
-                Questions are unavailable.{" "}
-                <a className="action" href={self + "#questions"}>
-                  Try again
-                </a>
-              </p>
-            ) : comments.value.length === 0 ? (
-              <p className="muted">No questions yet.</p>
-            ) : (
-              comments.value.map((row, i) => (
-                <article className="stack snug divide" key={i}>
-                  <By name={row.by} />
-                  <p className="eb-prose" dir="auto">
-                    {row.content}
-                  </p>
-                  {row.replies.map((child, j) => (
-                    <div className="stack snug eb-nested" key={j}>
-                      <By name={child.by} />
-                      <p className="eb-prose" dir="auto">
-                        {child.content}
-                      </p>
-                    </div>
-                  ))}
-                </article>
-              ))
-            )}
+            <CommentScope parent={{ kind: "job", id }} self={self}>
+              {comments.kind !== "ok" ? (
+                <p>
+                  Questions are unavailable.{" "}
+                  <a className="action" href={self + "#questions"}>
+                    Try again
+                  </a>
+                </p>
+              ) : comments.value.length === 0 ? (
+                <p className="muted">No questions yet.</p>
+              ) : (
+                <Thread rows={comments.value} />
+              )}
+            </CommentScope>
             <QuestionForm id={id} self={self} />
           </section>
         </div>
-        <CommunityAside />
+        <CommunityAside related={["similar-jobs"]} id={id} />
       </div>
     </Site>
   );

@@ -1,0 +1,94 @@
+import { entityId } from "../contracts/entity";
+import {
+  commentError,
+  memberThread,
+  projectMemberComment,
+} from "../contracts/discussion";
+import { apiRequest, ApiFailure, json, type Send } from "./api";
+import type { Session } from "./session";
+
+export type Parent = { kind: "post" | "job"; id: string };
+const seg = (id: string) => {
+  if (!entityId(id)) throw new ApiFailure("missing");
+  return encodeURIComponent(id);
+};
+const listPath = (p: Parent) =>
+  p.kind === "post"
+    ? `/api/posts/${seg(p.id)}/comments`
+    : `/api/jobPostings/${seg(p.id)}/comments`;
+
+export async function memberComments(
+  session: Session,
+  api: string,
+  parent: Parent,
+  send?: Send,
+) {
+  return memberThread(
+    await json(
+      await apiRequest(session, api, "GET", listPath(parent), { send }),
+    ),
+  );
+}
+export async function addComment(
+  session: Session,
+  api: string,
+  parent: Parent,
+  content: string,
+  replyTo: string | null,
+  send?: Send,
+) {
+  if (commentError(content) || (replyTo !== null && !entityId(replyTo)))
+    throw new ApiFailure("invalid");
+  const body: Record<string, string> = { content: content.trim() };
+  body[parent.kind === "post" ? "postId" : "jobPostingId"] = parent.id;
+  if (replyTo) body.parentCommentId = replyTo;
+  return projectMemberComment(
+    await json(
+      await apiRequest(session, api, "POST", "/api/comments", { body, send }),
+    ),
+  );
+}
+export async function voteComment(
+  session: Session,
+  api: string,
+  id: string,
+  direction: "up" | "down",
+  send?: Send,
+) {
+  const path = `/api/comments/${seg(id)}/${direction === "up" ? "upvote" : "downvote"}`;
+  return projectMemberComment(
+    await json(await apiRequest(session, api, "PATCH", path, { send })),
+  );
+}
+export async function editComment(
+  session: Session,
+  api: string,
+  id: string,
+  content: string,
+  send?: Send,
+) {
+  if (commentError(content)) throw new ApiFailure("invalid");
+  return projectMemberComment(
+    await json(
+      await apiRequest(session, api, "PATCH", `/api/comments/${seg(id)}`, {
+        body: { content: content.trim() },
+        send,
+      }),
+    ),
+  );
+}
+export async function deleteComment(
+  session: Session,
+  api: string,
+  id: string,
+  send?: Send,
+) {
+  const res = await apiRequest(
+    session,
+    api,
+    "DELETE",
+    `/api/comments/${seg(id)}`,
+    { send },
+  );
+  if (!res.ok && res.status !== 404) await json(res);
+}

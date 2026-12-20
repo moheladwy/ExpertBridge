@@ -273,3 +273,15 @@ export async function advanceProject(
     profileId,
   );
 }
+export async function voteJob(
+  session: Session,
+  api: string,
+  postingId: string,
+  direction: "up" | "down",
+  send?: Send,
+) {
+  const path = `/api/jobpostings/${segment(postingId)}/${direction === "up" ? "upvote" : "downvote"}`;
+  return projectJobPosting(
+    await json(await apiRequest(session, api, "PATCH", path, { send })),
+  );
+}

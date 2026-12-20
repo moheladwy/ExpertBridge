@@ -72,6 +72,13 @@ export async function postsFlow(browser, site, origin, postId) {
       if (url.origin !== origin) return route.abort();
       const auth = req.headers().authorization ?? null;
       const body = req.postDataJSON?.() ?? null;
+      // Discovery panels (W6) are optional side reads; this flow asserts the feed calls only.
+      if (/\/(suggested|similar|top-reputation)$/.test(url.pathname))
+        return route.fulfill({
+          status: 404,
+          json: {},
+          headers: { "Access-Control-Allow-Origin": site },
+        });
       calls.push({ method: req.method(), path: url.pathname, auth, body });
       if (url.pathname === "/api/posts/feed") {
         const page = body.page;
