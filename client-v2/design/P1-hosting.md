@@ -1,6 +1,8 @@
-# Hosting decision record · W1 · awaiting owner decision
+# Hosting decision record · W1 · decided
 
-No host is approved. Both candidates now have staging evidence against the isolated `expertbridge-stg-413` authority (below). Production, its Netlify site and its Firebase project were not changed. Do not deploy the rehearsal images or the demo archive.
+**Decision (owner, 2026-12-20):** host the Next.js client as the Node standalone container behind Caddy on the VPS, on a new production domain. Netlify keeps serving the Vite client until the approved cutover and remains its rollback target during the observation window. The domain, Firebase authorized domain, API CORS origin and redirect from `expert-bridge.netlify.app` are P3/P4 prerequisites. Owners: deployment and rollback, moheladwy. Adapter policy: pin Next and Node exactly; rebuild the image by digest from a reviewed commit.
+
+Both candidates have staging evidence against the isolated `expertbridge-stg-413` authority (below). Production, its Netlify site and its Firebase project were not changed. Do not deploy the rehearsal images or the demo archive.
 
 ## Reproduce the offline switch
 
