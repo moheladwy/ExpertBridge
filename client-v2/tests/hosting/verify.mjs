@@ -163,7 +163,7 @@ if (mode === "vite") {
     });
     assert.equal(ordinary.status, 404);
     assert.ok(
-      ordinary.body.includes("<h1>Page not found</h1>"),
+      /<h1[^>]*>Page not found<\/h1>/.test(ordinary.body.toString()),
       "RSC: 0 is an HTML document",
     );
     const flight = await read(
