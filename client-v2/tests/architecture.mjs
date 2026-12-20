@@ -40,8 +40,28 @@ const comments = [
 let commentStatus;
 let status = 200,
   requests = [];
+const job = {
+  id,
+  title: "Build oak bookshelves",
+  content:
+    "Two oak units, each ninety centimetres wide, with materials, finishing and installation included.",
+  author: { ...who, id: "8f5a6c1e-1b2c-4d3e-8f90-123456789abc" },
+  budget: 850,
+  area: "Maadi, Cairo",
+  upvotes: 0,
+  downvotes: 0,
+  comments: 0,
+};
 const api = createServer((req, res) => {
   requests.push({ url: req.url, headers: req.headers });
+  // Public job documents (C08/C09) for the W4 browser flow.
+  if (
+    req.url === "/api/jobpostings/" + id ||
+    req.url === `/api/jobPostings/${id}/comments`
+  ) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify(req.url.endsWith("/comments") ? [] : job));
+  }
   const isComment = req.url === "/api" + path + "/comments";
   res.writeHead(
     isComment
@@ -197,6 +217,7 @@ try {
     ["/AboutUs", "A place for both sides of the job."],
     ["/login", "Welcome back"],
     ["/home", "Community"],
+    ["/jobs", "Find work"],
     ["/signup", "Create your account"],
     [path, post.title],
     [projectPath, "Project chat"],
@@ -228,7 +249,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("PASS C01, C02, C04, C21–C25 at seven widths in two themes");
+  console.log("PASS C01, C02, C04, C07, C21–C25 at seven widths in two themes");
   if (process.env.W1_FIXTURES === "1")
     await (
       await import("./project-browser.mjs")
@@ -241,6 +262,10 @@ try {
     await (
       await import("./posts-browser.mjs")
     ).postsFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./jobs-browser.mjs")
+    ).jobsFlow(browser, site, origin, id);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];

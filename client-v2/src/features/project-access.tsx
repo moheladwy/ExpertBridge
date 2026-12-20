@@ -5,6 +5,12 @@ import type { Outcome } from "@/browser/project-store";
 import { Card } from "@/design-system/records";
 import { Button, Field } from "@/design-system/controls";
 import { ProjectChat } from "./project-chat";
+import {
+  nextStep,
+  projectStatuses,
+  statusLabel,
+  type ProjectStatus,
+} from "@/contracts/job";
 import { useAccess, useAttempt } from "./access";
 
 const info = {
@@ -20,6 +26,65 @@ const info = {
   configuration: "Sign-in is unavailable on this site.",
 };
 type Ready = Extract<Access, { kind: "ready" }>;
+type Loaded = Extract<Outcome, { kind: "ready" }>;
+
+/** C21 lifecycle: each role sees only its own next step (Start → Submit → Approve). */
+function ProjectProgress({
+  access,
+  project,
+  onChange,
+}: {
+  access: Ready;
+  project: Loaded;
+  onChange: (status: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const status = projectStatuses.find((s) => s === project.status) as
+    ProjectStatus | undefined;
+  const step = status ? nextStep(status, project.role) : null;
+  return (
+    <section className="paper" aria-labelledby="progress">
+      <h2 id="progress">Work progress</h2>
+      <p>{status ? statusLabel[status] : project.status}</p>
+      {status === "PendingClientApproval" && project.role === "Worker" && (
+        <p>Waiting for the hirer to approve the completed work.</p>
+      )}
+      {step && (
+        <Button
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setMessage("");
+            try {
+              const { advanceProject } = await import("@/browser/jobs");
+              const next = await advanceProject(
+                access.session,
+                access.origin,
+                project.id,
+                step.status,
+                access.profileId,
+              );
+              onChange(next.status);
+            } catch (error) {
+              const { failureCopy, ApiFailure } = await import("@/browser/api");
+              setMessage(
+                error instanceof ApiFailure
+                  ? failureCopy[error.kind]
+                  : failureCopy.unavailable,
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Updating…" : step.label}
+        </Button>
+      )}
+      <p role="alert">{message}</p>
+    </section>
+  );
+}
 function Authorized({ access, id }: { access: Ready; id: string }) {
   const [result, set] = useState<Outcome>();
   useEffect(() => {
@@ -44,11 +109,16 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
         headingLevel={2}
         heading={result.title}
         eyebrow={result.role}
-        meta={`${result.area} · ${result.status}`}
+        meta={`${result.area} · ${statusLabel[result.status as ProjectStatus] ?? result.status}`}
       >
         <p>Agreed price · ${result.actualCost}</p>
         <p>Only the platform can verify payment.</p>
       </Card>
+      <ProjectProgress
+        access={access}
+        project={result}
+        onChange={(status) => set({ ...result, status })}
+      />
       <ProjectChat project={result} access={access} />
     </>
   );

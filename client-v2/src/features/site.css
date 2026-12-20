@@ -228,6 +228,24 @@
 .eb-site .field textarea {
   min-block-size: 160px;
 }
+.eb-site .eb-meta {
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.eb-site .eb-meta .span-icon {
+  inline-size: 16px;
+  block-size: 16px;
+  vertical-align: -3px;
+}
+.eb-site .eb-danger {
+  color: var(--destructive);
+  border-color: var(--destructive);
+}
+.eb-site .btn.eb-danger:not(.outline) {
+  color: var(--primary-foreground);
+  background: var(--destructive);
+}
 .eb-site .field-error {
   color: var(--destructive);
   font-weight: 400;
