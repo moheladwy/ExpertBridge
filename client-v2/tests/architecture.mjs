@@ -147,10 +147,20 @@ try {
     await res.text(),
     /hidden-identity|private@example|private-object|isUpvoted|untrusted|synthetic/,
   );
-  assert.deepEqual(requests.map((r) => r.url).sort(), [
-    "/api" + path,
-    "/api" + path + "/comments",
-  ]);
+  // The side column may read the anonymous feeds; the post itself is read once per resource.
+  assert.deepEqual(
+    requests
+      .map((r) => r.url)
+      .filter((u) => u.startsWith("/api" + path))
+      .sort(),
+    ["/api" + path, "/api" + path + "/comments"],
+  );
+  for (const r of requests)
+    assert.ok(
+      r.url.startsWith("/api" + path) ||
+        ["/api/posts/feed", "/api/jobpostings/feed"].includes(r.url),
+      r.url,
+    );
   for (const r of requests) {
     assert.equal(r.headers.authorization, undefined);
     assert.equal(r.headers.cookie, undefined);
@@ -186,6 +196,7 @@ try {
     ["/privacy-policy", "Privacy Policy"],
     ["/AboutUs", "A place for both sides of the job."],
     ["/login", "Welcome back"],
+    ["/home", "Community"],
     ["/signup", "Create your account"],
     [path, post.title],
     [projectPath, "Project chat"],
@@ -217,7 +228,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("PASS C01, C04, C21–C25 at seven widths in two themes");
+  console.log("PASS C01, C02, C04, C21–C25 at seven widths in two themes");
   if (process.env.W1_FIXTURES === "1")
     await (
       await import("./project-browser.mjs")
@@ -226,11 +237,26 @@ try {
     await (
       await import("./account-browser.mjs")
     ).accountFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./posts-browser.mjs")
+    ).postsFlow(browser, site, origin, id);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];
-  for (const unknown of ["/posts/create", "/posts/not-an-id", "/unknown"])
+  for (const unknown of [
+    "/posts/not-an-id",
+    "/posts/not-an-id/edit",
+    "/feed/not-an-id",
+    "/unknown",
+  ])
     assert.equal((await fetch(site + unknown)).status, 404, unknown);
+  // C03 is a literal route, never a post ID, and serves only a private shell.
+  const create = await fetch(site + "/posts/create");
+  assert.equal(create.status, 200);
+  const createHTML = await create.text();
+  assert.match(createHTML, /noindex/);
+  assert.doesNotMatch(createHTML, /Build oak bookshelves|hidden-identity/);
   assert.equal(requests.length, 0);
   commentStatus = 404;
   const removedDuringRead = await page.reload();

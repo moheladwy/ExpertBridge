@@ -1,0 +1,83 @@
+import { trustedOrigin } from "../contracts/origin";
+import type { Session } from "./session";
+
+export type Send = (req: Request) => Promise<Response>;
+
+/**
+ * One request path for every browser API call: bearer only when a session exists,
+ * no cookies, no redirects, bounded time, and the session must still own the result.
+ */
+export async function apiRequest(
+  session: Session | null,
+  apiOrigin: string,
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  {
+    body,
+    send = fetch,
+    signal,
+  }: { body?: unknown; send?: Send; signal?: AbortSignal } = {},
+) {
+  if (!path.startsWith("/api/") || path.includes("//") || path.includes(".."))
+    throw Error("Unexpected API path");
+  const headers = new Headers({ Accept: "application/json" });
+  if (session) {
+    const bearer = await session.token();
+    session.assertCurrent();
+    headers.set("Authorization", `Bearer ${bearer}`);
+  }
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+  const signals = [AbortSignal.timeout(15000)];
+  if (session) signals.push(session.signal);
+  if (signal) signals.push(signal);
+  const response = await send(
+    new Request(trustedOrigin(apiOrigin) + path, {
+      method,
+      headers,
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.any(signals),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+  session?.assertCurrent();
+  return response;
+}
+
+export type Failure =
+  | "reauth"
+  | "denied"
+  | "missing"
+  | "invalid"
+  | "conflict"
+  | "limited"
+  | "unavailable";
+export function failure(status: number): Failure {
+  if (status === 401 || status === 419) return "reauth";
+  if (status === 403) return "denied";
+  if (status === 404 || status === 410) return "missing";
+  if (status === 400 || status === 422) return "invalid";
+  if (status === 409 || status === 412) return "conflict";
+  if (status === 429) return "limited";
+  return "unavailable";
+}
+export const failureCopy: Record<Failure, string> = {
+  reauth: "Your session has expired. Sign in again.",
+  denied: "You don’t have permission to do that.",
+  missing: "This item no longer exists.",
+  invalid: "Check the highlighted details and try again.",
+  conflict: "This changed somewhere else. Reload and try again.",
+  limited: "Too many requests. Wait a moment and try again.",
+  unavailable: "We could not reach ExpertBridge. Try again.",
+};
+export class ApiFailure extends Error {
+  constructor(readonly kind: Failure) {
+    super(kind);
+  }
+}
+export async function json(response: Response) {
+  if (!response.ok) throw new ApiFailure(failure(response.status));
+  return response.json() as Promise<unknown>;
+}

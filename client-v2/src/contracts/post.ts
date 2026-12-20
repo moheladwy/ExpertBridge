@@ -1,0 +1,225 @@
+import { entityId } from "./entity";
+
+/** Browser-safe projection of the API's PostResponse. Unknown fields never reach the UI. */
+export type FeedPost = {
+  id: string;
+  title: string;
+  content: string;
+  author: {
+    name: string;
+    initials: string;
+    profileId: string | null;
+    jobTitle: string;
+  };
+  createdAt: string | null;
+  upvotes: number;
+  downvotes: number;
+  replies: number;
+  vote: "up" | "down" | null;
+  tags: string[];
+  media: { url: string; type: string; name: string }[];
+};
+export type FeedPage = {
+  posts: FeedPost[];
+  next: {
+    after: number | null;
+    lastIdCursor: string | null;
+    embedding: string | null;
+  } | null;
+};
+export type FeedOrder = "Recommended" | "Recent" | "Most upvoted" | "Trending";
+export const feedOrders: FeedOrder[] = [
+  "Recommended",
+  "Recent",
+  "Most upvoted",
+  "Trending",
+];
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Invalid item");
+  return value as Record<string, unknown>;
+}
+function text(value: unknown, max = 5000) {
+  if (typeof value !== "string") throw Error("Invalid text");
+  return value.trim().slice(0, max);
+}
+function optional(value: unknown, max = 200) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+function count(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw Error("Invalid count");
+  return value;
+}
+/** Only https media and the local staging media host are rendered. */
+function safeUrl(value: unknown) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && url.hostname === "localhost")
+    )
+      return url.href;
+  } catch {}
+  return null;
+}
+
+export function projectFeedPost(value: unknown): FeedPost {
+  const p = record(value);
+  const id = String(p.id ?? "");
+  if (!entityId(id)) throw Error("Invalid post id");
+  const a = p.author == null ? null : record(p.author);
+  const name =
+    [a?.firstName, a?.lastName]
+      .map((n) => optional(n, 80))
+      .filter(Boolean)
+      .join(" ") || "Community member";
+  const profileId = a && entityId(String(a.id ?? "")) ? String(a.id) : null;
+  const created =
+    typeof p.createdAt === "string" && !Number.isNaN(Date.parse(p.createdAt))
+      ? p.createdAt
+      : null;
+  const tags = (Array.isArray(p.tags) ? p.tags : [])
+    .map((t) => {
+      try {
+        return optional(record(t).englishName, 40);
+      } catch {
+        return "";
+      }
+    })
+    .filter(Boolean)
+    .slice(0, 5);
+  const media = (Array.isArray(p.medias) ? p.medias : []).flatMap((m) => {
+    try {
+      const r = record(m);
+      const url = safeUrl(r.url);
+      const type = optional(r.type, 60);
+      return url && /^(image|video)\//.test(type)
+        ? [{ url, type, name: optional(r.name, 120) }]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  return {
+    id,
+    title: text(p.title, 256),
+    content: text(p.content),
+    author: {
+      name,
+      initials: name
+        .split(/\s+/)
+        .map((w) => Array.from(w)[0] ?? "")
+        .join("")
+        .slice(0, 2)
+        .toUpperCase(),
+      profileId,
+      jobTitle: optional(a?.jobTitle, 80),
+    },
+    createdAt: created,
+    upvotes: count(p.upvotes),
+    downvotes: count(p.downvotes),
+    replies: count(p.comments ?? 0),
+    vote: p.isUpvoted === true ? "up" : p.isDownvoted === true ? "down" : null,
+    tags,
+    media: media.slice(0, 10),
+  };
+}
+
+/** Invalid rows are dropped so one bad record never blanks the feed. */
+export function projectFeedPage(value: unknown): FeedPage {
+  const v = record(value);
+  if (!Array.isArray(v.posts)) throw Error("Invalid feed");
+  const posts = v.posts.flatMap((row) => {
+    try {
+      return [projectFeedPost(row)];
+    } catch {
+      return [];
+    }
+  });
+  const info = v.pageInfo == null ? null : record(v.pageInfo);
+  const next =
+    info?.hasNextPage === true
+      ? {
+          after:
+            typeof info.endCursor === "number" &&
+            Number.isFinite(info.endCursor)
+              ? info.endCursor
+              : null,
+          lastIdCursor:
+            typeof info.nextIdCursor === "string" ? info.nextIdCursor : null,
+          embedding: typeof info.embedding === "string" ? info.embedding : null,
+        }
+      : null;
+  return { posts, next };
+}
+
+/** Merge pages without duplicates; later copies (fresher counts) win. */
+export function mergePosts(existing: FeedPost[], incoming: FeedPost[]) {
+  const byId = new Map(existing.map((p) => [p.id, p]));
+  const order = existing.map((p) => p.id);
+  for (const p of incoming) {
+    if (!byId.has(p.id)) order.push(p.id);
+    byId.set(p.id, p);
+  }
+  return order.map((id) => byId.get(id)!);
+}
+
+export function orderPosts(posts: FeedPost[], order: FeedOrder) {
+  const score: Record<FeedOrder, ((p: FeedPost) => number) | null> = {
+    Recommended: null,
+    Recent: (p) => (p.createdAt ? Date.parse(p.createdAt) : 0),
+    "Most upvoted": (p) => p.upvotes - p.downvotes,
+    Trending: (p) => p.upvotes + p.downvotes + p.replies,
+  };
+  const f = score[order];
+  if (!f) return posts;
+  return posts
+    .map((p, i) => [p, i] as const)
+    .sort((a, b) => f(b[0]) - f(a[0]) || a[1] - b[1])
+    .map(([p]) => p);
+}
+
+/** Apply a vote locally the way the API toggles it, for optimistic display. */
+export function applyVote(post: FeedPost, direction: "up" | "down"): FeedPost {
+  let { upvotes, downvotes } = post;
+  if (post.vote === "up") upvotes--;
+  if (post.vote === "down") downvotes--;
+  const vote = post.vote === direction ? null : direction;
+  if (vote === "up") upvotes++;
+  if (vote === "down") downvotes++;
+  return { ...post, upvotes, downvotes, vote };
+}
+
+// Post form rules mirror CreatePostRequestValidator plus the Span C03 copy.
+const scriptTag = /<script[^>]*>[\s\S]*?<\/script>/i;
+const htmlTag = /<[^>]+>/;
+const dangerous = /(javascript:|data:text\/html|on\w+\s*=)/i;
+const words = (s: string) => s.trim().split(/\s+/u).filter(Boolean).length;
+export type PostForm = { title: string; content: string };
+export type PostErrors = Partial<Record<keyof PostForm, string>>;
+export function validatePost({ title, content }: PostForm): PostErrors {
+  const errors: PostErrors = {};
+  const t = title.trim();
+  const c = content.trim();
+  if (words(t) < 3) errors.title = "Use at least 3 words.";
+  else if (t.length > 256) errors.title = "Use 256 characters or fewer.";
+  else if (htmlTag.test(t)) errors.title = "Remove HTML tags from the title.";
+  if (words(c) < 10) errors.content = "Use at least 10 words.";
+  else if (c.length > 5000) errors.content = "Use 5,000 characters or fewer.";
+  else if (scriptTag.test(c) || dangerous.test(c))
+    errors.content = "Remove script or link code from the details.";
+  return errors;
+}
+
+export const postMediaTypes = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "video/mp4",
+  "video/webm",
+];
+export const maxPostMedia = 10;

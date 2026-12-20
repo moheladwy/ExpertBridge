@@ -185,6 +185,49 @@
 .eb-site .field input[aria-invalid="true"] {
   border-color: var(--destructive);
 }
+.eb-site .eb-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.eb-site .eb-prose {
+  white-space: pre-line;
+}
+.eb-site .eb-nested {
+  padding-inline-start: 20px;
+  border-inline-start: 2px solid var(--border);
+}
+.eb-site .eb-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+.eb-site .eb-media img,
+.eb-site .eb-media video {
+  inline-size: 100%;
+  max-block-size: 360px;
+  object-fit: cover;
+  border-radius: 12px;
+  background: var(--muted);
+}
+.eb-site .eb-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.eb-site .eb-share {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.eb-site .posttool .on {
+  color: var(--primary);
+}
+.eb-site .field textarea {
+  min-block-size: 160px;
+}
 .eb-site .field-error {
   color: var(--destructive);
   font-weight: 400;
