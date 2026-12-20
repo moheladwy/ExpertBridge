@@ -2,8 +2,24 @@ import "client-only";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import type { Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
-export type Notice = { id: string; message: string; isRead: boolean };
-// No raw action URLs leave this boundary. Route-specific destinations belong to C18.
+import { safeReturn } from "../contracts/return-to";
+export type Notice = {
+  id: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string | null;
+  href: string | null;
+};
+// Raw action URLs never leave this boundary: only validated internal routes (with anchors) do.
+export function noticeHref(value: unknown) {
+  if (typeof value !== "string") return null;
+  // The API links job-question notices to /jobPostings/:id, which no client route serves.
+  const path = value.replace(
+    /^\/jobPostings\/([A-Za-z0-9_-]{1,80})\/?#comment-/,
+    "/job/$1#comment-",
+  );
+  return safeReturn(path, "") || null;
+}
 export function observeInbox(
   session: Session,
   origin: string,
@@ -21,10 +37,8 @@ export function observeInbox(
   let rows = new Map<string, Notice>();
   function notice(value: unknown) {
     if (!value || typeof value !== "object") return;
-    const { id, recipientId, message, isRead } = value as Record<
-      string,
-      unknown
-    >;
+    const { id, recipientId, message, isRead, createdAt, actionUrl } =
+      value as Record<string, unknown>;
     if (
       recipientId !== profile ||
       typeof id !== "string" ||
@@ -33,7 +47,16 @@ export function observeInbox(
       typeof isRead !== "boolean"
     )
       return;
-    return { id, message, isRead };
+    return {
+      id,
+      message: message.slice(0, 2000),
+      isRead,
+      createdAt:
+        typeof createdAt === "string" && !Number.isNaN(Date.parse(createdAt))
+          ? createdAt
+          : null,
+      href: noticeHref(actionUrl),
+    };
   }
   async function token() {
     signal.throwIfAborted();

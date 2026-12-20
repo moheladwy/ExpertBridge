@@ -1,3 +1,4 @@
+import { entityId } from "./entity";
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Invalid item");
@@ -37,7 +38,10 @@ export function projectComments(id: string, value: unknown) {
   function comment(input: unknown) {
     const row = record(input);
     if (row.postId !== id) throw Error("Unexpected post reference");
-    return { by: author(row.author), content: text(row.content) };
+    // Comment ids are public URL anchors (notification deep links use #comment-<id>).
+    const anchor =
+      typeof row.id === "string" && entityId(row.id) ? row.id : null;
+    return { id: anchor, by: author(row.author), content: text(row.content) };
   }
   if (!Array.isArray(value)) throw Error("Invalid discussion");
   // The public API groups replies of every depth under their root.

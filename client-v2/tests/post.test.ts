@@ -45,12 +45,16 @@ test("guest projection returns only public text; binds replies to this post and 
     ]),
     [
       {
+        id: null,
         by: "Dina Fathy",
         content: "How about wax?",
-        replies: [{ by: "Dina Fathy", content: "Try oil." }],
+        replies: [{ id: null, by: "Dina Fathy", content: "Try oil." }],
       },
     ],
   );
+  // Entity-shaped comment ids are public URL anchors (#comment-<id>); anything else is dropped.
+  const anchored = projectComments(id, [{ ...reply, id }]);
+  assert.equal(anchored[0].id, id);
   assert.throws(() => projectComments(id, [{ ...reply, postId: "other" }]));
   assert.throws(() => projectPost(id, { ...post, id: "other" }));
   assert.throws(() => projectPost(id, { ...post, title: null }));

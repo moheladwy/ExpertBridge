@@ -201,13 +201,6 @@ export function ProjectAccess({ id }: { id: string }) {
             >
               Check access again
             </Button>
-            <Button
-              variant="secondary"
-              disabled={pending}
-              onClick={() => void attempt((a) => a.logout())}
-            >
-              Sign out
-            </Button>
           </div>
         </>
       )}

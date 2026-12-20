@@ -86,12 +86,19 @@ export async function accountFlow(browser, site, origin, projectId) {
       if (req.headers().authorization !== "Bearer " + session.idToken)
         return reply({}, 401);
       if (url.pathname === "/api/users" && req.method() === "PUT") {
-        assert.deepEqual(body, {
-          email: "amr@example.invalid",
-          providerId: "w2-user",
-          firstName: "Amr",
-          lastName: "Salem",
-        });
+        // Registration binds names; later identity reconciliation never sends names.
+        assert.deepEqual(
+          body,
+          state.provisioned
+            ? { email: "amr@example.invalid", providerId: "w2-user" }
+            : {
+                email: "amr@example.invalid",
+                providerId: "w2-user",
+                firstName: "Amr",
+                lastName: "Salem",
+              },
+        );
+        if (state.provisioned) state.reconciled = (state.reconciled ?? 0) + 1;
         state.provisioned = true;
         return reply({ id: "u1", email: body.email });
       }
@@ -240,6 +247,12 @@ export async function accountFlow(browser, site, origin, projectId) {
     state.onboardDown = false;
     await page.getByRole("button", { name: "Open my feed" }).click();
     await page.waitForURL(site + "/my-jobs/" + projectId);
+    // One reconciliation per page load once verified (this flow reloads C27 once).
+    assert.equal(
+      state.reconciled,
+      2,
+      "Verified identity is reconciled once per page load",
+    );
     console.log(
       "PASS sign-up validation, profile binding, verification, onboarding and returnTo",
     );

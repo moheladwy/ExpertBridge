@@ -140,13 +140,21 @@ export async function DiscussionPage({
               <p className="muted">No replies yet.</p>
             ) : (
               comments.value.map((row, i) => (
-                <article className="stack snug divide" key={i}>
+                <article
+                  className="stack snug divide"
+                  key={i}
+                  id={row.id ? "comment-" + row.id : undefined}
+                >
                   <By name={row.by} />
                   <p className="eb-prose" dir="auto">
                     {row.content}
                   </p>
                   {row.replies.map((child, j) => (
-                    <div className="stack snug eb-nested" key={j}>
+                    <div
+                      className="stack snug eb-nested"
+                      key={j}
+                      id={child.id ? "comment-" + child.id : undefined}
+                    >
                       <By name={child.by} />
                       <p className="eb-prose" dir="auto">
                         {child.content}

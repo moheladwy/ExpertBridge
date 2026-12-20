@@ -18,6 +18,7 @@ const memberLinks = [
   { href: "/jobs", label: "Jobs" },
   { href: "/offers", label: "Offers" },
   { href: "/my-jobs", label: "My jobs" },
+  { href: "/notifications", label: "Notifications" },
 ];
 const authRoutes = ["/login", "/signup", "/verify-email"];
 

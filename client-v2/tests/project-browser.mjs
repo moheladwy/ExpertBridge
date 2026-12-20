@@ -139,8 +139,10 @@ export async function projectFlow(browser, site, origin, id) {
       }),
     );
     await page.getByText("Bring the sketch.").waitFor();
+    // Identity reconciliation (PUT /api/users) runs once per account, like the legacy client.
+    assert.equal(calls.filter((c) => c[1] === "/api/users").length, 1);
     assert.deepEqual(
-      calls.map((c) => c[1]),
+      calls.map((c) => c[1]).filter((p) => p !== "/api/users"),
       [
         "/api/profiles",
         "/api/jobs/" + id,

@@ -274,6 +274,26 @@
 .eb-site .eb-offer {
   inline-size: 100%;
 }
+.eb-site .eb-notices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.eb-site .eb-unread {
+  border-inline-start: 4px solid var(--primary);
+}
+.eb-site .eb-dot {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--primary);
+  margin-inline-end: 6px;
+}
+.eb-site .eb-missing {
+  max-inline-size: 560px;
+  margin: 8vh auto;
+}
 .eb-site .field-error {
   color: var(--destructive);
   font-weight: 400;

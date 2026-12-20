@@ -138,3 +138,42 @@ export async function register(
     return "unavailable";
   }
 }
+const reconciled = new Set<string>();
+/**
+ * Refresh the API's copy of the Firebase identity (email verification) once per account per tab,
+ * as the legacy client did on every sign-in. Names are omitted so profile edits are never reverted.
+ */
+export async function reconcile(
+  session: Principal & { signal?: AbortSignal },
+  apiOrigin: string,
+  send: (req: Request) => Promise<Response> = fetch,
+) {
+  if (
+    !session.email ||
+    !session.uid ||
+    !session.emailVerified ||
+    reconciled.has(session.uid)
+  )
+    return;
+  reconciled.add(session.uid);
+  try {
+    await send(
+      new Request(trustedOrigin(apiOrigin) + "/api/users", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${await session.getIdToken()}`,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({ email: session.email, providerId: session.uid }),
+      }),
+    );
+  } catch {
+    reconciled.delete(session.uid);
+  }
+}

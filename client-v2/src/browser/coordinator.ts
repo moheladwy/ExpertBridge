@@ -1,4 +1,4 @@
-import { bootstrap } from "./bootstrap";
+import { bootstrap, reconcile } from "./bootstrap";
 import { SessionOwner, type Principal, type Session } from "./session";
 import { projectStore, type Transport } from "./project-store";
 export type Identity = Principal & { metadata: { lastSignInTime?: string } };
@@ -55,6 +55,8 @@ export function coordinator(
     try {
       const account = await bootstrap(session, origin, { send });
       session.assertCurrent();
+      if (account.kind === "ready" || account.kind === "onboarding")
+        void reconcile(user, origin, send);
       if (account.kind === "ready")
         publish({
           kind: "ready",

@@ -203,7 +203,7 @@ export async function profilesFlow(browser, site, origin, postId) {
     await audit(page);
     await page.getByRole("button", { name: "Save profile" }).click();
     await page.getByText("Profile saved.").waitFor();
-    const put = calls.find((c) => c.m === "PUT");
+    const put = calls.find((c) => c.m === "PUT" && c.path === "/api/profiles");
     assert.deepEqual(put.body, {
       firstName: "Amr",
       lastName: "Salem",
