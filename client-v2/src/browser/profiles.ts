@@ -12,7 +12,7 @@ import {
   type ProfileForm,
 } from "../contracts/profile";
 import { projectFeedPost } from "../contracts/post";
-import { listOf, projectJobPosting, projectOffer } from "../contracts/job";
+import { listOf, projectJobPosting } from "../contracts/job";
 import { apiRequest, ApiFailure, json, type Send } from "./api";
 import type { Session } from "./session";
 
@@ -186,44 +186,5 @@ export async function searchJobs(
       ),
     ),
     projectJobPosting,
-  );
-}
-
-export type OfferForm = {
-  title: string;
-  description: string;
-  area: string;
-  budget: string;
-};
-export async function sendOffer(
-  session: Session,
-  api: string,
-  workerId: string,
-  form: OfferForm,
-  send?: Send,
-) {
-  const budget = Number(form.budget.replace(/[$,\s]/g, ""));
-  if (
-    !entityId(workerId) ||
-    !form.title.trim() ||
-    !form.description.trim() ||
-    !form.area.trim() ||
-    !(budget >= 0 && budget <= 1_000_000)
-  )
-    throw new ApiFailure("invalid");
-  const body = {
-    title: form.title.trim(),
-    description: form.description.trim(),
-    area: form.area.trim(),
-    budget,
-    workerId,
-  };
-  return projectOffer(
-    await json(
-      await apiRequest(session, api, "POST", "/api/jobs/offers", {
-        body,
-        send,
-      }),
-    ),
   );
 }

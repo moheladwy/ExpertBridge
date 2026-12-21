@@ -11,8 +11,8 @@ import {
   validateJob,
   validateApply,
   jobBody,
-  parseMoney,
 } from "../src/contracts/job";
+import { readMoney } from "../src/contracts/money";
 import * as jobs from "../src/browser/jobs";
 import { ApiFailure } from "../src/browser/api";
 import type { Session } from "../src/browser/session";
@@ -159,7 +159,7 @@ test("job and application validation", () => {
   const bad = validateJob({
     title: "Oak",
     budget: "0",
-    area: "x".repeat(121),
+    area: "x".repeat(451),
     content: "short",
   });
   assert.deepEqual(Object.keys(bad).sort(), [
@@ -168,8 +168,8 @@ test("job and application validation", () => {
     "content",
     "title",
   ]);
-  assert.equal(parseMoney("12.345"), null);
-  assert.equal(parseMoney("abc"), null);
+  assert.equal(readMoney("12.345", { min: 0, max: 1e6 }).ok, false);
+  assert.equal(readMoney("abc", { min: 0, max: 1e6 }).ok, false);
   assert.deepEqual(validateApply({ offeredCost: "0", coverLetter: "" }), {});
   assert.ok(validateApply({ offeredCost: "-1", coverLetter: "" }).offeredCost);
   assert.ok(
@@ -227,14 +227,14 @@ test("job API calls use exact paths, bodies and failure mapping", async () => {
     description: "d",
     budget: 1,
     area: "A",
-    isAccepted: true,
-    isDeclined: false,
+    isAccepted: false,
+    isDeclined: true,
   });
   assert.equal(
-    (await jobs.decideOffer(session, api, K, "accepted", o.send)).state,
-    "accepted",
+    (await jobs.declineOffer(session, api, K, o.send)).state,
+    "declined",
   );
-  assert.deepEqual(await o.calls[0].json(), { status: "accepted" });
+  assert.deepEqual(await o.calls[0].json(), { status: "declined" });
   const list = recorder(200, [
     { id: K, title: "t", description: "d", budget: 1, area: "A" },
     { id: "bad" },

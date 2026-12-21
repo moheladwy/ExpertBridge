@@ -6,11 +6,13 @@ import type { Outcome } from "@/browser/project-store";
 import { Card } from "@/design-system/records";
 import { Button, Field } from "@/design-system/controls";
 import { ProjectChat } from "./project-chat";
+import Link from "next/link";
 import {
+  formatDay,
+  formatMoney,
   nextStep,
-  projectStatuses,
+  paymentLabel,
   statusLabel,
-  type ProjectStatus,
 } from "@/contracts/job";
 import { useAccess, useAttempt } from "./access";
 
@@ -37,13 +39,12 @@ function ProjectProgress({
 }: {
   access: Ready;
   project: Loaded;
-  onChange: (status: string) => void;
+  onChange: (next: Loaded) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const status = projectStatuses.find((s) => s === project.status) as
-    ProjectStatus | undefined;
-  const step = status ? nextStep(status, project.role) : null;
+  const status = project.status;
+  const step = nextStep(status, project.role);
   return (
     <section className="paper" aria-labelledby="progress">
       <h2 id="progress">Work progress</h2>
@@ -66,7 +67,12 @@ function ProjectProgress({
                 step.status,
                 access.profileId,
               );
-              onChange(next.status);
+              // The PATCH returns the whole JobResponse: adopt its payment and dates too.
+              onChange(
+                next.id === project.id
+                  ? { ...project, ...next }
+                  : { ...project, status: next.status },
+              );
             } catch (error) {
               const { failureCopy, ApiFailure } = await import("@/browser/api");
               setMessage(
@@ -84,6 +90,36 @@ function ProjectProgress({
       )}
       <p role="alert">{message}</p>
     </section>
+  );
+}
+/** C21 facts from JobResponse: payment is the API's isPaid flag, never a policy sentence. */
+function ProjectFacts({ project }: { project: Loaded }) {
+  const other = project.role === "Hirer" ? "Worker" : "Hirer";
+  return (
+    <>
+      {project.description && (
+        <p className="eb-prose" dir="auto">
+          {project.description}
+        </p>
+      )}
+      <p>Agreed price · {formatMoney(project.actualCost)}</p>
+      <p>Payment · {paymentLabel(project.paid)}</p>
+      <p>
+        Started ·{" "}
+        {project.startedAt ? formatDay(project.startedAt) : "Not started yet"}
+      </p>
+      {project.endedAt && <p>Ended · {formatDay(project.endedAt)}</p>}
+      <p>
+        {other} ·{" "}
+        {project.other.profileId ? (
+          <Link href={"/profile/" + project.other.profileId}>
+            <bdi>{project.other.name}</bdi>
+          </Link>
+        ) : (
+          <bdi>{project.other.name}</bdi>
+        )}
+      </p>
+    </>
   );
 }
 function Authorized({ access, id }: { access: Ready; id: string }) {
@@ -112,16 +148,9 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
         eyebrow={result.role}
         meta={`${result.area} · ${statusLabel(result.status)}`}
       >
-        <p>Agreed price · ${result.actualCost}</p>
-        <p>Only the platform can verify payment.</p>
+        <ProjectFacts project={result} />
       </Card>
-      <ProjectProgress
-        access={access}
-        project={result}
-        onChange={(status) => {
-          set({ ...result, status });
-        }}
-      />
+      <ProjectProgress access={access} project={result} onChange={set} />
       <ProjectChat project={result} access={access} />
     </>
   );

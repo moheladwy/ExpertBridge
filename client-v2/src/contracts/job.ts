@@ -1,6 +1,6 @@
 import { projectMedia, type Media } from "./post";
 import { entityId } from "./entity";
-import { isAsciiDecimal } from "./decimal";
+import { formatAmount, moneyBounds, readMoney } from "./money";
 
 /** Browser-safe projections of job postings, applications, offers and projects. */
 type Person = {
@@ -16,7 +16,10 @@ export type JobPosting = {
   author: Person;
   createdAt: string | null;
   budget: number;
+  /** Display summary: "Remote" when unset, shortened with an ellipsis past 120 characters. */
   area: string;
+  /** The exact stored location ("" when unset); the only value an editor may start from. */
+  areaValue: string;
   applied: boolean;
   vote: "up" | "down" | null;
   media: Media[];
@@ -33,15 +36,20 @@ export type JobsPage = {
     embedding: string | null;
   } | null;
 };
+/** "Unknown" fails closed: no decision is offered for a status this client cannot read. */
+export type ApplicationStatus = "Pending" | "Rejected" | "Hired" | "Unknown";
 export type Application = {
   id: string;
   jobPostingId: string;
-  applicant: Person & { reputation: number; jobsDone: number };
+  /** Reputation is the API's comment score; null when absent. Ratings are never synthesized. */
+  applicant: Person & { reputation: number | null };
   coverLetter: string;
   offeredCost: number;
-  status: "Pending" | "Rejected" | "Hired";
+  status: ApplicationStatus;
   appliedAt: string | null;
   jobId: string | null;
+  /** The API confirmed the hirer can open the linked project. */
+  jobAvailable: boolean;
 };
 export type Offer = {
   id: string;
@@ -67,9 +75,14 @@ export type ProjectStatus = (typeof projectStatuses)[number];
 export type ProjectSummary = {
   id: string;
   title: string;
+  description: string;
   status: ProjectStatus;
   area: string;
   actualCost: number;
+  /** JobResponse.isPaid; null when the API did not state it, so nothing is claimed. */
+  paid: boolean | null;
+  startedAt: string | null;
+  endedAt: string | null;
   role: "Hirer" | "Worker";
   other: Person;
   updatedAt: string | null;
@@ -131,6 +144,19 @@ const usd = new Intl.NumberFormat("en-US", {
 });
 export const formatMoney = (n: number) => usd.format(n);
 
+/** Location display: never silently cut; a shortened summary is marked with an ellipsis. */
+function areaSummary(exact: string) {
+  if (!exact) return "Remote";
+  const chars = Array.from(exact);
+  return chars.length > 120 ? chars.slice(0, 119).join("") + "…" : exact;
+}
+/** Exact stored location up to the API's 450-character limit; longer rows are invalid. */
+function areaExact(v: unknown) {
+  if (v == null) return "";
+  if (typeof v !== "string" || v.length > AREA_MAX) throw Error("Invalid area");
+  return v;
+}
+
 export function projectJobPosting(v: unknown): JobPosting {
   const j = record(v);
   return {
@@ -140,7 +166,8 @@ export function projectJobPosting(v: unknown): JobPosting {
     author: person(j.author),
     createdAt: date(j.createdAt),
     budget: money(j.budget),
-    area: optional(j.area, 120) || "Remote",
+    area: areaSummary(areaExact(j.area).trim()),
+    areaValue: areaExact(j.area),
     applied: j.isAppliedFor === true,
     vote: j.isUpvoted === true ? "up" : j.isDownvoted === true ? "down" : null,
     media: projectMedia(j.medias),
@@ -193,38 +220,82 @@ export function projectJobsPage(v: unknown): JobsPage {
 export function projectApplication(v: unknown): Application {
   const a = record(v);
   const p = a.applicant == null ? null : record(a.applicant);
-  const status =
-    a.status === "Rejected" || a.status === "Hired" ? a.status : "Pending";
+  const jobId = entityId(a.jobId) ? a.jobId : null;
+  // Hired exactly when a project is linked (JobApplicationQueries); anything else is unreadable.
+  const status: ApplicationStatus =
+    a.status === "Hired" && jobId
+      ? "Hired"
+      : (a.status === "Pending" || a.status === "Rejected") && !jobId
+        ? a.status
+        : "Unknown";
   return {
     id: id(a.id),
     jobPostingId: id(a.jobPostingId),
     applicant: {
       ...person(p),
       reputation:
-        typeof p?.reputation === "number" && Number.isFinite(p.reputation)
+        typeof p?.reputation === "number" && Number.isSafeInteger(p.reputation)
           ? p.reputation
-          : 0,
-      jobsDone:
-        typeof p?.jobsDone === "number" && Number.isSafeInteger(p.jobsDone)
-          ? p.jobsDone
-          : 0,
+          : null,
     },
     coverLetter: optional(a.coverLetter, 1000),
     offeredCost: money(a.offeredCost),
     status,
     appliedAt: date(a.appliedAt),
-    jobId: entityId(String(a.jobId ?? "")) ? String(a.jobId) : null,
+    jobId,
+    jobAvailable: status === "Hired" && a.jobAvailable === true,
   };
+}
+
+export type ApplicationOrder =
+  "Lowest bid" | "Highest bid" | "Newest" | "Oldest";
+export const applicationOrders: ApplicationOrder[] = [
+  "Lowest bid",
+  "Highest bid",
+  "Newest",
+  "Oldest",
+];
+/** Stable comparison order; equal bids show the newest first, as the legacy list did. */
+export function orderApplications(
+  rows: Application[],
+  order: ApplicationOrder,
+) {
+  const time = (a: Application) => (a.appliedAt ? Date.parse(a.appliedAt) : 0);
+  const compare = (a: Application, b: Application) => {
+    switch (order) {
+      case "Lowest bid":
+        return a.offeredCost - b.offeredCost || time(b) - time(a);
+      case "Highest bid":
+        return b.offeredCost - a.offeredCost || time(b) - time(a);
+      case "Newest":
+        return time(b) - time(a);
+      case "Oldest":
+        return time(a) - time(b);
+    }
+  };
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => compare(a.row, b.row) || a.index - b.index)
+    .map(({ row }) => row);
+}
+/** A bid compared with the posted budget, computed in whole cents. */
+export function budgetDelta(bid: number, budget: number) {
+  const cents = Math.round(bid * 100) - Math.round(budget * 100);
+  if (cents === 0) return "Matches the budget";
+  const amount = formatAmount(Math.abs(cents) / 100);
+  const percent =
+    budget > 0 ? ` (${Math.round(Math.abs(cents) / budget)}%)` : "";
+  return `${amount}${percent} ${cents < 0 ? "under" : "over"} budget`;
 }
 
 export function projectOffer(v: unknown): Offer {
   const o = record(v);
   return {
     id: id(o.id),
-    title: text(o.title, 256),
+    title: text(o.title, OFFER_TITLE_MAX),
     description: text(o.description),
     budget: money(o.budget),
-    area: optional(o.area, 120) || "Remote",
+    area: areaSummary(areaExact(o.area).trim()),
     state:
       o.isAccepted === true
         ? "accepted"
@@ -235,6 +306,15 @@ export function projectOffer(v: unknown): Offer {
     author: person(o.author),
     worker: person(o.worker),
   };
+}
+
+export type OfferFolder = "sent" | "received";
+/**
+ * Bare /offers opens Sent: the hirer's notices link there (NotificationFacade), while
+ * the worker's notices name ?tab=received explicitly.
+ */
+export function offerFolder(tab: string | null): OfferFolder {
+  return tab === "received" ? "received" : "sent";
 }
 
 export function projectSummary(v: unknown, profileId: string): ProjectSummary {
@@ -251,9 +331,13 @@ export function projectSummary(v: unknown, profileId: string): ProjectSummary {
   return {
     id: id(j.id),
     title: text(j.title, 256),
+    description: optional(j.description, 5000),
     status,
-    area: optional(j.area, 120) || "Remote",
+    area: areaSummary(areaExact(j.area).trim()),
     actualCost: money(j.actualCost),
+    paid: typeof j.isPaid === "boolean" ? j.isPaid : null,
+    startedAt: date(j.startedAt),
+    endedAt: date(j.endedAt),
     role,
     other: person(role === "Hirer" ? j.worker : j.author),
     updatedAt: date(j.updatedAt),
@@ -269,11 +353,35 @@ export function listOf<T>(v: unknown, project: (row: unknown) => T): T[] {
     }
   });
 }
-export const isActive = (s: ProjectStatus) =>
-  s === "Accepted" ||
-  s === "InProgress" ||
-  s === "PendingClientApproval" ||
-  s === "Offered";
+export type ProjectFolder = "active" | "completed" | "closed";
+export const projectFolders: ProjectFolder[] = [
+  "active",
+  "completed",
+  "closed",
+];
+/** Completed means finished work only; declined and cancelled records are closed, not completed. */
+export function projectFolder(s: ProjectStatus): ProjectFolder {
+  if (s === "Completed") return "completed";
+  if (s === "Declined" || s === "Cancelled") return "closed";
+  return "active";
+}
+/** Calendar day for project dates, in UTC so every viewer reads the same day. */
+export function formatDay(iso: string) {
+  return new Date(iso).toLocaleDateString("en", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+/** JobResponse.isPaid, stated as-is; a missing flag is reported as unknown. */
+export function paymentLabel(paid: boolean | null) {
+  return paid === true
+    ? "Paid"
+    : paid === false
+      ? "Not paid"
+      : "Payment status unavailable";
+}
 
 /** The single next lifecycle step each role may take; mirrors JobService transitions. */
 export function nextStep(status: ProjectStatus, role: "Hirer" | "Worker") {
@@ -353,21 +461,21 @@ export type JobForm = {
   content: string;
 };
 export type JobErrors = Partial<Record<keyof JobForm, string>>;
-export function parseMoney(v: string) {
-  const s = v.trim().replace(/[$,\s]/g, "");
-  if (!isAsciiDecimal(s)) return null;
-  return Number(s);
-}
+/** Job posting and offer area limit (GlobalEntitiesConstraints.MaxIdLength). */
+export const AREA_MAX = 450;
+/** CreateJobOffer limits (GlobalEntitiesConstraints.MaxTitleLength / MaxDescriptionLength). */
+export const OFFER_TITLE_MAX = 500;
+export const OFFER_DESCRIPTION_MAX = 1000;
 export function validateJob(f: JobForm): JobErrors {
   const e: JobErrors = {};
   const t = f.title.trim();
   if (words(t) < 3) e.title = "Use at least 3 words.";
   else if (t.length > 256) e.title = "Use 256 characters or fewer.";
   else if (htmlTag.test(t)) e.title = "Remove HTML tags from the title.";
-  const b = parseMoney(f.budget);
-  if (b === null || b < 1 || b > 1_000_000)
-    e.budget = "Enter a budget from $1 to $1,000,000.";
-  if (f.area.trim().length > 120) e.area = "Use 120 characters or fewer.";
+  const b = readMoney(f.budget, moneyBounds.budget);
+  if (!b.ok) e.budget = b.error;
+  if (f.area.trim().length > AREA_MAX)
+    e.area = `Use ${AREA_MAX} characters or fewer.`;
   const c = f.content.trim();
   if (words(c) < 10) e.content = "Use at least 10 words.";
   else if (c.length > 5000) e.content = "Use 5,000 characters or fewer.";
@@ -375,23 +483,88 @@ export function validateJob(f: JobForm): JobErrors {
     e.content = "Remove script or link code from the description.";
   return e;
 }
+/** The serialized amount is the same strictly read value the form displayed. */
+function strictAmount(input: string, bounds: { min: number; max: number }) {
+  const r = readMoney(input, bounds);
+  if (!r.ok) throw Error(r.error);
+  return r.value;
+}
 export function jobBody(f: JobForm) {
   return {
     title: f.title.trim(),
     content: f.content.trim(),
-    budget: parseMoney(f.budget),
+    budget: strictAmount(f.budget, moneyBounds.budget),
     area: f.area.trim() || "Remote",
   };
+}
+/**
+ * PATCH only what the owner changed: EditJobPostingRequest treats omitted fields as
+ * unchanged, so an unrelated edit can never rewrite the stored location, title or budget.
+ */
+export function jobEdit(initial: JobForm, f: JobForm) {
+  const next = jobBody(f);
+  const body: Partial<typeof next> = {};
+  if (f.title.trim() !== initial.title.trim()) body.title = next.title;
+  if (f.content.trim() !== initial.content.trim()) body.content = next.content;
+  const before = readMoney(initial.budget, { min: 0, max: Infinity });
+  if (!before.ok || before.value !== next.budget) body.budget = next.budget;
+  if (f.area.trim() !== initial.area.trim()) body.area = next.area;
+  return body;
 }
 export type ApplyForm = { offeredCost: string; coverLetter: string };
 export function validateApply(f: ApplyForm) {
   const e: Partial<Record<keyof ApplyForm, string>> = {};
-  const cost = parseMoney(f.offeredCost);
-  if (cost === null || cost > 1_000_000)
-    e.offeredCost = "Enter your price from $0 to $1,000,000.";
+  const cost = readMoney(f.offeredCost, moneyBounds.bid);
+  if (!cost.ok) e.offeredCost = cost.error;
   if (f.coverLetter.trim().length > 1000)
     e.coverLetter = "Use 1,000 characters or fewer.";
   else if (scriptTag.test(f.coverLetter) || dangerous.test(f.coverLetter))
     e.coverLetter = "Remove script or link code from your message.";
   return e;
+}
+export function applyBody(postingId: string, f: ApplyForm) {
+  return {
+    jobPostingId: postingId,
+    offeredCost: strictAmount(f.offeredCost, moneyBounds.bid),
+    ...(f.coverLetter.trim() ? { coverLetter: f.coverLetter.trim() } : {}),
+  };
+}
+
+export type OfferForm = {
+  title: string;
+  description: string;
+  area: string;
+  budget: string;
+};
+export type OfferErrors = Partial<Record<keyof OfferForm, string>>;
+/** CreateJobOfferRequestValidator rules, checked before anything is sent. */
+export function validateOffer(f: OfferForm): OfferErrors {
+  const e: OfferErrors = {};
+  const t = f.title.trim();
+  if (!t) e.title = "Enter a title.";
+  else if (t.length > OFFER_TITLE_MAX)
+    e.title = `Use ${OFFER_TITLE_MAX} characters or fewer.`;
+  else if (htmlTag.test(t)) e.title = "Remove HTML tags from the title.";
+  const d = f.description.trim();
+  if (!d) e.description = "Describe the work.";
+  else if (d.length > OFFER_DESCRIPTION_MAX)
+    e.description = "Use 1,000 characters or fewer.";
+  else if (scriptTag.test(d) || dangerous.test(d))
+    e.description = "Remove script or link code from the description.";
+  const a = f.area.trim();
+  if (!a) e.area = "Enter a location.";
+  else if (a.length > AREA_MAX) e.area = `Use ${AREA_MAX} characters or fewer.`;
+  const b = readMoney(f.budget, moneyBounds.offer);
+  if (!b.ok) e.budget = b.error;
+  return e;
+}
+/** The area is sent as typed; no location ID is ever invented for it (#467). */
+export function offerBody(workerId: string, f: OfferForm) {
+  return {
+    title: f.title.trim(),
+    description: f.description.trim(),
+    area: f.area.trim(),
+    budget: strictAmount(f.budget, moneyBounds.offer),
+    workerId,
+  };
 }

@@ -161,8 +161,10 @@ test("search and profile requests encode input and stay anonymous for guests", a
     token: async () => "t",
     assertCurrent() {},
   } as unknown as Session;
+  // Direct offers live with the other job requests (see j9-offers.test.ts).
+  const jobs = await import("../src/browser/jobs");
   await assert.rejects(
-    profiles.sendOffer(
+    jobs.sendOffer(
       session,
       "http://127.0.0.1:3472",
       "bad",

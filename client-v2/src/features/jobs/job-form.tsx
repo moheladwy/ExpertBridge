@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState } from "react";
 import {
+  AREA_MAX,
   validateJob,
   type JobErrors,
   type JobForm as Form,
   type JobPosting,
 } from "@/contracts/job";
+import { amountHint, moneyBounds } from "@/contracts/money";
 import { MemberGate, type Member } from "../member-gate";
 import { FormField } from "../account/field";
 import { forgetJobs } from "./jobs-feed";
@@ -117,7 +119,13 @@ function Editor({
           try {
             const jobs = await import("@/browser/jobs");
             const saved = id
-              ? await jobs.editJob(member.session, member.origin, id, form)
+              ? await jobs.editJob(
+                  member.session,
+                  member.origin,
+                  id,
+                  initial ?? empty,
+                  form,
+                )
               : await jobs.createJob(
                   member.session,
                   member.origin,
@@ -126,7 +134,8 @@ function Editor({
                 );
             writeDraft(key, null);
             forgetJobs();
-            router.push("/job/" + saved.id);
+            // Nothing changed: no PATCH was sent, so return to the unchanged job.
+            router.push("/job/" + (saved?.id ?? id));
           } catch (error) {
             await fail(error);
           }
@@ -149,7 +158,7 @@ function Editor({
             label="Budget (USD)"
             name="budget"
             inputMode="decimal"
-            hint="$1 to $1,000,000"
+            hint={amountHint(form.budget, moneyBounds.budget, "Budget")}
             value={form.budget}
             error={errors.budget}
             onChange={(e) => {
@@ -159,7 +168,7 @@ function Editor({
           <FormField
             label="Location"
             name="area"
-            maxLength={120}
+            maxLength={AREA_MAX}
             hint="Leave blank for remote work."
             dir="auto"
             value={form.area}
@@ -308,7 +317,8 @@ function EditLoader({ member, id }: { member: Member; id: string }) {
         ? {
             title: state.job.title,
             budget: String(state.job.budget),
-            area: state.job.area === "Remote" ? "" : state.job.area,
+            // The exact stored value, never the shortened display summary.
+            area: state.job.areaValue,
             content: state.job.content,
           }
         : undefined,

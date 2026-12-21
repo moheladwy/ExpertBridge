@@ -2,18 +2,11 @@ import { configureStore } from "@reduxjs/toolkit";
 import { createApi, fakeBaseQuery } from "@reduxjs/toolkit/query";
 import { trustedOrigin } from "../contracts/origin";
 import { entityId } from "../contracts/entity";
+import { projectSummary, type ProjectSummary } from "../contracts/job";
 import type { Session } from "./session";
 
-export type Project = {
-  kind: "ready";
-  id: string;
-  chatId: string;
-  role: "Hirer" | "Worker";
-  title: string;
-  status: string;
-  area: string;
-  actualCost: number;
-};
+/** The authoritative JobResponse facts (payment, description, dates, counterpart) plus its chat. */
+export type Project = ProjectSummary & { kind: "ready"; chatId: string };
 export type Outcome =
   Project | { kind: "missing" | "denied" | "reauth" | "offline" };
 export type Transport = (req: Request) => Promise<Response>;
@@ -66,36 +59,25 @@ export function projectStore(
                           : "offline",
                 },
               };
-            const job = await response.json();
+            const job: unknown = await response.json();
             session.assertCurrent();
-            if (
-              job?.id !== id ||
-              !entityId(job.chatId) ||
-              typeof job.title !== "string" ||
-              typeof job.status !== "string" ||
-              typeof job.area !== "string" ||
-              !Number.isFinite(job.actualCost)
-            )
+            if (!job || typeof job !== "object" || !("chatId" in job))
               return { data: { kind: "offline" } };
-            const role =
-              job.authorId === profileId
-                ? "Hirer"
-                : job.workerId === profileId
-                  ? "Worker"
-                  : null;
-            if (!role) return { data: { kind: "denied" } };
-            return {
-              data: {
-                kind: "ready",
-                id,
-                chatId: job.chatId,
-                title: job.title,
-                status: job.status,
-                area: job.area,
-                actualCost: job.actualCost,
-                role,
-              },
-            };
+            if (
+              !("authorId" in job && job.authorId === profileId) &&
+              !("workerId" in job && job.workerId === profileId)
+            )
+              return { data: { kind: "denied" } };
+            const chatId = job.chatId;
+            let summary: ProjectSummary;
+            try {
+              summary = projectSummary(job, profileId);
+            } catch {
+              return { data: { kind: "offline" } };
+            }
+            if (summary.id !== id || !entityId(chatId))
+              return { data: { kind: "offline" } };
+            return { data: { kind: "ready", ...summary, chatId } };
           } catch {
             return { data: { kind: "offline" } };
           }
