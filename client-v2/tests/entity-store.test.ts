@@ -80,6 +80,16 @@ function deferred<T>() {
 const ids = (m: StoreModule, s: ReturnType<StoreModule["createEntityStore"]>) =>
   s.getState().feeds.post.ids.map((x) => s.get("post", x)?.title);
 
+test("entity IDs do not collide with inherited object names", () => {
+  const store = createEntityStore();
+  const row = post(1, { id: "toString" });
+  assert.equal(store.get("post", row.id), undefined);
+  store.put("post", row);
+  assert.deepEqual(store.get("post", row.id), row);
+  store.remove("post", row.id);
+  assert.equal(store.get("post", row.id), undefined);
+});
+
 test("an append held past unmount lands with every survivor in order, its cursor, no duplicates and no resurrection", async () => {
   const m = await load();
   assert.ok(m, "no viewer-scoped entity store");

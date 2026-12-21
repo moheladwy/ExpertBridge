@@ -94,5 +94,5 @@ export function searchHref(
   extra?.forEach((value, key) => {
     if (key !== "query") p.set(key, value);
   });
-  return `/search/${kind}?${p}`;
+  return `/search/${kind}?${p.toString()}`;
 }

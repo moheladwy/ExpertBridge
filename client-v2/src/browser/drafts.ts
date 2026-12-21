@@ -48,7 +48,10 @@ export function memoryBackend(): DraftBackend & { clear(): void } {
     removeItem: (key: string) => {
       map.delete(key);
     },
-    key: (index: number) => [...map.keys()][index] ?? null,
+    key: (index: number) =>
+      Number.isInteger(index) && index >= 0
+        ? ([...map.keys()].at(index) ?? null)
+        : null,
     get length() {
       return map.size;
     },
@@ -80,21 +83,20 @@ export function heldStore<T>({
   const key = draftKey(owner, name);
   const objects = objectsOf.get(memory);
   const epoch = objects?.epoch;
-  const live = () => objects !== undefined && objects.epoch === epoch;
   return {
     key,
     take(): T | null {
-      if (!live()) return null;
-      const value = objects!.map.get(key);
-      objects!.map.delete(key);
+      if (!objects || objects.epoch !== epoch) return null;
+      const value = objects.map.get(key);
+      objects.map.delete(key);
       return value === undefined ? null : (value as T);
     },
     /** Hold `value` (null or an empty list holds nothing); a stale holder writes nothing. */
     keep(value: T | null) {
-      if (!live()) return;
+      if (!objects || objects.epoch !== epoch) return;
       if (value === null || (Array.isArray(value) && !value.length))
-        objects!.map.delete(key);
-      else objects!.map.set(key, value);
+        objects.map.delete(key);
+      else objects.map.set(key, value);
     },
   };
 }
@@ -103,8 +105,8 @@ export type Held<T> = ReturnType<typeof heldStore<T>>;
 /** localStorage when the browser allows it (private modes and policies may throw). */
 export function localBackend(): DraftBackend | null {
   try {
-    const storage = globalThis.localStorage;
-    return storage ?? null;
+    const { localStorage } = globalThis as { localStorage?: Storage };
+    return localStorage ?? null;
   } catch {
     return null;
   }
@@ -215,28 +217,41 @@ export function rebase<F extends Record<string, string>>(
   draft: EditDraft<F>,
   current: F,
 ): { form: F; changed: boolean; conflicts: (keyof F)[] } {
-  const form = { ...current };
+  const form = new Map(Object.entries(current));
+  const original = new Map(Object.entries(draft.base));
+  const edited = new Map(Object.entries(draft.form));
   const conflicts: (keyof F)[] = [];
   let changed = false;
-  for (const key of Object.keys(current) as (keyof F)[]) {
-    if (draft.form[key] === draft.base[key]) continue;
-    form[key] = draft.form[key];
-    if (form[key] !== current[key]) changed = true;
-    if (current[key] !== draft.base[key] && current[key] !== draft.form[key])
-      conflicts.push(key);
+  for (const [key, saved] of form) {
+    const before = original.get(key);
+    const after = edited.get(key);
+    if (after === undefined || after === before) continue;
+    form.set(key, after);
+    if (after !== saved) changed = true;
+    if (saved !== before && saved !== after) conflicts.push(key);
   }
-  return { form, changed, conflicts };
+  return { form: Object.fromEntries(form) as F, changed, conflicts };
 }
+
+/** A stored form must have its own string value for every expected field. */
+export function stringFormOf<F extends Record<string, string>>(
+  fields: readonly (keyof F & string)[],
+) {
+  return (value: unknown): value is F =>
+    value !== null &&
+    typeof value === "object" &&
+    fields.every(
+      (field) =>
+        typeof Object.getOwnPropertyDescriptor(value, field)?.value ===
+        "string",
+    );
+}
+
 /** Validator for an edit draft whose values are all strings with the given field names. */
 export function editDraftOf<F extends Record<string, string>>(
   fields: readonly (keyof F & string)[],
 ) {
-  const formOf = (value: unknown): value is F =>
-    Boolean(value) &&
-    typeof value === "object" &&
-    fields.every(
-      (field) => typeof (value as Record<string, unknown>)[field] === "string",
-    );
+  const formOf = stringFormOf<F>(fields);
   return (value: unknown): value is EditDraft<F> =>
     Boolean(value) &&
     typeof value === "object" &&

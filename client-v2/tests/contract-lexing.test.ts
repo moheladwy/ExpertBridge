@@ -4,7 +4,31 @@ import { isAsciiDecimal } from "../src/contracts/decimal";
 import { entityId } from "../src/contracts/entity";
 import { readMoney } from "../src/contracts/money";
 import { readJobFilters } from "../src/contracts/profile";
-import { safeReturn } from "../src/contracts/return-to";
+import { privateRoute, safeReturn } from "../src/contracts/return-to";
+
+test("sign-out replaces only member routes, including the original segment boundaries", () => {
+  for (const [path, expected] of [
+    ["/profile", true],
+    ["/profile/name", false],
+    ["/Profile", false],
+    ["/my-jobs", true],
+    ["/my-jobs/", false],
+    ["/my-jobs/x", true],
+    ["/my-jobs/x/y", false],
+    ["/my-jobs/x\ny", true],
+    ["/posts/create", true],
+    ["/posts/x/edit", true],
+    ["/posts//edit", false],
+    ["/job/x/applications", true],
+    ["/job/x/applications/", false],
+    ["/job-postings/", false],
+    ["/job-postings//", true],
+    ["/job-postings/one/two", true],
+    ["/job-postings/x\u2028y", false],
+    ["/login", false],
+  ] as const)
+    assert.equal(privateRoute(path), expected, JSON.stringify(path));
+});
 
 test("entity IDs require exactly the five ASCII hex groups", () => {
   const id = "ABcd0123-abcd-0000-FFFF-1234567890ab";

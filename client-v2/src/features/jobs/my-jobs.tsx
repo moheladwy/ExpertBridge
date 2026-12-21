@@ -7,23 +7,25 @@ import {
   formatMoney,
   paymentLabel,
   projectFolder,
-  projectFolders,
   statusLabel,
   type ProjectFolder,
   type ProjectSummary,
 } from "@/contracts/job";
 import { MemberGate, type Member } from "../member-gate";
 
-const folderNames: Record<ProjectFolder, string> = {
-  active: "Active",
-  completed: "Completed",
-  closed: "Declined or cancelled",
-};
-const emptyCopy: Record<ProjectFolder, string> = {
-  active: "No active projects. Accepted offers and hires appear here.",
-  completed: "No completed projects yet.",
-  closed: "No declined or cancelled projects.",
-};
+const folders = [
+  {
+    id: "active",
+    label: "Active",
+    empty: "No active projects. Accepted offers and hires appear here.",
+  },
+  { id: "completed", label: "Completed", empty: "No completed projects yet." },
+  {
+    id: "closed",
+    label: "Declined or cancelled",
+    empty: "No declined or cancelled projects.",
+  },
+] as const;
 
 function List({ member }: { member: Member }) {
   const params = useSearchParams();
@@ -68,7 +70,7 @@ function List({ member }: { member: Member }) {
           <h1>My jobs</h1>
         </div>
         <nav className="tabs" aria-label="Project folders">
-          {projectFolders.map((f) => {
+          {folders.map(({ id: f, label }) => {
             const n = all.filter((r) => projectFolder(r.status) === f).length;
             return (
               <Link
@@ -78,7 +80,7 @@ function List({ member }: { member: Member }) {
                 href={f === "active" ? path : path + "?tab=" + f}
                 replace
               >
-                {folderNames[f]}
+                {label}
                 {state.kind === "ok" && ` (${n})`}
               </Link>
             );
@@ -100,7 +102,9 @@ function List({ member }: { member: Member }) {
             </button>
           </div>
         ) : rows.length === 0 ? (
-          <p className="stack card muted">{emptyCopy[folder]}</p>
+          <p className="stack card muted">
+            {folders.find((f) => f.id === folder)?.empty}
+          </p>
         ) : (
           rows.map((p) => (
             <article

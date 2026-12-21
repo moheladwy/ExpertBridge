@@ -11,6 +11,7 @@ import {
   type OfferErrors,
 } from "@/contracts/job";
 import { amountHint, moneyBounds, readMoney } from "@/contracts/money";
+import { stringFormOf } from "@/browser/drafts";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
 import type { Member } from "../member-gate";
@@ -29,13 +30,9 @@ const offerRejected =
 const fields = ["title", "description", "area", "budget"] as const;
 type OfferForm = Record<(typeof fields)[number], string>;
 const blank: OfferForm = { title: "", description: "", area: "", budget: "" };
-const isOffer = (value: unknown): value is OfferForm =>
-  Boolean(value) &&
-  typeof value === "object" &&
-  fields.every(
-    (field) => typeof (value as Record<string, unknown>)[field] === "string",
-  );
-const empty = (form: OfferForm) => fields.every((field) => !form[field]);
+const isOffer = stringFormOf<OfferForm>(fields);
+const empty = ({ title, description, area, budget }: OfferForm) =>
+  !title && !description && !area && !budget;
 
 /** Viewer layer for C14: own-profile redirect and the "Hire me" offer form. */
 export function HireMe({

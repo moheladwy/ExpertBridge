@@ -15,11 +15,13 @@ type Kind = "post" | "job" | "profile";
 type Entry = { key: string; value: unknown; at: number };
 const ttl = 10_000;
 // One store per process: the proxy and the page renders are bundled separately.
-const slot = Symbol.for("expertbridge.document-handoff");
 const scope = globalThis as typeof globalThis & {
-  [slot]?: Map<string, Entry>;
+  [key: symbol]: Map<string, Entry> | undefined;
 };
-const store = (scope[slot] ??= new Map<string, Entry>());
+const store = (scope[Symbol.for("expertbridge.document-handoff")] ??= new Map<
+  string,
+  Entry
+>());
 
 export function handOff(
   kind: Kind,

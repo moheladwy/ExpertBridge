@@ -15,11 +15,17 @@ import {
   type SearchKind,
 } from "@/browser/recent-searches";
 
-export const kindLabels: Record<SearchKind, string> = {
-  p: "Posts",
-  u: "People",
-  jobs: "Jobs",
+export const kindLabel = (kind: SearchKind) => {
+  switch (kind) {
+    case "p":
+      return "Posts";
+    case "u":
+      return "People";
+    case "jobs":
+      return "Jobs";
+  }
 };
+const searchKinds = ["p", "u", "jobs"] as const;
 
 /**
  * Global search from every page (legacy NavBar + SearchDialog): category, suggestions,
@@ -56,11 +62,12 @@ export function SearchLauncher({
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
+      const element = e.target;
       const typing =
-        !!target &&
-        (target.isContentEditable ||
-          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+        element instanceof Element &&
+        (("isContentEditable" in element &&
+          element.isContentEditable === true) ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName));
       if (
         (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey)) ||
         (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)
@@ -163,7 +170,7 @@ export function SearchLauncher({
           >
             <fieldset className="eb-search-kinds">
               <legend>Search in</legend>
-              {(Object.keys(kindLabels) as SearchKind[]).map((k) => (
+              {searchKinds.map((k) => (
                 <label key={k} className={k === kind ? "chip on" : "chip"}>
                   <input
                     type="radio"
@@ -174,7 +181,7 @@ export function SearchLauncher({
                       setKind(k);
                     }}
                   />
-                  {kindLabels[k]}
+                  {kindLabel(k)}
                 </label>
               ))}
             </fieldset>
@@ -189,7 +196,7 @@ export function SearchLauncher({
                 dir="auto"
                 maxLength={200}
                 autoComplete="off"
-                placeholder={`Search ${kindLabels[kind].toLowerCase()}…`}
+                placeholder={`Search ${kindLabel(kind).toLowerCase()}…`}
                 value={term}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? id + "-error" : undefined}
@@ -213,18 +220,18 @@ export function SearchLauncher({
             <section className="stack snug" aria-label="Suggestions">
               <h3 className="small muted">Suggestions</h3>
               <ul className="eb-search-list">
-                {(Object.keys(kindLabels) as SearchKind[]).map((k) => (
+                {searchKinds.map((k) => (
                   <li key={k}>
                     <button
                       type="button"
                       className="menuitem tool"
-                      aria-label={`Search ${kindLabels[k].toLowerCase()} for ${q}`}
+                      aria-label={`Search ${kindLabel(k).toLowerCase()} for ${q}`}
                       onClick={() => {
                         run(k, q);
                       }}
                     >
                       <Icon name="search" />
-                      Search {kindLabels[k].toLowerCase()} for “<bdi>{q}</bdi>”
+                      Search {kindLabel(k).toLowerCase()} for “<bdi>{q}</bdi>”
                     </button>
                   </li>
                 ))}
@@ -246,7 +253,7 @@ export function SearchLauncher({
                     <button
                       type="button"
                       className="menuitem tool"
-                      aria-label={`Search ${kindLabels[r.kind].toLowerCase()} again for ${r.term}`}
+                      aria-label={`Search ${kindLabel(r.kind).toLowerCase()} again for ${r.term}`}
                       onClick={() => {
                         run(r.kind, r.term);
                       }}
@@ -255,7 +262,7 @@ export function SearchLauncher({
                       <bdi>{r.term}</bdi>
                       <span className="small muted">
                         {" "}
-                        · {kindLabels[r.kind]}
+                        · {kindLabel(r.kind)}
                       </span>
                     </button>
                   </li>
@@ -285,7 +292,7 @@ export function SearchLauncher({
                       <button
                         type="button"
                         className="menuitem tool"
-                        aria-label={`Search ${kindLabels[r.kind].toLowerCase()} again for ${r.term}`}
+                        aria-label={`Search ${kindLabel(r.kind).toLowerCase()} again for ${r.term}`}
                         onClick={() => {
                           run(r.kind, r.term);
                         }}
@@ -294,7 +301,7 @@ export function SearchLauncher({
                         <bdi>{r.term}</bdi>
                         <span className="small muted">
                           {" "}
-                          · {kindLabels[r.kind]}
+                          · {kindLabel(r.kind)}
                         </span>
                       </button>
                     </li>

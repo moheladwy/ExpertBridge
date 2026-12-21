@@ -154,31 +154,32 @@ export function AccessProvider({
     let active = true;
     let handle: Actions | null = null;
     const boot = ++boots.current;
+    const running = () => active;
     void (async () => {
       let loaded: Awaited<ReturnType<Loader>> | undefined;
-      for (let tries = 0; !loaded; tries++) {
+      const delays = importDelays.values();
+      while (!loaded) {
         try {
           loaded = await load();
         } catch {
-          if (!active) return;
-          if (tries >= importDelays.length) {
+          if (!running()) return;
+          const delay = delays.next();
+          if (delay.done) {
             show({ kind: "configuration", cause: "load" }, boot);
             return;
           }
-          await new Promise((resolve) =>
-            setTimeout(resolve, importDelays[tries]),
-          );
-          if (!active) return;
+          await new Promise((resolve) => setTimeout(resolve, delay.value));
+          if (!running()) return;
         }
       }
-      if (!active) return;
+      if (!running()) return;
       try {
         handle = loaded.watchAccess((state) => {
-          if (active) show(state, boot);
+          if (running()) show(state, boot);
         });
         actions.current = handle;
       } catch (error) {
-        if (active)
+        if (running())
           show(
             {
               kind: "configuration",

@@ -15,6 +15,26 @@ const deployed = {
   cacheControl: "public,max-age=31536000",
   maxSize: "157286400",
 };
+test("cache-control accepts only 1–256 printable ASCII bytes with no surrounding space", () => {
+  for (const [cacheControl, expected] of [
+    ["", false],
+    ["!", true],
+    ["~", true],
+    ["a" + " ".repeat(254) + "b", true],
+    ["a" + " ".repeat(255) + "b", false],
+    [" a", false],
+    ["a ", false],
+    ["a\tb", false],
+    ["a\n", false],
+    ["a\u007fb", false],
+    ["café", false],
+  ] as const)
+    assert.equal(
+      mediaPolicy({ ...deployed, cacheControl }).ok,
+      expected,
+      JSON.stringify(cacheControl),
+    );
+});
 // X-Amz-SignedHeaders that AWSSDK.S3 4.0.24.1 emits for S3Service.GetPresignedPutUrlAsync
 // (server/ExpertBridge.Application/Services/S3Service.cs): Cache-Control plus seven metadata
 // headers. tests/loopback reproduces it with the server's own S3Service and verifies SigV4.

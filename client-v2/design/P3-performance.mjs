@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import { chromium } from "playwright";
 const N = Number(process.env.RUNS || 7);
-const apps = { vite: 'http://localhost:4132', next: 'http://localhost:4130' };
+const apps = new Map([['vite', 'http://localhost:4132'], ['next', 'http://localhost:4130']]);
 const allRoutes = [
   ['landing', '/'],
   ['feed', '/home'],
@@ -16,15 +16,11 @@ const allRoutes = [
 const routes = process.env.ROUTES ? allRoutes.filter(([n]) => process.env.ROUTES.split(',').includes(n)) : allRoutes;
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
 
-async function measure(browser, base, path) {
+const measure = async (browser, base, path) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36' });
-  try {
-    return await sample(ctx, base, path);
-  } finally {
-    await ctx.close().catch(() => undefined);
-  }
-}
+  return sample(ctx, base, path).finally(() => ctx.close().catch(() => undefined));
+};
 async function sample(ctx, base, path) {
   const page = await ctx.newPage();
   const cdp = await ctx.newCDPSession(page);
@@ -71,7 +67,7 @@ async function sample(ctx, base, path) {
         for (const app of i % 2 ? ['next', 'vite'] : ['vite', 'next']) {
           let r;
           try {
-            r = await measure(browser, apps[app], path);
+            r = await measure(browser, apps.get(app), path);
           } catch (e) {
             // A page that never reaches DOMContentLoaded is a failed sample, not a crashed run.
             r = { status: 0, ttfb: null, fcp: null, lcp: null, cls: null, tbt: null, content: null, jsKB: null, totalKB: null, failed: [], errors: ['navigation failed: ' + String(e.message).split('\n')[0].slice(0, 80)] };
@@ -87,7 +83,8 @@ async function sample(ctx, base, path) {
     const row = { route: name };
     for (const app of ['vite', 'next']) {
       const rs = raw.filter((r) => r.route === name && r.app === app);
-      for (const k of keys) row[app + '.' + k] = median(rs.map((r) => r[k]).filter((v) => v !== null));
+      const metrics = rs.map((r) => new Map(Object.entries(r)));
+      for (const k of keys) row[app + '.' + k] = median(metrics.map((r) => r.get(k)).filter((v) => v !== null));
       row[app + '.status'] = [...new Set(rs.map((r) => r.status))].join('/');
       row[app + '.errors'] = [...new Set(rs.flatMap((r) => [...r.errors, ...r.failed]))];
     }

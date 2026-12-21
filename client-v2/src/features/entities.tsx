@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   createEntityStore,
+  entityValue,
   type EntityKind,
   type EntityOf,
   type EntityStore,
@@ -83,8 +84,10 @@ export function present<K extends EntityKind>(
   kind: K,
   ids: readonly string[],
 ): EntityOf<K>[] {
-  const map = state[kind] as unknown as Record<string, { value: EntityOf<K> }>;
-  return ids.flatMap((id) => (map[id] ? [map[id].value] : []));
+  return ids.flatMap((id) => {
+    const value = entityValue(state, kind, id);
+    return value ? [value] : [];
+  });
 }
 /** The member's session and API origin, or the anonymous origin for guests. */
 export function useViewer() {

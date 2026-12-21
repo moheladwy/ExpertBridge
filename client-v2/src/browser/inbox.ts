@@ -77,7 +77,9 @@ export function noticeHref(value: unknown) {
   if (!value.startsWith("/")) return null;
   const href = safeReturn(value, "");
   if (!href) return null;
-  const [, first, second] = href.split(/[?#]/)[0].split("/");
+  const segments = href.split(/[?#]/)[0].split("/");
+  const first = segments.at(1) ?? "";
+  const second = segments.at(2);
   if (
     entityRoutes.has(first) &&
     second !== undefined &&

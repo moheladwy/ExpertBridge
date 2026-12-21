@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Icon } from "@/design-system/identity";
 import { wrapModalFocus } from "@/design-system/modal-focus";
-import { withReturn } from "@/contracts/return-to";
+import { privateRoute, withReturn } from "@/contracts/return-to";
 import { recentOwner } from "@/browser/recent-searches";
 import {
   isDarkTheme,
@@ -39,21 +39,11 @@ const memberLinks = [
   { href: "/notifications", label: "Notifications" },
 ];
 const authRoutes = ["/login", "/signup", "/verify-email"];
-/** Pages that only a signed-in member can see. */
-const privateRoute = (path: string) =>
-  /^\/(?:profile|offers|notifications|onboarding|my-jobs(?:\/[^/]+)?|posts\/create|posts\/[^/]+\/edit|job-postings\/.+|job\/[^/]+\/applications)$/.test(
-    path,
-  );
-const themeLabels: Record<ThemeChoice, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
-const themeIcons = {
-  system: "monitor-smartphone",
-  light: "sun",
-  dark: "moon",
-} as const;
+const themes = [
+  { choice: "system", label: "System", icon: "monitor-smartphone" },
+  { choice: "light", label: "Light", icon: "sun" },
+  { choice: "dark", label: "Dark", icon: "moon" },
+] as const;
 
 function storage() {
   try {
@@ -124,21 +114,22 @@ function ThemeMenu() {
     button.current?.focus();
   };
   const shown = choice ?? "system";
+  const theme = themes.find((t) => t.choice === shown) ?? themes[0];
   return (
     <span className="eb-theme">
       <button
         ref={button}
         type="button"
         className="ico"
-        aria-label={`Theme: ${themeLabels[shown]}`}
-        title={`Theme: ${themeLabels[shown]}`}
+        aria-label={`Theme: ${theme.label}`}
+        title={`Theme: ${theme.label}`}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => {
           setOpen(!open);
         }}
       >
-        <Icon name={themeIcons[shown]} />
+        <Icon name={theme.icon} />
       </button>
       <div
         ref={panel}
@@ -148,18 +139,18 @@ function ThemeMenu() {
         className="eb-theme-panel"
         hidden={!open}
       >
-        {(Object.keys(themeLabels) as ThemeChoice[]).map((t) => (
+        {themes.map(({ choice, icon, label }) => (
           <button
-            key={t}
+            key={choice}
             type="button"
             className="menuitem tool"
-            aria-pressed={t === shown}
+            aria-pressed={choice === shown}
             onClick={() => {
-              pick(t);
+              pick(choice);
             }}
           >
-            <Icon name={themeIcons[t]} />
-            {themeLabels[t]}
+            <Icon name={icon} />
+            {label}
           </button>
         ))}
       </div>

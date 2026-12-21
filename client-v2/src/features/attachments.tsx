@@ -73,9 +73,13 @@ export function useAttachments(
         return upload(session, target, file, signal, fetch, phase);
       },
       policy.policy.maxFileSize,
-      (rows) => setView({ batch: owned, rows }),
+      (rows) => {
+        setView({ batch: owned, rows });
+      },
       (file) => URL.createObjectURL(file),
-      (url) => URL.revokeObjectURL(url),
+      (url) => {
+        URL.revokeObjectURL(url);
+      },
     );
     return owned;
   }, [session, origin, policy]);

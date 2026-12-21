@@ -4,7 +4,8 @@ import { owned, type Session } from "./session";
 export type Send = (req: Request) => Promise<Response>;
 
 // RFC 3986 path characters; the path never carries a query, fragment or traversal.
-const pathPattern = /^\/api(?:\/[A-Za-z0-9\-._~%!$&'()*+,;=:@]+)+$/;
+const apiPrefix = "/api/";
+const nonPathCharacter = /[^A-Za-z0-9\-._~%!$&'()*+,;=:@]/;
 /**
  * Validate the pathname and the query separately: query data (for example "oak..wood")
  * is opaque and only needs to be a well-formed, fragment-free query string.
@@ -22,8 +23,16 @@ export function apiPath(path: string) {
     }
   };
   return (
-    pathPattern.test(pathname) &&
-    pathname.split("/").slice(1).every(segmentOk) &&
+    pathname.startsWith(apiPrefix) &&
+    pathname
+      .slice(apiPrefix.length)
+      .split("/")
+      .every(
+        (segment) =>
+          segment.length > 0 &&
+          !nonPathCharacter.test(segment) &&
+          segmentOk(segment),
+      ) &&
     !/[#\s\p{Cc}]/u.test(query)
   );
 }
@@ -72,29 +81,29 @@ export async function apiRequest(
 }
 
 const bodyReads = [
-  "json",
-  "text",
-  "arrayBuffer",
-  "blob",
-  "formData",
-  "bytes",
-] as const;
+  ["json", (r: Response) => r.json],
+  ["text", (r: Response) => r.text],
+  ["arrayBuffer", (r: Response) => r.arrayBuffer],
+  ["blob", (r: Response) => r.blob],
+  ["formData", (r: Response) => r.formData],
+  ["bytes", (r: Response) => r.bytes],
+] satisfies ReadonlyArray<
+  readonly [string, (response: Response) => () => Promise<unknown>]
+>;
 /**
  * The body arrives after the headers. It belongs to the session only if that session is still
  * current once the body has been read, so a late body never reaches the next account.
  */
 function fenceBody(response: Response, session: Session): Response {
-  const target = response as unknown as Record<string, unknown>;
-  for (const name of bodyReads) {
-    const read = target[name];
+  for (const [name, getRead] of bodyReads) {
+    const read = getRead(response);
     if (typeof read !== "function") continue;
     Object.defineProperty(response, name, {
       configurable: true,
-      value: () =>
-        owned(session, (read as () => Promise<unknown>).call(response)),
+      value: () => owned(session, read.call(response)),
     });
   }
-  const clone = target.clone;
+  const clone = response.clone;
   if (typeof clone === "function")
     Object.defineProperty(response, "clone", {
       configurable: true,

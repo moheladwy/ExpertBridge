@@ -24,9 +24,9 @@ export function requireVisible<T extends { kind: string }>(
     case "ok":
       return model as Extract<T, { kind: "ok" }>;
     case "missing":
-      notFound();
+      return notFound();
     case "denied":
-      forbidden();
+      return forbidden();
     default: {
       const kind: Unavailable =
         model.kind === "limited" || model.kind === "invalid"

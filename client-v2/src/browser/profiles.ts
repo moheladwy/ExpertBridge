@@ -144,9 +144,15 @@ export async function searchPosts(
   const p = new URLSearchParams({ query: searchTerm(query), limit });
   return listOf(
     await json(
-      await apiRequest(session, api, "GET", `/api/search/posts?${p}`, {
-        send,
-      }),
+      await apiRequest(
+        session,
+        api,
+        "GET",
+        `/api/search/posts?${p.toString()}`,
+        {
+          send,
+        },
+      ),
     ),
     projectFeedPost,
   );
@@ -160,9 +166,15 @@ export async function searchPeople(
   const p = new URLSearchParams({ query: searchTerm(query), limit });
   return listOf(
     await json(
-      await apiRequest(session, api, "GET", `/api/search/users?${p}`, {
-        send,
-      }),
+      await apiRequest(
+        session,
+        api,
+        "GET",
+        `/api/search/users?${p.toString()}`,
+        {
+          send,
+        },
+      ),
     ),
     projectPerson,
   );

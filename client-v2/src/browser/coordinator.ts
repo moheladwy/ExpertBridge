@@ -65,9 +65,10 @@ export function coordinator(
     waiters = [];
     for (const go of ready) go();
   }
-  async function idle() {
+  const idle = async () => {
+    // These waiters only resolve, when the final hold ends or the owner is disposed.
     while (holds.size) await new Promise<void>((go) => waiters.push(go));
-  }
+  };
   function clear() {
     last = undefined;
     shown = undefined;
@@ -239,12 +240,12 @@ export function watchLifecycle(
       await runtime.resume(auth.currentUser);
   }
   /** Compare identity under this caller's own hold; a suspension meanwhile owns the next step. */
-  async function settled(pass: number, release: () => void) {
+  const settled = async (pass: number, release: () => void) => {
     if (!closed && pass === revision)
       await runtime.confirm(auth.currentUser, release);
     else release();
-  }
-  async function recheck(wait: boolean) {
+  };
+  const recheck = async (wait: boolean) => {
     const pass = revision;
     const release = runtime.hold();
     try {
@@ -253,7 +254,7 @@ export function watchLifecycle(
     } finally {
       await settled(pass, release);
     }
-  }
+  };
   function visible() {
     if (doc.hidden) return;
     // A suspension that could not finish while hidden completes now.
@@ -279,7 +280,7 @@ export function watchLifecycle(
    * observed as the next identity; a failure confirms the unchanged session, so the mounted tree,
    * its unsaved work and the failure notice survive.
    */
-  async function guard<T>(work: () => Promise<T>): Promise<T> {
+  const guard = async <T>(work: () => Promise<T>): Promise<T> => {
     const pass = revision;
     const release = runtime.hold();
     try {
@@ -287,7 +288,7 @@ export function watchLifecycle(
     } finally {
       await settled(pass, release);
     }
-  }
+  };
   return {
     pause,
     restore,

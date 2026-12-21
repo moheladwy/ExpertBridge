@@ -94,7 +94,9 @@ export function watchAccess(publish: (state: Access) => void) {
           }),
         mail: () => sendEmailVerification(user, actionLink("/verify-email")),
         live: () => !closed && auth.currentUser === user,
-        note: (update) => runtime.enroll(user.uid, update),
+        note: (update) => {
+          runtime.enroll(user.uid, update);
+        },
       });
       if (binding !== "ok")
         throw new AccountError(

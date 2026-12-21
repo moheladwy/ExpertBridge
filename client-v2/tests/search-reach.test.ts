@@ -107,6 +107,20 @@ test("J28: the path itself still rejects traversal, empty segments and fragments
   );
 });
 
+test("API path boundaries keep RFC 3986 segment characters without decoding twice", () => {
+  for (const [path, expected] of [
+    ["/api/", false],
+    ["/api/a/", false],
+    ["/api/a\n", false],
+    ["/api/é", false],
+    ["/api/a%5cb", false],
+    ["/api/a%252Fb", true],
+    ["/api/Az09-._~!$&'()*+,;=:@", true],
+    ["/api/%C3%A9?", true],
+  ] as const)
+    assert.equal(apiPath(path), expected, JSON.stringify(path));
+});
+
 test("J28: 2–200 characters, checked before any request", async () => {
   assert.equal(searchable(searchQuery("x")), false);
   assert.equal(searchable(searchQuery("  x  ")), false);

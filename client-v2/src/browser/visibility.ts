@@ -236,7 +236,10 @@ function start(job: Job) {
   const current = generation;
   probe(job.kind, job.id, job.api, job.send, job.controller.signal).then(
     ({ verdict, wait }) => {
-      if (current !== generation) return job.settle(null);
+      if (current !== generation) {
+        job.settle(null);
+        return;
+      }
       running--;
       if (wait) pause(wait);
       record(job.kind, job.id, { verdict, since: job.since });
@@ -247,7 +250,10 @@ function start(job: Job) {
     },
     () => {
       // Cancelled: nobody needed the answer any more.
-      if (current !== generation) return job.settle(null);
+      if (current !== generation) {
+        job.settle(null);
+        return;
+      }
       running--;
       forget(job);
       job.settle(null);
@@ -270,17 +276,20 @@ function pump() {
     emit();
   }
   while (running < parallel && queued.length) {
+    const [first] = queued;
     let next = 0;
-    for (let i = 1; i < queued.length; i++) {
-      const a = queued[i],
-        b = queued[next];
+    let best = first;
+    for (const [i, job] of queued.entries()) {
       if (
-        a.priority < b.priority ||
-        (a.priority === b.priority && a.order < b.order)
-      )
+        job.priority < best.priority ||
+        (job.priority === best.priority && job.order < best.order)
+      ) {
         next = i;
+        best = job;
+      }
     }
-    start(queued.splice(next, 1)[0]);
+    queued.splice(next, 1);
+    start(best);
   }
 }
 

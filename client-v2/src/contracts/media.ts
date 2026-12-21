@@ -84,7 +84,20 @@ export type MediaSettings = {
 };
 
 // Printable ASCII without surrounding whitespace: fetch and SigV4 both trim header values.
-const headerValue = /^[\x21-\x7e](?:[\x20-\x7e]{0,254}[\x21-\x7e])?$/;
+function headerValue(value: string) {
+  if (
+    !value.length ||
+    value.length > 256 ||
+    value.startsWith(" ") ||
+    value.endsWith(" ")
+  )
+    return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) return false;
+  }
+  return true;
+}
 // AwsSettings.MaxFileSize is a long rendered with ToString(): plain digits, no sign or padding.
 const decimal = /^[1-9]\d{0,15}$/;
 
@@ -101,7 +114,7 @@ export function mediaPolicy(
     );
   }
   const cacheControl = settings.cacheControl ?? "";
-  if (!headerValue.test(cacheControl))
+  if (!headerValue(cacheControl))
     problems.push(
       "NEXT_PUBLIC_MEDIA_CACHE_CONTROL must equal the API's AwsS3__CacheControl",
     );
@@ -192,6 +205,7 @@ export function releaseProblems(
   env: Record<string, string | undefined>,
   { fixture = false }: { fixture?: boolean } = {},
 ) {
+  const settings = new Map(Object.entries(env));
   const problems = [
     "NEXT_PUBLIC_API_URL",
     "NEXT_PUBLIC_FIREBASE_API_KEY",
@@ -199,7 +213,7 @@ export function releaseProblems(
     "NEXT_PUBLIC_FIREBASE_APP_ID",
     "NEXT_PUBLIC_FIREBASE_PROJECT_ID",
   ]
-    .filter((name) => !env[name]?.trim())
+    .filter((name) => !settings.get(name)?.trim())
     .map((name) => name + " is required");
   if (env.NEXT_PUBLIC_API_URL?.trim())
     try {
@@ -215,9 +229,8 @@ export function releaseProblems(
   if (!media.ok) problems.push(...media.problems);
   if (!fixture)
     for (const name of ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_MEDIA_ORIGIN"]) {
-      const problem = env[name]?.trim()
-        ? releaseOriginProblem(name, env[name])
-        : null;
+      const value = settings.get(name);
+      const problem = value?.trim() ? releaseOriginProblem(name, value) : null;
       if (problem && !problems.some((p) => p.startsWith(name)))
         problems.push(problem);
     }

@@ -44,9 +44,11 @@ function match(path: string, param: (segment: string) => boolean) {
     if (route.length !== segments.length) continue;
     let literals = 0;
     const fits = route.every((part, i) => {
-      if (part === id) return param(segments[i]);
+      const segment = segments.at(i);
+      if (segment === undefined) return false;
+      if (part === id) return param(segment);
       literals++;
-      return part.toLowerCase() === segments[i].toLowerCase();
+      return part.toLowerCase() === segment.toLowerCase();
     });
     if (fits && (!best || literals > best.literals)) best = { route, literals };
   }
@@ -56,8 +58,45 @@ function match(path: string, param: (segment: string) => boolean) {
     route,
     path:
       "/" +
-      route.map((part, i) => (part === id ? segments[i] : part)).join("/"),
+      segments
+        .map((segment, i) => {
+          const part = route.at(i);
+          return part === undefined || part === id ? segment : part;
+        })
+        .join("/"),
   };
+}
+
+/** Pages that only a signed-in member can see, based on the current pathname. */
+export function privateRoute(path: string) {
+  if (!path.startsWith("/")) return false;
+  const segments = path.split("/");
+  const [, page] = segments;
+  const item = segments.at(2);
+  const action = segments.at(3);
+  const extra = segments.at(4);
+  switch (page) {
+    case "profile":
+    case "offers":
+    case "notifications":
+    case "onboarding":
+      return item === undefined;
+    case "my-jobs":
+      return item === undefined || (item !== "" && action === undefined);
+    case "posts":
+      return (
+        (item === "create" && action === undefined) ||
+        (!!item && action === "edit" && extra === undefined)
+      );
+    case "job":
+      return !!item && action === "applications" && extra === undefined;
+    case "job-postings": {
+      const rest = path.slice("/job-postings/".length);
+      return rest.length > 0 && !/[\n\r\u2028\u2029]/.test(rest);
+    }
+    default:
+      return false;
+  }
 }
 
 /**

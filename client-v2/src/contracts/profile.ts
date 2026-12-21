@@ -281,10 +281,31 @@ export function validateProfile(
   if (f.bio.length > 5000) e.bio = "Use 5,000 characters or fewer.";
   else if (scriptTag.test(f.bio) || dangerous.test(f.bio))
     e.bio = "Remove script or link code.";
-  if (current)
-    for (const k of ["username", "jobTitle", "bio"] as const)
-      if (!e[k] && current[k] && !f[k].trim())
-        e[k] = `${keptWhenBlank[k]} ${quote(current[k])}`;
+  if (current) {
+    const keep = (
+      error: string | undefined,
+      saved: string,
+      value: string,
+      message: string,
+    ) =>
+      !error && saved && !value.trim() ? `${message} ${quote(saved)}` : error;
+    const username = keep(
+      e.username,
+      current.username,
+      f.username,
+      keptWhenBlank.username,
+    );
+    const jobTitle = keep(
+      e.jobTitle,
+      current.jobTitle,
+      f.jobTitle,
+      keptWhenBlank.jobTitle,
+    );
+    const bio = keep(e.bio, current.bio, f.bio, keptWhenBlank.bio);
+    if (username) e.username = username;
+    if (jobTitle) e.jobTitle = jobTitle;
+    if (bio) e.bio = bio;
+  }
   if (f.skills.some((s) => !s.trim() || s.trim().length > maxSkillLength))
     e.skills = `Keep each skill to ${maxSkillLength} characters.`;
   return e;
@@ -304,8 +325,9 @@ export function profileBody(f: ProfileForm): ProfileBody {
     lastName: f.lastName.trim(),
     skills: [],
   };
-  for (const k of ["username", "jobTitle", "bio"] as const)
-    if (f[k].trim()) body[k] = f[k].trim();
+  if (f.username.trim()) body.username = f.username.trim();
+  if (f.jobTitle.trim()) body.jobTitle = f.jobTitle.trim();
+  if (f.bio.trim()) body.bio = f.bio.trim();
   const seen = new Set<string>();
   for (const s of f.skills) {
     const name = s.trim();
@@ -331,17 +353,17 @@ const fieldLabels = {
 export function unsavedFields(sent: ProfileForm, saved: OwnProfile): string[] {
   const body = profileBody(sent);
   const out: string[] = [];
-  for (const k of [
-    "firstName",
-    "lastName",
-    "username",
-    "jobTitle",
-    "bio",
+  for (const [label, wanted, actual] of [
+    [fieldLabels.firstName, body.firstName, saved.firstName],
+    [fieldLabels.lastName, body.lastName, saved.lastName],
+    [fieldLabels.username, body.username, saved.username],
+    [fieldLabels.jobTitle, body.jobTitle, saved.jobTitle],
+    [fieldLabels.bio, body.bio, saved.bio],
   ] as const)
-    if ((body[k] ?? "") !== saved[k]) out.push(fieldLabels[k]);
+    if ((wanted ?? "") !== actual) out.push(label);
   const want = body.skills.map(skillKey).sort();
   const got = saved.skills.map(skillKey).sort();
-  if (want.length !== got.length || want.some((s, i) => s !== got[i]))
+  if (want.length !== got.length || want.some((s, i) => s !== got.at(i)))
     out.push(fieldLabels.skills);
   return out;
 }

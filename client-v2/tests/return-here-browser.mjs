@@ -149,16 +149,18 @@ export async function returnHereFlow(browser, site, origin, id) {
       // The document's own vote keeps the query and the current fragment; comment votes
       // target their comment, with the query kept.
       assert.equal(votes.filter((v) => v === here).length, 1, alias + " vote");
-      for (const v of votes.filter((v) => v !== here))
-        assert.match(
-          v,
-          new RegExp(
-            "^" +
-              self.replace(/\//g, "\\/") +
-              "\\?ref=mail#comment-[0-9a-f-]{36}$",
-          ),
-          alias + " comment vote",
+      const commentVotePrefix = self + "?ref=mail#comment-";
+      for (const v of votes.filter((v) => v !== here)) {
+        assert.ok(
+          v?.startsWith(commentVotePrefix),
+          alias + " comment vote URL",
         );
+        assert.match(
+          v.slice(commentVotePrefix.length),
+          /^[0-9a-f-]{36}$/,
+          alias + " comment vote ID",
+        );
+      }
       if (isJob) {
         assert.deepEqual(by("Sign in to apply").map(returnOf), [here], alias);
         assert.deepEqual(

@@ -15,6 +15,13 @@ type Box = OfferFolder;
 type Folder =
   { kind: "loading" } | { kind: "ok"; rows: Offer[] } | { kind: "error" };
 const boxes: Box[] = ["sent", "received"];
+function nextRead(reads: Map<Box, number>, box: Box) {
+  const next = (reads.get(box) ?? 0) + 1;
+  reads.set(box, next);
+  return next;
+}
+const folderOf = (folders: Record<Box, Folder>, box: Box) =>
+  box === "sent" ? folders.sent : folders.received;
 const changed =
   "This offer changed since the list loaded. Its latest status is shown.";
 
@@ -29,7 +36,7 @@ function Inbox({ member }: { member: Member }) {
     sent: { kind: "loading" },
     received: { kind: "loading" },
   });
-  const reads = useRef<Record<Box, number>>({ sent: 0, received: 0 });
+  const reads = useRef(new Map<Box, number>());
   const [busy, setBusy] = useState<string | null>(null);
   const acting = useRef(false);
   const [message, setMessage] = useState("");
@@ -49,9 +56,9 @@ function Inbox({ member }: { member: Member }) {
   );
   const load = useCallback(
     async (b: Box) => {
-      const mine = ++reads.current[b];
+      const mine = nextRead(reads.current, b);
       const next = await read(b);
-      if (mine === reads.current[b])
+      if (mine === reads.current.get(b))
         setFolders((all) => ({ ...all, [b]: next }));
       return next;
     },
@@ -61,9 +68,9 @@ function Inbox({ member }: { member: Member }) {
     let live = true;
     const frame = requestAnimationFrame(() => {
       for (const b of boxes) {
-        const mine = ++reads.current[b];
+        const mine = nextRead(reads.current, b);
         void read(b).then((next) => {
-          if (live && mine === reads.current[b])
+          if (live && mine === reads.current.get(b))
             setFolders((all) => ({ ...all, [b]: next }));
         });
       }
@@ -126,7 +133,7 @@ function Inbox({ member }: { member: Member }) {
       setBusy(null);
     }
   }
-  const state = folders[box];
+  const state = folderOf(folders, box);
   return (
     <div className="layout">
       <div className="stack airy">
@@ -135,7 +142,7 @@ function Inbox({ member }: { member: Member }) {
         </div>
         <nav className="tabs" aria-label="Offer folders">
           {boxes.map((b) => {
-            const f = folders[b];
+            const f = folderOf(folders, b);
             return (
               <Link
                 key={b}

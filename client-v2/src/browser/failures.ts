@@ -17,13 +17,13 @@ export class FieldFailure extends ApiFailure {
 export const verificationCopy =
   "Your account needs verification before you can delete. Contact support.";
 
-async function body(response: Response): Promise<unknown> {
+const body = async (response: Response): Promise<unknown> => {
   try {
     return await response.json();
   } catch {
     return null;
   }
-}
+};
 function fieldErrors(problem: unknown) {
   const errors =
     problem && typeof problem === "object"
@@ -77,11 +77,11 @@ export function describeFailure(error: unknown) {
  * is still being provisioned. Refresh the token and retry at most `attempts - 1` times. Writes
  * never use this: a lost reply is reconciled by reading, not by replaying.
  */
-export async function recoverRead<T>(
+export const recoverRead = async <T>(
   session: Session | null,
   load: () => Promise<T>,
   { attempts = 3, pause = 250 }: { attempts?: number; pause?: number } = {},
-): Promise<T> {
+): Promise<T> => {
   for (let attempt = 1; ; attempt++) {
     try {
       return await load();
@@ -99,4 +99,4 @@ export async function recoverRead<T>(
       session.assertCurrent();
     }
   }
-}
+};

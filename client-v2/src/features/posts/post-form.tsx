@@ -8,7 +8,12 @@ import {
   type PostErrors,
   type PostForm as Form,
 } from "@/contracts/post";
-import { editDraftOf, rebase, type EditDraft } from "@/browser/drafts";
+import {
+  editDraftOf,
+  rebase,
+  stringFormOf,
+  type EditDraft,
+} from "@/browser/drafts";
 import { isCurrent, owned } from "@/browser/session";
 import { useAttachments } from "../attachments";
 import type { KeptAttachment } from "../attachments-batch";
@@ -26,15 +31,10 @@ import {
 
 const blank: Form = { title: "", content: "" };
 const fields = ["title", "content"] as const;
-const isForm = (value: unknown): value is Form =>
-  Boolean(value) &&
-  typeof value === "object" &&
-  fields.every(
-    (field) => typeof (value as Record<string, unknown>)[field] === "string",
-  );
+const isForm = stringFormOf<Form>(fields);
 const isEdit = editDraftOf<Form>(fields);
 const same = (a: Form, b: Form) =>
-  fields.every((field) => a[field] === b[field]);
+  a.title === b.title && a.content === b.content;
 
 /** The draft name; the owner (Firebase UID) is part of every key, so accounts never share text. */
 export function draftName(postId?: string) {

@@ -235,8 +235,6 @@ export function ProofNotice({
   );
 }
 
-const nouns = { post: "Post", job: "Job" } as const;
-
 type Gate = {
   kind: Visible;
   id: string;
@@ -264,7 +262,7 @@ export function ProofGate({
   const gate = useServerProven(kind, [id], token);
   const verdict = gate.verdict(id);
   if (verdict === "visible") return <>{children}</>;
-  const noun = nouns[kind];
+  const noun = kind === "post" ? "Post" : "Job";
   return frame(
     <>
       {/* Replaces the cached document title while the body is withheld. */}

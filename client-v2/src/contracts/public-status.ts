@@ -11,11 +11,30 @@ export function unavailableKind(digest: unknown): Unavailable | null {
     : null;
 }
 
-export const unavailableCopy: Record<Unavailable, string> = {
-  limited: "Too many requests. Wait a moment and try again.",
-  offline: "This page is temporarily unavailable.",
-  invalid: "We couldn’t read this page.",
+const status = {
+  limited: {
+    title: "Too many requests",
+    body: "Too many requests. Wait a moment and try again.",
+  },
+  offline: {
+    title: "Temporarily unavailable",
+    body: "This page is temporarily unavailable.",
+  },
+  invalid: {
+    title: "Temporarily unavailable",
+    body: "We couldn’t read this page.",
+  },
 };
+export function statusCopy(kind: Unavailable) {
+  switch (kind) {
+    case "limited":
+      return status.limited;
+    case "offline":
+      return status.offline;
+    case "invalid":
+      return status.invalid;
+  }
+}
 
 /**
  * The status a public document read answers at the response boundary (#413 J23): throttled 429,
@@ -28,19 +47,6 @@ export function temporaryStatus(kind: string): 429 | 502 | 503 | null {
   if (kind === "invalid") return 502;
   return null;
 }
-
-export const statusCopy: Record<Unavailable, { title: string; body: string }> =
-  {
-    limited: { title: "Too many requests", body: unavailableCopy.limited },
-    offline: {
-      title: "Temporarily unavailable",
-      body: unavailableCopy.offline,
-    },
-    invalid: {
-      title: "Temporarily unavailable",
-      body: unavailableCopy.invalid,
-    },
-  };
 
 const httpDate =
   /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
@@ -68,7 +74,9 @@ const documentRoutes = {
 
 /** The public post, job or profile document a canonical path names, or null. */
 export function publicDocument(pathname: string) {
-  const [, segment, id, extra] = pathname.split("/");
+  const segments = pathname.split("/");
+  const [, segment, id] = segments;
+  const extra = segments.at(3);
   const kind = Object.hasOwn(documentRoutes, segment)
     ? documentRoutes[segment as keyof typeof documentRoutes]
     : null;

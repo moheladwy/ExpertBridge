@@ -2,7 +2,7 @@
 import { usePathname } from "next/navigation";
 import { Icon } from "@/design-system/identity";
 import { Site } from "@/features/site";
-import { unavailableCopy, unavailableKind } from "@/contracts/public-status";
+import { statusCopy, unavailableKind } from "@/contracts/public-status";
 
 /**
  * Route error view for public documents. The server already answered with a non-2xx status and
@@ -22,7 +22,7 @@ export function PublicUnavailable({
       <section className="stack card" aria-labelledby="unavailable">
         <Icon name="circle-alert" />
         <h1 id="unavailable">{noun} unavailable</h1>
-        <p>{unavailableCopy[kind]}</p>
+        <p>{statusCopy(kind).body}</p>
         <div className="actions">
           {/* A full document request re-runs the server visibility check. */}
           <a className="action" href={path}>

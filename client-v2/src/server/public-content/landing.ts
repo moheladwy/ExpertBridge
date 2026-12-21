@@ -27,13 +27,15 @@ export type Proven<T> = { token: string; rows: T[] };
  */
 async function visibleJobs(jobs: OpenJob[]) {
   const checks = await Promise.all(
-    jobs.map((job) =>
-      readResource({ kind: "job-comments", id: job.id }, (data) =>
-        projectComments(job.id, data, "jobPostingId"),
-      ),
-    ),
+    jobs.map(async (job) => {
+      const result = await readResource(
+        { kind: "job-comments", id: job.id },
+        (data) => projectComments(job.id, data, "jobPostingId"),
+      );
+      return result.kind === "ok" ? [job] : [];
+    }),
   );
-  return jobs.filter((_, i) => checks[i].kind === "ok");
+  return checks.flat();
 }
 
 // No result outlives its reads, so a revoked post or job leaves the showcase on the next render
@@ -58,7 +60,9 @@ function shared<T>(
 const readJobs = () =>
   shared(
     () => jobsFlight,
-    (p) => (jobsFlight = p),
+    (p) => {
+      jobsFlight = p;
+    },
     () =>
       feed("job-feed", projectJobs).then((jobs) =>
         jobs ? visibleJobs(jobs) : [],
@@ -67,7 +71,9 @@ const readJobs = () =>
 const readPost = () =>
   shared(
     () => postFlight,
-    (p) => (postFlight = p),
+    (p) => {
+      postFlight = p;
+    },
     () => feed("post-feed", projectFeatured),
   );
 

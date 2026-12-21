@@ -115,22 +115,17 @@ function SkillsEditor({
   );
 }
 
-const profileFields = [
-  "firstName",
-  "lastName",
-  "username",
-  "jobTitle",
-  "bio",
-  "skills",
-] as const;
 const isProfileForm = (value: unknown): value is ProfileForm => {
   if (!value || typeof value !== "object") return false;
-  const v = value as Record<string, unknown>;
-  return profileFields.every((field) =>
-    field === "skills"
-      ? Array.isArray(v.skills) &&
-        v.skills.every((s: unknown) => typeof s === "string")
-      : typeof v[field] === "string",
+  const v = value as Partial<ProfileForm>;
+  return (
+    typeof v.firstName === "string" &&
+    typeof v.lastName === "string" &&
+    typeof v.username === "string" &&
+    typeof v.jobTitle === "string" &&
+    typeof v.bio === "string" &&
+    Array.isArray(v.skills) &&
+    v.skills.every((s: unknown) => typeof s === "string")
   );
 };
 /** An unsent profile edit and the saved values it started from. */
@@ -140,17 +135,33 @@ const isProfileDraft = (value: unknown): value is ProfileDraft =>
   typeof value === "object" &&
   isProfileForm((value as ProfileDraft).base) &&
   isProfileForm((value as ProfileDraft).form);
-const sameField = (a: ProfileForm, b: ProfileForm, k: keyof ProfileForm) =>
-  JSON.stringify(a[k]) === JSON.stringify(b[k]);
+const sameSkills = (a: string[], b: string[]) =>
+  JSON.stringify(a) === JSON.stringify(b);
 const sameForm = (a: ProfileForm, b: ProfileForm) =>
-  profileFields.every((k) => sameField(a, b, k));
+  a.firstName === b.firstName &&
+  a.lastName === b.lastName &&
+  a.username === b.username &&
+  a.jobTitle === b.jobTitle &&
+  a.bio === b.bio &&
+  sameSkills(a.skills, b.skills);
 /** Only the fields the owner changed come back over the current saved values. */
-function restoreDraft(draft: ProfileDraft, current: ProfileForm) {
-  const form = { ...current };
-  for (const k of profileFields)
-    if (!sameField(draft.form, draft.base, k))
-      Object.assign(form, { [k]: draft.form[k] });
-  return form;
+function restoreDraft(
+  { base, form }: ProfileDraft,
+  current: ProfileForm,
+): ProfileForm {
+  return {
+    ...current,
+    firstName:
+      form.firstName !== base.firstName ? form.firstName : current.firstName,
+    lastName:
+      form.lastName !== base.lastName ? form.lastName : current.lastName,
+    username:
+      form.username !== base.username ? form.username : current.username,
+    jobTitle:
+      form.jobTitle !== base.jobTitle ? form.jobTitle : current.jobTitle,
+    bio: form.bio !== base.bio ? form.bio : current.bio,
+    skills: sameSkills(form.skills, base.skills) ? current.skills : form.skills,
+  };
 }
 const profileDraft = "profile-edit";
 

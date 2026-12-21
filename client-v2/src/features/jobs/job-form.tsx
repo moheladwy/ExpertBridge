@@ -10,7 +10,12 @@ import {
   type JobPosting,
 } from "@/contracts/job";
 import { amountHint, moneyBounds } from "@/contracts/money";
-import { editDraftOf, rebase, type EditDraft } from "@/browser/drafts";
+import {
+  editDraftOf,
+  rebase,
+  stringFormOf,
+  type EditDraft,
+} from "@/browser/drafts";
 import { isCurrent, owned, type Session } from "@/browser/session";
 import { MemberGate, type Member } from "../member-gate";
 import { useEntityStore } from "../entities";
@@ -28,15 +33,13 @@ import {
 
 const empty: Form = { title: "", budget: "", area: "", content: "" };
 const fields = ["title", "budget", "area", "content"] as const;
-const isForm = (value: unknown): value is Form =>
-  Boolean(value) &&
-  typeof value === "object" &&
-  fields.every(
-    (field) => typeof (value as Record<string, unknown>)[field] === "string",
-  );
+const isForm = stringFormOf<Form>(fields);
 const isEdit = editDraftOf<Form>(fields);
 const same = (a: Form, b: Form) =>
-  fields.every((field) => a[field] === b[field]);
+  a.title === b.title &&
+  a.budget === b.budget &&
+  a.area === b.area &&
+  a.content === b.content;
 /**
  * Versioned draft names (see `@/browser/drafts`). Unversioned `eb.draft.job-*` values from
  * earlier previews are never read: one could hold a location shortened to 120 characters and
@@ -45,12 +48,12 @@ const same = (a: Form, b: Form) =>
 export function draftName(id?: string) {
   return id ? "job-edit:" + id : "job-new";
 }
-const fieldNames: Record<keyof Form, string> = {
-  title: "title",
-  budget: "budget",
-  area: "location",
-  content: "description",
-};
+const fieldNames = new Map<keyof Form, string>([
+  ["title", "title"],
+  ["budget", "budget"],
+  ["area", "location"],
+  ["content", "description"],
+]);
 
 function Editor({
   member,
@@ -83,7 +86,7 @@ function Editor({
     return {
       form,
       note: conflicts.length
-        ? `We restored your unsaved draft. The saved ${conflicts.map((f) => fieldNames[f]).join(" and ")} changed since; check before saving.`
+        ? `We restored your unsaved draft. The saved ${conflicts.map((f) => fieldNames.get(f)).join(" and ")} changed since; check before saving.`
         : "We restored your unsaved draft.",
     };
   });
