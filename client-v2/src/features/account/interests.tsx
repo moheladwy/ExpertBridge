@@ -1,17 +1,18 @@
 "use client";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
+import { maxInterests, minInterests } from "@/contracts/account-form";
 import {
-  interestName,
-  maxInterests,
-  minInterests,
-} from "@/contracts/account-form";
+  canonicalInterest,
+  matchInterests,
+  type Interest,
+} from "@/contracts/interests";
 import { useAccess, useAttempt } from "../access";
 import { useAccountRedirect } from "./redirect";
 import { AccountProblem } from "./status";
 
 // Shown when suggestions cannot load; the onboarding API also accepts custom interests.
-const starter = [
+const starter: Interest[] = [
   "woodworking",
   "furniture",
   "interiors",
@@ -26,7 +27,9 @@ const starter = [
   "photography",
   "plastering",
   "gardening",
-];
+].map((name) => ({ name, arabic: "" }));
+// Topics shown before the person types or asks for the whole catalog.
+const firstShown = 40;
 const title = (name: string) =>
   name.replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase());
 
@@ -34,9 +37,10 @@ export function InterestsPanel() {
   const access = useAccess();
   const { redirecting } = useAccountRedirect(access, "onboarding");
   const { attempt, pending, message, tone, say } = useAttempt();
-  const [options, setOptions] = useState<string[]>(starter);
+  const [options, setOptions] = useState<Interest[]>(starter);
   const [chosen, setChosen] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const inputId = useId();
   const session = access.kind === "onboarding" ? access.session : null;
   const origin = access.kind === "onboarding" ? access.origin : "";
@@ -45,8 +49,8 @@ export function InterestsPanel() {
     let live = true;
     import("@/browser/onboarding")
       .then(({ loadInterests }) => loadInterests(session, origin))
-      .then((names) => {
-        if (live && names.length) setOptions(names.slice(0, 40));
+      .then((catalog) => {
+        if (live && catalog.length) setOptions(catalog);
       })
       .catch(() => undefined);
     return () => {
@@ -72,26 +76,40 @@ export function InterestsPanel() {
       say(`You can choose up to ${maxInterests} topics.`);
     else setChosen([...chosen, name]);
   };
-  const visible = [...options, ...chosen.filter((c) => !options.includes(c))];
+  // Typing filters the whole catalog in English or Arabic; otherwise show the first topics.
+  const typed = draft.trim();
+  const matches = typed
+    ? matchInterests(options, typed)
+    : showAll
+      ? options
+      : options.slice(0, firstShown);
+  const custom = chosen
+    .filter((c) => !options.some((o) => o.name === c))
+    .map((name) => ({ name, arabic: "" }));
+  const visible = [
+    ...matches,
+    ...custom.filter((c) => !matches.some((m) => m.name === c.name)),
+  ];
   return (
     <div className="stack airy">
       <span className="mono upper ink">Your community</span>
       <h1>What do you work on?</h1>
       <p>
-        Pick at least five topics to personalize your feed. You can also add
-        your own.
+        Pick at least five topics to personalize your feed. Type in English or
+        Arabic to find a topic, or add your own.
       </p>
       <form
         className="search"
         onSubmit={(event) => {
           event.preventDefault();
-          const name = interestName(draft);
+          const name = canonicalInterest(options, draft);
           if (!name) {
             say("Type a topic to add.");
             return;
           }
           setDraft("");
-          if (!chosen.includes(name)) toggle(name);
+          if (chosen.includes(name)) say(`${title(name)} is already selected.`);
+          else toggle(name);
         }}
       >
         <label htmlFor={inputId} className="eb-visually-hidden">
@@ -101,7 +119,9 @@ export function InterestsPanel() {
           id={inputId}
           value={draft}
           maxLength={64}
+          dir="auto"
           placeholder="Add an interest"
+          aria-describedby={inputId + "-count"}
           onChange={(e) => {
             setDraft(e.target.value);
           }}
@@ -110,8 +130,13 @@ export function InterestsPanel() {
           Add
         </button>
       </form>
+      <p id={inputId + "-count"} className="small muted" aria-live="polite">
+        {typed
+          ? `${matches.length} matching ${matches.length === 1 ? "topic" : "topics"}`
+          : `${options.length} topics`}
+      </p>
       <ul className="chips eb-chiplist" aria-label="Topics">
-        {visible.map((name) => {
+        {visible.map(({ name, arabic }) => {
           const on = chosen.includes(name);
           return (
             <li key={name}>
@@ -125,11 +150,27 @@ export function InterestsPanel() {
               >
                 {on && <Icon name="check" />}
                 {title(name)}
+                {arabic && (
+                  <span lang="ar" dir="rtl">
+                    {" · " + arabic}
+                  </span>
+                )}
               </button>
             </li>
           );
         })}
       </ul>
+      {!typed && !showAll && options.length > firstShown && (
+        <button
+          type="button"
+          className="btn outline"
+          onClick={() => {
+            setShowAll(true);
+          }}
+        >
+          Show all {options.length} topics
+        </button>
+      )}
       <div className="between divide">
         <b aria-live="polite">{chosen.length} selected</b>
         <button
@@ -149,6 +190,8 @@ export function InterestsPanel() {
                 access.session,
                 access.origin,
                 chosen,
+                undefined,
+                options,
               );
               if (result === "invalid")
                 throw Object.assign(Error(), { code: "onboarding/invalid" });

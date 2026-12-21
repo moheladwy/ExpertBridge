@@ -1,6 +1,7 @@
 import type { Principal, Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
 import { providerNames } from "../contracts/account-form";
+import { providerPhoto } from "./provider-photo";
 export type Account =
   | { kind: "ready" | "onboarding"; profileId: string }
   | { kind: "verify" | "conflict" | "unavailable" | "denied" | "reauth" };
@@ -238,7 +239,11 @@ export async function reconcile(
         redirect: "error",
         referrerPolicy: "no-referrer",
         signal: AbortSignal.any([session.signal, AbortSignal.timeout(10000)]),
-        body: JSON.stringify({ email, providerId: uid }),
+        body: JSON.stringify({
+          email,
+          providerId: uid,
+          ...providerPhoto(session),
+        }),
       }),
     );
     // Only a 2xx is success. Outages, throttling and an expired token are uncertain and left to

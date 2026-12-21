@@ -5,6 +5,9 @@ import { Site } from "@/features/site";
 import { OakPlate } from "@/features/art";
 import { FeatureTrio } from "@/features/feature-trio";
 
+// The approved support channel from the legacy About page (AboutUsePage).
+const supportEmail = "support@expertbridge.com";
+
 export const metadata: Metadata = {
   title: "About | ExpertBridge",
   description:
@@ -48,6 +51,21 @@ export default function AboutUs() {
           <Link className="action eb-center" href="/privacy-policy">
             Read the privacy policy
           </Link>
+        </section>
+        <section className="stack card" aria-labelledby="contact">
+          <h2 id="contact">Contact support</h2>
+          <p>
+            Questions about your account, a project or anything on ExpertBridge?
+            Email the support team and we will get back to you.
+          </p>
+          <a
+            className="action eb-center"
+            href={"mailto:" + supportEmail}
+            aria-label={"Email support at " + supportEmail}
+          >
+            <Icon name="mail" />
+            {supportEmail}
+          </a>
         </section>
       </div>
     </Site>

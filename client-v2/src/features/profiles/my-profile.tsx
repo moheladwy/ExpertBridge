@@ -1,7 +1,11 @@
 "use client";
 import { asyncEvent } from "@/features/async-event";
 import { useCallback, useEffect, useId, useState } from "react";
+import { Icon } from "@/design-system/identity";
 import {
+  addSkill,
+  toProfileForm,
+  unsavedFields,
   validateProfile,
   type OwnProfile,
   type ProfileErrors,
@@ -12,15 +16,87 @@ import { FormField } from "../account/field";
 import { ProfileHeader, Reputation } from "./profile-card";
 import { ProfileHistory } from "./history";
 
-const toForm = (p: OwnProfile): ProfileForm => ({
-  firstName: p.firstName,
-  lastName: p.lastName,
-  username: p.username,
-  jobTitle: p.jobTitle,
-  phoneNumber: p.phoneNumber,
-  bio: p.bio,
-  skills: p.skills.join(", "),
-});
+/** Skills are a list of whole names; commas inside a name are kept. */
+function SkillsEditor({
+  skills,
+  error,
+  onChange,
+}: {
+  skills: string[];
+  error?: string;
+  onChange: (skills: string[]) => void;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState("");
+  const add = () => {
+    const next = addSkill(skills, draft);
+    if ("error" in next) {
+      setProblem(next.error);
+      return;
+    }
+    setProblem("");
+    setDraft("");
+    onChange(next.skills);
+  };
+  const message = problem || error;
+  return (
+    <fieldset className="field eb-skill-editor">
+      <legend>Skills</legend>
+      {skills.length ? (
+        <ul className="chips eb-chiplist" aria-label="Your skills">
+          {skills.map((s) => (
+            <li className="chip" key={s}>
+              <bdi>{s}</bdi>
+              <button
+                type="button"
+                className="tool"
+                aria-label={"Remove skill: " + s}
+                onClick={() => {
+                  onChange(skills.filter((x) => x !== s));
+                }}
+              >
+                <Icon name="x" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No skills listed yet.</p>
+      )}
+      <div className="eb-skill-add">
+        <label htmlFor={id} className="eb-visually-hidden">
+          Add a skill
+        </label>
+        <input
+          id={id}
+          value={draft}
+          dir="auto"
+          aria-invalid={message ? true : undefined}
+          aria-describedby={message ? id + "-error" : undefined}
+          onChange={(e) => {
+            setDraft(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="btn outline" onClick={add}>
+          <Icon name="plus" />
+          Add skill
+        </button>
+      </div>
+      {message && (
+        <span className="field-error" id={id + "-error"}>
+          {message}
+        </span>
+      )}
+    </fieldset>
+  );
+}
 
 function Editor({
   member,
@@ -29,46 +105,58 @@ function Editor({
 }: {
   member: Member;
   profile: OwnProfile;
-  done: (p: OwnProfile | null) => void;
+  done: (p: OwnProfile | null, unsaved?: string[]) => void;
 }) {
-  const [form, setForm] = useState<ProfileForm>(() => toForm(profile));
+  const [form, setForm] = useState<ProfileForm>(() => toProfileForm(profile));
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const bioId = useId();
-  const set = (k: keyof ProfileForm) => (e: { target: { value: string } }) => {
-    setForm({ ...form, [k]: e.target.value });
-  };
+  const set =
+    (k: Exclude<keyof ProfileForm, "skills">) =>
+    (e: { target: { value: string } }) => {
+      setForm({ ...form, [k]: e.target.value });
+    };
   return (
     <form
       className="stack card"
       noValidate
       aria-label="Edit profile"
+      aria-busy={busy || undefined}
       onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
-        const next = validateProfile(form);
+        // The form locks before the username lookup: one lookup and one write at a time.
+        if (busy) return;
+        const next = validateProfile(form, profile);
         setMessage("");
-        if (
-          !next.username &&
-          form.username.trim() &&
-          form.username.trim() !== profile.username
-        ) {
-          const p = await import("@/browser/profiles");
-          const free = await p
-            .usernameAvailable(
-              member.session,
-              member.origin,
-              form.username.trim(),
-            )
-            .catch(() => true);
-          if (!free) next.username = "That username is taken.";
-        }
         setErrors(next);
         if (Object.keys(next).length) return;
         setBusy(true);
+        const sent = form;
         try {
           const p = await import("@/browser/profiles");
-          done(await p.updateProfile(member.session, member.origin, form));
+          const username = sent.username.trim();
+          if (username && username !== profile.username) {
+            const free = await p
+              .usernameAvailable(member.session, member.origin, username)
+              .catch(() => null);
+            if (free === null) {
+              setMessage(
+                "We couldn’t check whether that username is free. Try again.",
+              );
+              return;
+            }
+            if (!free) {
+              setErrors({ username: "That username is taken." });
+              return;
+            }
+          }
+          const saved = await p.updateProfile(
+            member.session,
+            member.origin,
+            sent,
+          );
+          done(saved, unsavedFields(sent, saved));
         } catch (error) {
           const { failureCopy, ApiFailure } = await import("@/browser/api");
           setMessage(
@@ -76,6 +164,7 @@ function Editor({
               ? failureCopy[error.kind]
               : failureCopy.unavailable,
           );
+        } finally {
           setBusy(false);
         }
       })}
@@ -112,15 +201,6 @@ function Editor({
           onChange={set("jobTitle")}
         />
       </div>
-      <FormField
-        label="Phone number"
-        type="tel"
-        autoComplete="tel"
-        hint="Only you can see this."
-        value={form.phoneNumber}
-        error={errors.phoneNumber}
-        onChange={set("phoneNumber")}
-      />
       <div className="field">
         <label htmlFor={bioId}>Bio</label>
         <textarea
@@ -129,21 +209,27 @@ function Editor({
           dir="auto"
           value={form.bio}
           aria-invalid={errors.bio ? true : undefined}
+          aria-describedby={errors.bio ? bioId + "-error" : undefined}
           onChange={set("bio")}
         />
-        {errors.bio && <span className="field-error">{errors.bio}</span>}
+        {errors.bio && (
+          <span className="field-error" id={bioId + "-error"}>
+            {errors.bio}
+          </span>
+        )}
       </div>
-      <FormField
-        label="Skills"
-        hint="Separate skills with commas."
-        value={form.skills}
+      <SkillsEditor
+        skills={form.skills}
         error={errors.skills}
-        onChange={set("skills")}
+        onChange={(skills) => {
+          setForm({ ...form, skills });
+        }}
       />
       <div className="between divide">
         <button
           type="button"
           className="tool"
+          disabled={busy}
           onClick={() => {
             done(null);
           }}
@@ -170,7 +256,7 @@ function Mine({ member }: { member: Member }) {
   const [profile, setProfile] = useState<OwnProfile | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string[] | null>(null);
   const load = useCallback(async () => {
     try {
       const p = await import("@/browser/profiles");
@@ -210,7 +296,7 @@ function Mine({ member }: { member: Member }) {
                 className="btn outline"
                 onClick={() => {
                   setEditing(true);
-                  setSaved(false);
+                  setSaved(null);
                 }}
               >
                 Edit profile
@@ -218,19 +304,25 @@ function Mine({ member }: { member: Member }) {
             )
           }
         />
-        {saved && (
-          <p className="note" role="status">
-            Profile saved.
-          </p>
-        )}
+        {saved &&
+          (saved.length ? (
+            <p className="alert" role="alert">
+              Saved, but these changes didn’t apply: {saved.join(", ")}. The
+              profile shows what is stored.
+            </p>
+          ) : (
+            <p className="note" role="status">
+              Profile saved.
+            </p>
+          ))}
         {editing ? (
           <Editor
             member={member}
             profile={profile}
-            done={(p) => {
+            done={(p, unsaved) => {
               if (p) {
                 setProfile(p);
-                setSaved(true);
+                setSaved(unsaved ?? []);
               }
               setEditing(false);
             }}

@@ -2,8 +2,8 @@ import { entityId } from "./entity";
 import { isAsciiDecimal } from "./decimal";
 
 /**
- * Public profile projection. The API also returns email and phone number on public reads;
- * they never leave this module except on the owner's own editable profile.
+ * Public profile projection. The API also returns email and phone number, even on anonymous
+ * reads (#468); they never leave this module, including on the owner's own profile.
  */
 export type PublicProfile = {
   id: string;
@@ -14,20 +14,29 @@ export type PublicProfile = {
   username: string;
   jobTitle: string;
   bio: string;
+  /** Approved provider or platform photo, or null for the initials fallback. */
+  photo: string | null;
+  /** Full skill names in API order; never truncated or re-split. */
   skills: string[];
   questions: number;
   answers: number;
+  /** Votes on questions only, as the legacy profile counted them. */
   upvotes: number;
   downvotes: number;
+  /** Net votes on answers, kept separate from the question totals. */
+  answerScore: number;
   rating: number;
   ratingCount: number;
   reputation: number;
 };
-export type OwnProfile = PublicProfile & { phoneNumber: string };
+/** The owner's editable profile. Contact fields are deliberately absent (#468). */
+export type OwnProfile = PublicProfile;
 export type PersonResult = {
   id: string;
   name: string;
   initials: string;
+  username: string;
+  photo: string | null;
   jobTitle: string;
   bio: string;
 };
@@ -38,6 +47,8 @@ export type HistoryComment = {
   jobPostingId: string | null;
   postTitle: string;
   createdAt: string | null;
+  /** Net votes on this answer. */
+  score: number;
 };
 export type Paged<T> = { rows: T[]; page: number; totalPages: number };
 
@@ -66,6 +77,41 @@ function names(r: Record<string, unknown>) {
   return { firstName, lastName, name, initials };
 }
 
+// Provider photos (Google) and the platform bucket the worker copies them into.
+const photoHosts = [/\.googleusercontent\.com$/i, /\.s3\.amazonaws\.com$/i];
+/** An https photo URL on an approved host, or null. */
+export function profilePhoto(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 2048) return null;
+  try {
+    const url = new URL(v.trim());
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !photoHosts.some((host) => host.test(url.hostname))
+    )
+      return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** The API stores skill names up to 256 characters. */
+export const maxSkillLength = 256;
+/** Skill names exactly as stored (trimmed), in order, without truncation or a count cap. */
+function skillNames(v: unknown) {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const s of v) {
+    const name = typeof s === "string" ? s.trim() : "";
+    if (name && name.length <= maxSkillLength && !out.includes(name))
+      out.push(name);
+  }
+  return out;
+}
+
 export function projectProfile(v: unknown): PublicProfile {
   const p = record(v);
   const id = String(p.id ?? "");
@@ -76,14 +122,13 @@ export function projectProfile(v: unknown): PublicProfile {
     username: optional(p.username, 256),
     jobTitle: optional(p.jobTitle, 256),
     bio: optional(p.bio, 5000),
-    skills: (Array.isArray(p.skills) ? p.skills : [])
-      .map((s) => optional(s, 60))
-      .filter(Boolean)
-      .slice(0, 50),
+    photo: profilePhoto(p.profilePictureUrl),
+    skills: skillNames(p.skills),
     questions: int(p.postCount),
     answers: int(p.commentCount),
-    upvotes: int(p.postsUpvotes) + int(p.commentsUpvotes),
-    downvotes: int(p.postsDownvotes) + int(p.commentsDownvotes),
+    upvotes: int(p.postsUpvotes),
+    downvotes: int(p.postsDownvotes),
+    answerScore: int(p.commentsUpvotes) - int(p.commentsDownvotes),
     rating: Math.min(5, num(p.rating)),
     ratingCount: int(p.ratingCount),
     reputation:
@@ -92,12 +137,8 @@ export function projectProfile(v: unknown): PublicProfile {
         : 0,
   };
 }
-export function projectOwnProfile(v: unknown): OwnProfile {
-  return {
-    ...projectProfile(v),
-    phoneNumber: optional(record(v).phoneNumber, 20),
-  };
-}
+/** Same projection as public reads: the owner's contact fields are not kept either. */
+export const projectOwnProfile: (v: unknown) => OwnProfile = projectProfile;
 export function projectPerson(v: unknown): PersonResult {
   const p = record(v);
   const id = String(p.id ?? "");
@@ -107,6 +148,8 @@ export function projectPerson(v: unknown): PersonResult {
     id,
     name: n.name,
     initials: n.initials,
+    username: optional(p.username, 256),
+    photo: profilePhoto(p.profilePictureUrl),
     jobTitle: optional(p.jobTitle, 256),
     bio: optional(p.bio, 400),
   };
@@ -127,6 +170,7 @@ export function projectHistoryComment(v: unknown): HistoryComment {
       typeof c.createdAt === "string" && !Number.isNaN(Date.parse(c.createdAt))
         ? c.createdAt
         : null,
+    score: int(c.upvotes) - int(c.downvotes),
   };
 }
 export function projectPaged<T>(
@@ -148,33 +192,74 @@ export function projectPaged<T>(
   const total = int(p.totalItems);
   return { rows, page, totalPages: Math.max(1, Math.ceil(total / size)) };
 }
+/** Add a history page: page 1 replaces; later pages append only unseen rows, in order. */
+export function mergePage<T extends { id: string }>(
+  prev: readonly T[],
+  page: number,
+  rows: readonly T[],
+): T[] {
+  const out = page === 1 ? [] : [...prev];
+  const seen = new Set(out.map((r) => r.id));
+  for (const r of rows)
+    if (!seen.has(r.id)) {
+      seen.add(r.id);
+      out.push(r);
+    }
+  return out;
+}
 
 // Profile form mirrors UpdateProfileRequestValidator.
 const namePattern = /^[a-zA-Z\s'-]+$/;
 // Any script tag opening or closing (stricter than the API, which only rejects complete pairs).
 const scriptTag = /<\/?\s*script\b/i;
 const dangerous = /(javascript:|data:text\/html|on\w+\s*=)/i;
+/** Editable fields. There is no contact field: phone numbers are not collected. */
 export type ProfileForm = {
   firstName: string;
   lastName: string;
   username: string;
   jobTitle: string;
-  phoneNumber: string;
   bio: string;
-  skills: string;
+  /** Structured list; never joined into or split from a delimited string. */
+  skills: string[];
 };
 export type ProfileErrors = Partial<Record<keyof ProfileForm, string>>;
-export function skillList(s: string) {
-  return [
-    ...new Set(
-      s
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-    ),
-  ];
+export function toProfileForm(p: OwnProfile): ProfileForm {
+  return {
+    firstName: p.firstName,
+    lastName: p.lastName,
+    username: p.username,
+    jobTitle: p.jobTitle,
+    bio: p.bio,
+    skills: [...p.skills],
+  };
 }
-export function validateProfile(f: ProfileForm): ProfileErrors {
+/** The API trims and lowercases skills before comparing them. */
+const skillKey = (s: string) => s.trim().toLowerCase();
+/** Add one skill exactly as typed, commas included. */
+export function addSkill(
+  skills: readonly string[],
+  raw: string,
+): { skills: string[] } | { error: string } {
+  const name = raw.trim();
+  if (!name) return { error: "Type a skill to add." };
+  if (name.length > maxSkillLength)
+    return { error: `Keep each skill to ${maxSkillLength} characters.` };
+  if (skills.some((s) => skillKey(s) === skillKey(name)))
+    return { error: "That skill is already listed." };
+  return { skills: [...skills, name] };
+}
+// The API ignores blank values for these fields instead of clearing them.
+const keptWhenBlank = {
+  username: "Your username can’t be removed. Enter a new one or keep",
+  jobTitle: "Your job title can’t be removed. Enter a new one or keep",
+  bio: "Your bio can’t be removed. Write new text or keep",
+} as const;
+const quote = (s: string) => `“${s.length > 40 ? s.slice(0, 40) + "…" : s}”.`;
+export function validateProfile(
+  f: ProfileForm,
+  current?: Pick<OwnProfile, "username" | "jobTitle" | "bio">,
+): ProfileErrors {
   const e: ProfileErrors = {};
   const nameError = (value: string) => {
     const name = value.trim();
@@ -193,39 +278,96 @@ export function validateProfile(f: ProfileForm): ProfileErrors {
     e.jobTitle = "Use 256 characters or fewer.";
   else if (scriptTag.test(f.jobTitle) || dangerous.test(f.jobTitle))
     e.jobTitle = "Remove script or link code.";
-  const ph = f.phoneNumber.trim();
-  if (ph && !/^\+?[0-9]\d{9,17}$/.test(ph))
-    e.phoneNumber = "Enter 10–18 digits, optionally starting with +.";
   if (f.bio.length > 5000) e.bio = "Use 5,000 characters or fewer.";
   else if (scriptTag.test(f.bio) || dangerous.test(f.bio))
     e.bio = "Remove script or link code.";
-  const skills = skillList(f.skills);
-  if (skills.some((s) => s.length > 60))
-    e.skills = "Keep each skill under 60 characters.";
-  else if (skills.length > 30) e.skills = "List up to 30 skills.";
+  if (current)
+    for (const k of ["username", "jobTitle", "bio"] as const)
+      if (!e[k] && current[k] && !f[k].trim())
+        e[k] = `${keptWhenBlank[k]} ${quote(current[k])}`;
+  if (f.skills.some((s) => !s.trim() || s.trim().length > maxSkillLength))
+    e.skills = `Keep each skill to ${maxSkillLength} characters.`;
   return e;
 }
-export function profileBody(f: ProfileForm) {
-  const opt = (s: string) => (s.trim() ? s.trim() : null);
-  return {
+export type ProfileBody = {
+  firstName: string;
+  lastName: string;
+  username?: string;
+  jobTitle?: string;
+  bio?: string;
+  skills: string[];
+};
+/** PUT /api/profiles body. Blank optional fields are omitted; phoneNumber is never sent. */
+export function profileBody(f: ProfileForm): ProfileBody {
+  const body: ProfileBody = {
     firstName: f.firstName.trim(),
     lastName: f.lastName.trim(),
-    username: opt(f.username),
-    jobTitle: opt(f.jobTitle),
-    phoneNumber: opt(f.phoneNumber),
-    bio: opt(f.bio),
-    skills: skillList(f.skills),
+    skills: [],
   };
+  for (const k of ["username", "jobTitle", "bio"] as const)
+    if (f[k].trim()) body[k] = f[k].trim();
+  const seen = new Set<string>();
+  for (const s of f.skills) {
+    const name = s.trim();
+    if (name && !seen.has(skillKey(name))) {
+      seen.add(skillKey(name));
+      body.skills.push(name);
+    }
+  }
+  return body;
+}
+const fieldLabels = {
+  firstName: "first name",
+  lastName: "last name",
+  username: "username",
+  jobTitle: "job title",
+  bio: "bio",
+  skills: "skills",
+} as const;
+/**
+ * Fields whose saved value (the PUT readback) differs from what was sent, so success is never
+ * reported for a change the API ignored. Skills compare as the API stores them.
+ */
+export function unsavedFields(sent: ProfileForm, saved: OwnProfile): string[] {
+  const body = profileBody(sent);
+  const out: string[] = [];
+  for (const k of [
+    "firstName",
+    "lastName",
+    "username",
+    "jobTitle",
+    "bio",
+  ] as const)
+    if ((body[k] ?? "") !== saved[k]) out.push(fieldLabels[k]);
+  const want = body.skills.map(skillKey).sort();
+  const got = saved.skills.map(skillKey).sort();
+  if (want.length !== got.length || want.some((s, i) => s !== got[i]))
+    out.push(fieldLabels.skills);
+  return out;
 }
 
+/** The search API accepts 2–200 characters and returns at most `limit` (≤ 100) matches. */
+export const searchMin = 2;
+export const searchMax = 200;
+export const searchLimit = 100;
 /** Search query parameters: normalized, bounded and safe to round-trip through the URL. */
 export function searchQuery(v: string | null | undefined) {
-  return (v ?? "")
+  let q = (v ?? "")
     .normalize("NFC")
     .replace(/\p{Cc}/gu, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200);
+    .trim();
+  if (q.length > searchMax) {
+    // Never split a surrogate pair at the boundary.
+    q = q.slice(0, searchMax);
+    if (/[\uD800-\uDBFF]$/.test(q)) q = q.slice(0, -1);
+    q = q.trimEnd();
+  }
+  return q;
+}
+/** True when a normalized query satisfies the API's length rule. */
+export function searchable(q: string) {
+  return q.length >= searchMin && q.length <= searchMax;
 }
 export type JobFilters = {
   query: string;

@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "@/design-system/identity";
 import type { PublicProfile } from "@/contracts/profile";
+import { Avatar } from "./avatar";
 
 /** Shared C13/C14 header, stats and reputation; safe to render on the server. */
 export function ProfileHeader({
@@ -14,9 +15,12 @@ export function ProfileHeader({
   return (
     <section className="stack card" aria-labelledby="profile-name">
       <div className="between">
-        <span className="avatar eb-avatar-lg" aria-hidden="true">
-          {profile.initials || "?"}
-        </span>
+        <Avatar
+          className="avatar eb-avatar-lg"
+          photo={profile.photo}
+          initials={profile.initials}
+          size={72}
+        />
         {action}
       </div>
       <div className="stack snug">
@@ -33,12 +37,13 @@ export function ProfileHeader({
           {profile.bio}
         </p>
       )}
-      <dl className="eb-stats">
+      <dl className="eb-stats eb-stats-5">
         {[
           [profile.questions, "Questions"],
           [profile.answers, "Answers"],
-          [profile.upvotes, "Upvotes"],
-          [profile.downvotes, "Downvotes"],
+          [profile.upvotes, "Question upvotes"],
+          [profile.downvotes, "Question downvotes"],
+          [profile.answerScore, "Answer score"],
         ].map(([n, label]) => (
           <div key={label}>
             <dt>{label}</dt>
