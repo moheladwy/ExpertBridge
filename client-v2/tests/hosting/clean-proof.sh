@@ -32,5 +32,8 @@ docker build --iidfile "$work/next.iid" -t eb413-local:proof \
   --build-arg NEXT_PUBLIC_FIREBASE_API_KEY=demo-test-only \
   --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-expertbridge \
   --build-arg NEXT_PUBLIC_FIREBASE_APP_ID=demo-test \
-  --build-arg NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=demo-expertbridge.firebaseapp.com .
+  --build-arg NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=demo-expertbridge.firebaseapp.com \
+  --build-arg NEXT_PUBLIC_MEDIA_ORIGIN=https://media.example.invalid \
+  --build-arg NEXT_PUBLIC_MEDIA_CACHE_CONTROL=public,max-age=31536000 \
+  --build-arg NEXT_PUBLIC_MEDIA_MAX_SIZE=157286400 .
 PROOF_IMAGE=$(<"$work/next.iid") VITE_DIST="$work/restored/dist" npm run test:hosting

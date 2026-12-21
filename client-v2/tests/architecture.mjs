@@ -47,6 +47,12 @@ const comments = [
 let commentStatus;
 let status = 200,
   requests = [];
+// J23/J31 visibility checks: job question status and unreadable (malformed) bodies.
+let jobCommentStatus = 200,
+  malformed = new Set(),
+  dropped = new Set();
+// Documents created by a browser flow, served to the Next server's anonymous reads.
+const overrides = new Map();
 const job = {
   id,
   title: "Build oak bookshelves",
@@ -67,13 +73,36 @@ const api = createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify(doc));
   }
+  if (overrides.has(req.url)) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify(overrides.get(req.url)));
+  }
+  if (malformed.has(req.url)) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end("{not json");
+  }
+  // An unreachable visibility check: the connection drops without a response.
+  if (dropped.has(req.url)) return req.socket.destroy();
+  // Anonymous showcase feed (C01): read at request time with runtime settings.
+  if (req.url === "/api/posts/feed") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(
+      JSON.stringify({
+        posts: [{ ...post, comments: 1 }],
+        pageInfo: { hasNextPage: false },
+      }),
+    );
+  }
   // Public job documents (C08/C09) for the W4 browser flow.
   if (
     req.url === "/api/jobpostings/" + id ||
     req.url === `/api/jobPostings/${id}/comments`
   ) {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify(req.url.endsWith("/comments") ? [] : job));
+    const questions = req.url.endsWith("/comments");
+    res.writeHead(questions ? jobCommentStatus : 200, {
+      "Content-Type": "application/json",
+    });
+    return res.end(JSON.stringify(questions ? [] : job));
   }
   const isComment = req.url === "/api" + path + "/comments";
   res.writeHead(
@@ -103,9 +132,16 @@ const next = spawn(
       SERVER_API_URL: origin,
       SITE_ORIGIN: "https://staging.example.invalid",
     },
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "pipe"],
   },
 );
+// Keep the server log visible and searchable (rendering-mode failures are only logged).
+let serverLog = "";
+for (const stream of [next.stdout, next.stderr])
+  stream.on("data", (chunk) => {
+    serverLog += chunk;
+    process.stderr.write(chunk);
+  });
 let browser;
 try {
   for (let i = 0; i < 60; i++) {
@@ -118,6 +154,61 @@ try {
     }
   }
   browser = await chromium.launch();
+  // J23: built without SERVER_API_URL, configured at start. Repeated requests render the
+  // showcase from the runtime API every time and never log a static-to-dynamic failure.
+  for (let i = 0; i < 3; i++)
+    for (const route of ["/", "/home"]) {
+      const r = await fetch(site + route);
+      assert.equal(r.status, 200, route);
+      assert.match(r.headers.get("cache-control") ?? "", /no-store/, route);
+      if (route === "/")
+        assert.match(
+          await r.text(),
+          /From the community[\s\S]*What finish brings out the grain in oak\?/,
+          "the landing showcase must use the runtime API settings",
+        );
+    }
+  assert.doesNotMatch(serverLog, /static to dynamic|DYNAMIC_SERVER_USAGE/i);
+  // Robots policy: every route's X-Robots-Tag says exactly what its robots meta says.
+  for (const route of [
+    "/",
+    "/home",
+    "/jobs",
+    "/AboutUs",
+    "/privacy-policy",
+    "/login",
+    "/signup",
+    "/verify-email",
+    "/search/u?query=oak",
+    "/search/p?query=oak",
+    "/search/jobs?query=oak",
+    "/posts/create",
+    "/notifications",
+    path,
+    "/job/" + id,
+    "/unknown",
+  ]) {
+    const r = await fetch(site + route);
+    const html = await r.text();
+    const metas = [
+      ...html.matchAll(/<meta name="robots" content="([^"]+)"/g),
+    ].map((m) => m[1]);
+    // Crawlers combine every robots directive (Next adds a bare `noindex` to 404 documents).
+    const directives = (values) =>
+      [...new Set(values.flatMap((v) => v.split(/,\s*/)))].sort().join(", ");
+    assert.ok(metas.length > 0, route);
+    assert.equal(
+      directives([r.headers.get("x-robots-tag") ?? ""]),
+      directives(metas),
+      route,
+    );
+    assert.match(r.headers.get("x-robots-tag"), /noindex/, route);
+  }
+  console.log(
+    "PASS runtime-configured showcase across repeated renders, route-consistent noindex",
+  );
+  // The per-document read counts below start from here.
+  requests = [];
   // C23 must be a directly accessible, server-rendered public document.
   const about = await browser.newPage({ javaScriptEnabled: false });
   const aboutResponse = await about.goto(site + "/AboutUs");
@@ -298,6 +389,10 @@ try {
     await (
       await import("./continuity-browser.mjs")
     ).continuityFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./media-browser.mjs")
+    ).mediaFlow(browser, site, origin, overrides);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];
@@ -334,17 +429,77 @@ try {
   ]);
   await missing.close();
   assert.ok(!(await page.content()).includes(post.title));
-  for (const code of [403, 429, 503]) {
-    status = code;
-    const failure = await page.reload();
-    assert.notEqual(failure.status(), 404);
-    assert.ok(!(await page.content()).includes(post.title));
+  // J23: the status says what happened. Denied is 403; throttled, unreachable and unreadable
+  // reads are 500 (the only other status Next.js can send from a render); none is a 200.
+  const expected = { 403: 403, 401: 403, 429: 500, 503: 500 };
+  const withheld = async (doc, title, label) => {
+    const res = await page.goto(site + doc);
+    const html = await page.content();
+    assert.ok(!html.includes(title), label + " leaked the title");
+    assert.doesNotMatch(await page.title(), new RegExp(title.slice(0, 12)));
     assert.match(
       await page.locator("meta[name=robots]").first().getAttribute("content"),
       /noindex/,
+      label,
+    );
+    const flight = await (
+      await fetch(site + doc, { headers: { RSC: "1" } })
+    ).text();
+    assert.ok(!flight.includes(title), label + " leaked into Flight");
+    return res.status();
+  };
+  for (const [code, want] of Object.entries(expected)) {
+    status = Number(code);
+    assert.equal(await withheld(path, post.title, "post " + code), want);
+  }
+  status = 200;
+  for (const [code, want] of Object.entries(expected)) {
+    commentStatus = Number(code);
+    assert.equal(
+      await withheld(path, post.title, "post check " + code),
+      want,
+      "post visibility check " + code,
     );
   }
+  commentStatus = undefined;
+  malformed = new Set(["/api" + path + "/comments"]);
+  assert.equal(await withheld(path, post.title, "malformed check"), 500);
+  malformed = new Set();
   console.log("PASS missing, removed, denied, throttled and outage documents");
+  // J31: a job is shown only after an affirmative visibility answer, on both job routes.
+  for (const doc of ["/job/" + id, "/jobs/" + id]) {
+    assert.equal((await page.goto(site + doc)).status(), 200);
+    for (const [code, want] of Object.entries(expected)) {
+      jobCommentStatus = Number(code);
+      assert.equal(
+        await withheld(doc, job.title, doc + " check " + code),
+        want,
+        doc + " visibility check " + code,
+      );
+    }
+    jobCommentStatus = 200;
+    malformed = new Set([`/api/jobPostings/${id}/comments`]);
+    assert.equal(await withheld(doc, job.title, doc + " malformed"), 500);
+    malformed = new Set();
+    dropped = new Set([`/api/jobPostings/${id}/comments`]);
+    assert.equal(await withheld(doc, job.title, doc + " offline"), 500);
+    dropped = new Set();
+    jobCommentStatus = 404;
+    assert.equal(await withheld(doc, job.title, doc + " missing"), 404);
+    jobCommentStatus = 200;
+  }
+  // History: a job that becomes restricted is not restored from the earlier visit.
+  await ui.goto(site + "/job/" + id, { waitUntil: "load" });
+  assert.equal(await ui.locator("h1").innerText(), job.title);
+  await ui.goto(site + "/AboutUs", { waitUntil: "load" });
+  jobCommentStatus = 403;
+  await ui.goBack({ waitUntil: "load" });
+  assert.equal(await ui.locator("h1").innerText(), "This page is restricted");
+  assert.ok(!(await ui.content()).includes(job.title));
+  jobCommentStatus = 200;
+  console.log(
+    "PASS job visibility: denied, throttled, malformed, offline and missing checks withhold HTML, Flight, metadata and Back",
+  );
 } finally {
   next.kill();
   api.close();

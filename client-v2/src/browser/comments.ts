@@ -5,6 +5,7 @@ import {
   projectMemberComment,
 } from "../contracts/discussion";
 import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
+import { mediaBody } from "./storage";
 import type { Session } from "./session";
 
 export type Parent = { kind: "post" | "job"; id: string };
@@ -43,7 +44,9 @@ export async function addComment(
   const body: Record<string, string> = { content: content.trim() };
   body[parent.kind === "post" ? "postId" : "jobPostingId"] = parent.id;
   if (replyTo) body.parentCommentId = replyTo;
-  const payload = media.length ? { ...body, media: media.slice(0, 10) } : body;
+  // Never a silent subset: an incomplete or oversized list fails before transport.
+  const list = mediaBody(media);
+  const payload = list.length ? { ...body, media: list } : body;
   return projectMemberComment(
     await json(
       await apiRequest(session, api, "POST", "/api/comments", {

@@ -1,41 +1,61 @@
 import { entityId } from "../contracts/entity";
 import { trustedOrigin } from "../contracts/origin";
+import {
+  attachmentList,
+  presignValidatorMaxBytes,
+  uploadType,
+} from "../contracts/media";
+import { ApiFailure } from "./api";
 import type { Transport } from "./project-store";
 import type { Session } from "./session";
-const formats = new Map([
-  ["image/png", ["png"]],
-  ["image/jpeg", ["jpeg", "jpg"]],
-  ["image/webp", ["webp"]],
-  ["video/mp4", ["mp4"]],
-  ["video/webm", ["webm"]],
-]);
+
+/** The media list for a create request, or an `invalid` failure before anything is sent. */
+export function mediaBody(media: { key: string; type: string }[]) {
+  try {
+    return attachmentList(media);
+  } catch {
+    throw new ApiFailure("invalid");
+  }
+}
+
+export type UploadTarget = {
+  api: string;
+  storage: string;
+  /** Exact AwsS3__CacheControl: signed as Cache-Control and x-amz-meta-cache-control. */
+  cacheControl?: string;
+  /** Exact AwsS3__MaxFileSize, signed as x-amz-meta-max-size. Never used as a local limit. */
+  signedMaxSize?: string;
+  /** Local upload limit in bytes, checked before anything is sent. */
+  maxFileSize?: number;
+};
+
+export type UploadPhase = "preparing" | "sending";
+
+/** Presign one file, then PUT it directly to storage. Resolves with the object key. */
 export async function upload(
   session: Session,
-  origins: {
-    api: string;
-    storage: string;
-    cacheControl?: string;
-    maxFileSize?: number;
-  },
+  origins: UploadTarget,
   file: File,
   cancel: AbortSignal,
   send: Transport = fetch,
+  phase: (now: UploadPhase) => void = () => {},
 ) {
   const api = trustedOrigin(origins.api);
   const storage = trustedOrigin(origins.storage);
+  // Validators accept image/jpeg everywhere but image/jpg only at presign: send the canonical type.
+  const type = uploadType(file);
   const suffix = file.name.split(".").pop()?.toLowerCase();
   if (
     !session.emailVerified ||
+    !type ||
     !suffix ||
-    !file.name.includes(".") ||
     /\p{Cc}/u.test(file.name) ||
-    !formats.get(file.type)?.includes(suffix) ||
     /[\\/<>:"|?*]/.test(file.name) ||
     !file.size ||
-    file.size > 100 * 1024 * 1024
+    file.size > presignValidatorMaxBytes
   )
     throw Error("Unsupported file");
-  const { maxFileSize, cacheControl } = origins;
+  const { maxFileSize, cacheControl, signedMaxSize } = origins;
   if (
     maxFileSize !== undefined &&
     (!Number.isSafeInteger(maxFileSize) || file.size > maxFileSize)
@@ -43,8 +63,8 @@ export async function upload(
     throw Error("Unsupported file size");
   // Use one metadata record for the API request and the corresponding signed PUT.
   const metadata = {
-    contentType: file.type,
-    type: file.type.split("/")[0],
+    contentType: type,
+    type: type.split("/")[0],
     // A non-ASCII name cannot be sent directly in a Fetch header.
     name: encodeURIComponent(file.name),
     size: file.size,
@@ -63,6 +83,7 @@ export async function upload(
     cache: "no-store",
   };
   signal.throwIfAborted();
+  phase("preparing");
   const token = await session.token();
   signal.throwIfAborted();
   const res = await send(
@@ -98,32 +119,29 @@ export async function upload(
     !target.pathname.endsWith("/" + key)
   )
     throw Error("Unexpected storage target");
-  const headers = new Headers({ "Content-Type": file.type });
-  if (cacheControl) headers.set("Cache-Control", cacheControl);
-  // Header names come from the presigner; values only from our own validated inputs.
+  const headers = new Headers({ "Content-Type": type });
+  // Header names come from the presigner; values only from our own validated inputs, so a
+  // value the signer used but this build does not know fails here instead of as an S3 403.
   const allowed = new Map<string, string | undefined>([
+    ["cache-control", cacheControl],
     ["x-amz-meta-file-name", metadata.name],
     ["x-amz-meta-file-size", String(metadata.size)],
     ["x-amz-meta-file-type", metadata.type],
     ["x-amz-meta-file-extension", metadata.extension],
     ["x-amz-meta-file-key", key],
     ["x-amz-meta-cache-control", cacheControl],
-    ["x-amz-meta-max-size", maxFileSize?.toString()],
+    ["x-amz-meta-max-size", signedMaxSize],
   ]);
   const signed = target.searchParams.get("X-Amz-SignedHeaders");
   if (signed !== null) {
     for (const name of signed.split(";")) {
-      if (
-        name === "host" ||
-        name === "content-type" ||
-        (name === "cache-control" && cacheControl)
-      )
-        continue;
+      if (name === "host" || name === "content-type") continue;
       const value = allowed.get(name);
       if (!value) throw Error("Missing or unsupported signed header");
       headers.set(name, value);
     }
   }
+  phase("sending");
   const put = await send(
     new Request(target, { ...options, method: "PUT", body: file, headers }),
   );

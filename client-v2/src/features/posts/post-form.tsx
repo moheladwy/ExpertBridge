@@ -80,8 +80,8 @@ export function PostForm({
     setErrors(next);
     setMessage("");
     if (Object.keys(next).length) return;
-    if (files.uploading) {
-      setMessage("Wait for attachments to finish uploading.");
+    if (!editing && files.blocked) {
+      setMessage(files.blocked);
       return;
     }
     setBusy(true);

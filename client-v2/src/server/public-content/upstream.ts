@@ -8,7 +8,10 @@ import { entityId } from "@/contracts/entity";
  * derived from caller-supplied text.
  */
 export type Resource =
-  | { kind: "post" | "post-comments" | "job" | "job-comments"; id: string }
+  | {
+      kind: "post" | "post-comments" | "job" | "job-comments" | "profile";
+      id: string;
+    }
   | { kind: "post-feed" | "job-feed" };
 
 export function resourceUrl(resource: Resource): URL {
@@ -31,6 +34,8 @@ export function resourceUrl(resource: Resource): URL {
       return new URL(`/api/jobpostings/${id}`, base);
     case "job-comments":
       return new URL(`/api/jobPostings/${id}/comments`, base);
+    case "profile":
+      return new URL(`/api/profiles/${id}`, base);
   }
 }
 

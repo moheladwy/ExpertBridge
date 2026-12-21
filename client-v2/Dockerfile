@@ -1,4 +1,4 @@
-# Build context: client-v2 only. The five public SDK settings are baked into JS.
+# Build context: client-v2 only. The eight public settings are baked into JS (docs/RELEASE.md §2).
 FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -15,7 +15,12 @@ ARG NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
 ARG NEXT_PUBLIC_FIREBASE_APP_ID
 ARG NEXT_PUBLIC_FIREBASE_PROJECT_ID
 ARG NEXT_PUBLIC_API_URL
-RUN test -n "$NEXT_PUBLIC_FIREBASE_API_KEY" && test -n "$NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN" && test -n "$NEXT_PUBLIC_FIREBASE_APP_ID" && test -n "$NEXT_PUBLIC_FIREBASE_PROJECT_ID" && test -n "$NEXT_PUBLIC_API_URL" && SPAN_STANDALONE=1 npm run build && node tests/hosting/check-artifact.mjs
+# Storage origin in presigned URLs and the API's exact AwsS3__CacheControl / AwsS3__MaxFileSize.
+ARG NEXT_PUBLIC_MEDIA_ORIGIN
+ARG NEXT_PUBLIC_MEDIA_CACHE_CONTROL
+ARG NEXT_PUBLIC_MEDIA_MAX_SIZE
+# EB_RELEASE_BUILD makes next.config.ts reject a missing or malformed setting before compiling.
+RUN EB_RELEASE_BUILD=1 SPAN_STANDALONE=1 npm run build && node tests/hosting/check-artifact.mjs
 
 FROM base AS runtime
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000

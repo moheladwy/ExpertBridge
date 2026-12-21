@@ -41,6 +41,7 @@
     "server-only": "0.0.1"
   },
   "devDependencies": {
+    "@netlify/plugin-nextjs": "5.16.13",
     "@playwright/test": "1.66.0",
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/react": "16.3.3",

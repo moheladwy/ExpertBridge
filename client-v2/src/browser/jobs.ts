@@ -19,6 +19,7 @@ import {
   type ProjectStatus,
 } from "../contracts/job";
 import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
+import { mediaBody } from "./storage";
 import type { Cursor } from "./posts";
 import type { Session } from "./session";
 
@@ -80,7 +81,8 @@ export async function createJob(
   send?: Send,
 ) {
   if (Object.keys(validateJob(form)).length) throw new ApiFailure("invalid");
-  const body = { ...jobBody(form), ...(media.length ? { media } : {}) };
+  const list = mediaBody(media);
+  const body = { ...jobBody(form), ...(list.length ? { media: list } : {}) };
   return projectJobPosting(
     await json(
       await apiRequest(session, api, "POST", "/api/jobpostings", {

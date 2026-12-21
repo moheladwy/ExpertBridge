@@ -1,8 +1,9 @@
 # P3 release readiness (#413)
 
-Status: **ready for owner sign-off**, with the open items listed at the end. Owner and release
-authority: repository owner (@moheladwy). Rollback window: 21 days. Performance bar set by the
-owner: the new client must clearly outperform the legacy client and be less buggy.
+Status: **changes requested** on `75c3050c` (review items J1–J33); re-verification pending. The
+production host is not yet approved (`design/P1-hosting.md`). Owner and release authority:
+repository owner (@moheladwy). Rollback window: 21 days. Performance bar set by the owner: the new
+client must clearly outperform the legacy client and be less buggy.
 
 ## 1. Scope delivered
 
@@ -27,12 +28,25 @@ owner: the new client must clearly outperform the legacy client and be less bugg
 | Restore           | `tests/hosting/clean-proof.sh`: Vite → Next → Vite behind a TLS front door with byte verification on every release candidate; P1 Netlify deploy switch rehearsed on the staging site.                                                                                                                                                                                                                                                                             |
 | Accessibility     | axe audits inside every browser flow and at seven widths in both themes for C01, C02, C04, C07, C15, C21–C25; keyboard/focus checks in the Span visual suite.                                                                                                                                                                                                                                                                                                     |
 
+Counts above are from `75c3050c`. Stream B of the J fixes (J2, J3, J23, J29, J31) measured unit 104,
+contracts 2, browser groups 27 and loopback 3 on its branch; re-measure on the merged candidate.
+
+### Release path (J29)
+
+| Check | Evidence |
+| --- | --- |
+| Runnable Netlify configuration | `client-v2/netlify.toml` (base `client-v2`, `@netlify/plugin-nextjs` 5.16.13 pinned, Node 22.24.0, npm 10.9.4, `EB_RELEASE_BUILD=1`, immutable `/_next/static/*`, no SPA fallback). `tests/release-config.test.ts` keeps it, the `Dockerfile`, `.env.example` and `docs/RELEASE.md` aligned with every compiled setting. |
+| Offline `netlify build` of that file (netlify-cli 27.31.0, clean clone, demo settings) | Pass: "Using Next.js Runtime - v5.16.13"; server handler function and the proxy's node-middleware edge function packaged. Without `NEXT_PUBLIC_MEDIA_MAX_SIZE` the same build fails in `next.config.ts` with the missing setting named. |
+| Offline `netlify serve` of that build (`tests/hosting/netlify-rehearse.mjs`) | Runtime-only `SERVER_API_URL` reached the server function (landing showcase); `X-Robots-Tag` equals the robots meta on `/`, a post, `/login`, `/search/u`, `/AboutUs`; the function answered 404 missing, 403 denied visibility and 500 throttled (the local CLI then rewrites non-2xx function responses to its own 404 after probing static fallbacks: verify the deployed status on the draft); `/aboutus` → 307 `/AboutUs` through the edge function; hashed assets `immutable`; no SPA fallback. |
+| Media against the API's signer | `tests/loopback`: the server's `S3Service.cs` and AWSSDK.S3 4.0.24.1 presign; a SigV4 check accepts the exact deployed values and refuses the old `104857600` max-size and a different cache policy (403); image decodes and WebM advances. `tests/media-browser.mjs` drives the built picker for posts, replies, jobs and job questions. |
+| Not rehearsed | Any deploy, restore or log-in on the production site; real S3/CORS; the `*.netlify.app` hydration injection on a draft deploy. |
+
 ## 3. Performance (legacy Vite → client-v2)
 
 Same isolated API and data, guest documents, mobile profile 390×844 @3×, 4× CPU slowdown, 150 ms
 RTT / 1.6 Mbps down / 750 kbps up, cold cache. Seven interleaved paired runs per route (order
 alternates each run); medians. Raw and summary data: `P3-performance.json`; harness:
-`P3-performance.cjs`. FCP/LCP/TBT/TTFB in ms, JS in KB transferred.
+`P3-performance.mjs` (run from `client-v2/`). FCP/LCP/TBT/TTFB in ms, JS in KB transferred.
 
 | Route                  | FCP         | LCP          | TBT        | CLS       | JS         | TTFB      |
 | ---------------------- | ----------- | ------------ | ---------- | --------- | ---------- | --------- |
@@ -52,6 +66,11 @@ empty shell and fetches afterwards. Fixes made during this review: reserved layo
 browser-loaded lists, `next/font` with metric-matched fallbacks, and one shared showcase read per
 process.
 
+These runs predate J23: `/` and `/home` were incremental static pages then and now render per
+request (the anonymous showcase reads use runtime settings, and regeneration had failed with a
+static-to-dynamic error). Re-measure both routes on the chosen host before cutover; on Netlify they
+now run in the server function instead of being served from the CDN.
+
 ## 4. Open items before P4
 
 1. Owner dismisses the last Codacy finding (or approves an admin merge) and approves PR #470.
@@ -59,4 +78,10 @@ process.
    `expert-bridge` site, pin and archive the current Vite deploy, rerun the staging restore
    rehearsal, then follow `docs/RELEASE.md` §5.
 3. Production configuration: API CORS, Firebase authorized domains and storage CORS must include
-   the production origin (already true for the current origin, which is kept).
+   the production origin (already true for the current origin, which is kept). Set the eight
+   build-time and two runtime settings of `docs/RELEASE.md` §2 on the site; the media values must
+   equal the API's `AwsS3__CacheControl` and `AwsS3__MaxFileSize`.
+4. Owner confirms the host (`design/P1-hosting.md`). On Netlify: switch the site's base directory to
+   `client-v2`, and on the draft deploy confirm 403/500 statuses, robots headers and hydration
+   without React error #418.
+5. Search indexing stays off (`noindex` on every route) until the owner approves it per route.

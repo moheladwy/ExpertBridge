@@ -1,67 +1,81 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "@/design-system/identity";
-import { maxPostMedia, postMediaTypes } from "@/contracts/post";
-import { trustedOrigin } from "@/contracts/origin";
+import { mediaPolicy, uploadAccept, maxAttachments } from "@/contracts/media";
 import type { Session } from "@/browser/session";
+import {
+  AttachmentBatch,
+  blockedBy,
+  type AttachmentRow,
+  type AttachmentState,
+} from "./attachments-batch";
 
-type Attachment = {
-  name: string;
-  type: string;
-  key?: string;
-  state: "uploading" | "ready" | "failed";
+// Inlined at build time; release builds fail without them (next.config.ts).
+const buildPolicy = () =>
+  mediaPolicy({
+    origin: process.env.NEXT_PUBLIC_MEDIA_ORIGIN,
+    cacheControl: process.env.NEXT_PUBLIC_MEDIA_CACHE_CONTROL,
+    maxSize: process.env.NEXT_PUBLIC_MEDIA_MAX_SIZE,
+  });
+
+const status: Record<AttachmentState, string> = {
+  waiting: "Waiting…",
+  preparing: "Preparing…",
+  sending: "Uploading…",
+  ready: "Ready",
+  failed: "Upload failed",
 };
+
+function megabytes(size: number) {
+  return (size / (1024 * 1024)).toFixed(size < 1024 * 1024 ? 2 : 1) + " MB";
+}
 
 /** Shared media picker for posts, job postings and comments (presigned upload, then key + type). */
 export function useAttachments(
   member: { session: Session; origin: string },
   label = "Attach media",
 ) {
-  const [files, setFiles] = useState<Attachment[]>([]);
+  const [view, setView] = useState<{
+    batch: AttachmentBatch | null;
+    rows: AttachmentRow[];
+  }>({ batch: null, rows: [] });
+  const [notice, setNotice] = useState("");
+  const [policy] = useState(buildPolicy);
   const picker = useRef<HTMLInputElement>(null);
-  const uploads = useRef<AbortController | null>(null);
   const pickerId = useId();
-  const mediaOrigin = process.env.NEXT_PUBLIC_MEDIA_ORIGIN;
-  useEffect(() => {
-    uploads.current = new AbortController();
-    return () => uploads.current?.abort();
-  }, []);
+  const { session, origin } = member;
 
-  async function attach(list: FileList | null) {
-    if (!list || !mediaOrigin) return;
-    const chosen = [...list].slice(0, maxPostMedia - files.length);
-    for (const file of chosen) {
-      const entry: Attachment = {
-        name: file.name,
-        type: file.type,
-        state: "uploading",
-      };
-      setFiles((now) => [...now, entry]);
-      try {
-        if (!postMediaTypes.includes(file.type)) throw Error("type");
+  // One batch per signed-in owner: a new session aborts and forgets the previous owner's files.
+  const batch = useMemo(() => {
+    if (!policy.ok) return null;
+    const target = { api: origin, ...policy.policy };
+    const owned: AttachmentBatch = new AttachmentBatch(
+      async (file, signal, phase) => {
         const { upload } = await import("@/browser/storage");
-        const k = await upload(
-          member.session,
-          {
-            api: member.origin,
-            storage: trustedOrigin(mediaOrigin),
-            maxFileSize: 100 * 1024 * 1024,
-          },
-          file,
-          uploads.current?.signal ?? new AbortController().signal,
-        );
-        setFiles((now) =>
-          now.map((f) => (f === entry ? { ...f, key: k, state: "ready" } : f)),
-        );
-      } catch {
-        setFiles((now) =>
-          now.map((f) => (f === entry ? { ...f, state: "failed" } : f)),
-        );
-      }
-    }
-  }
+        return upload(session, target, file, signal, fetch, phase);
+      },
+      policy.policy.maxFileSize,
+      (rows) => setView({ batch: owned, rows }),
+      (file) => URL.createObjectURL(file),
+      (url) => URL.revokeObjectURL(url),
+    );
+    return owned;
+  }, [session, origin, policy]);
+  useEffect(() => {
+    batch?.open();
+    return () => batch?.close();
+  }, [batch]);
 
-  const ui = mediaOrigin ? (
+  // Rows emitted by an earlier owner's batch are never shown or submitted.
+  const rows = view.batch === batch ? view.rows : [];
+  const settled = rows.filter((r) => r.state === "ready").length;
+  const blocked = blockedBy(rows);
+  const ui = !policy.ok ? (
+    <p className="small muted" role="status">
+      <Icon name="paperclip" /> Attachments are unavailable: media storage is
+      not configured for this build.
+    </p>
+  ) : (
     <>
       <input
         ref={picker}
@@ -69,61 +83,115 @@ export function useAttachments(
         type="file"
         hidden
         multiple
-        accept={postMediaTypes.join(",")}
+        accept={uploadAccept}
         onChange={(e) => {
-          void attach(e.target.files);
+          const files = [...(e.target.files ?? [])];
           e.target.value = "";
+          setNotice(batch?.add(files) ?? "");
         }}
       />
       <button
         type="button"
         className="upload"
-        disabled={files.length >= maxPostMedia}
+        disabled={!batch || rows.length >= maxAttachments}
         onClick={() => picker.current?.click()}
       >
         <Icon name="paperclip" />
         {label}
       </button>
-      {files.length > 0 && (
-        <ul className="stack snug eb-files" aria-label="Attachments">
-          {files.map((f, i) => (
-            <li key={i} className="between">
-              <span>
-                <bdi>{f.name}</bdi>{" "}
-                <small>
-                  {f.state === "uploading"
-                    ? "Uploading…"
-                    : f.state === "failed"
-                      ? "Upload failed"
-                      : "Ready"}
-                </small>
-              </span>
-              <button
-                type="button"
-                className="ico"
-                aria-label={"Remove " + f.name}
-                onClick={() => {
-                  setFiles((now) => now.filter((x) => x !== f));
-                }}
-              >
-                <Icon name="x" />
-              </button>
-            </li>
-          ))}
-        </ul>
+      {notice && (
+        <p className="small" role="alert">
+          {notice}
+        </p>
+      )}
+      {rows.length > 0 && (
+        <>
+          <p className="small" role="status" aria-live="polite">
+            {settled} of {rows.length} attachments ready
+            {blocked && settled < rows.length ? ` · ${blocked}` : ""}
+          </p>
+          <progress
+            value={settled}
+            max={rows.length}
+            aria-label="Attachments ready"
+          />
+          <ul className="stack snug eb-files" aria-label="Attachments">
+            {rows.map((f) => (
+              <li key={f.id} className="between">
+                <span className="by">
+                  {f.preview &&
+                    (f.type.startsWith("video/") ? (
+                      <video
+                        src={f.preview}
+                        muted
+                        preload="metadata"
+                        aria-hidden="true"
+                        width={48}
+                        height={48}
+                      />
+                    ) : (
+                      // Local object-URL thumbnail; the file name link opens the full image.
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          inlineSize: 48,
+                          blockSize: 48,
+                          flex: "none",
+                          borderRadius: 8,
+                          background: `center / cover no-repeat url("${f.preview}")`,
+                        }}
+                      />
+                    ))}
+                  <span>
+                    {f.preview ? (
+                      <a href={f.preview} target="_blank" rel="noopener">
+                        <bdi>{f.name}</bdi>
+                      </a>
+                    ) : (
+                      <bdi>{f.name}</bdi>
+                    )}{" "}
+                    <small>
+                      {megabytes(f.size)} · {status[f.state]}
+                    </small>
+                  </span>
+                </span>
+                <span className="actions">
+                  {f.state === "failed" && (
+                    <button
+                      type="button"
+                      className="btn outline"
+                      onClick={() => batch?.retry(f.id)}
+                    >
+                      Retry {f.name}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ico"
+                    aria-label={"Remove " + f.name}
+                    onClick={() => batch?.remove(f.id)}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </>
-  ) : null;
+  );
 
   return {
     ui,
-    uploading: files.some((f) => f.state === "uploading"),
-    media: () =>
-      files.flatMap((f) =>
-        f.state === "ready" && f.key ? [{ key: f.key, type: f.type }] : [],
-      ),
+    /** Why the composer cannot submit yet (uploading or failed rows), or null. */
+    blocked,
+    uploading: blocked !== null,
+    /** Every attachment or an error; never a subset. */
+    media: () => batch?.media() ?? [],
     reset: () => {
-      setFiles([]);
+      batch?.clear();
+      setNotice("");
     },
   };
 }
