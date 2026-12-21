@@ -1,7 +1,7 @@
 // Paired, interleaved guest measurements: legacy Vite (4132) vs client-v2 Next (4130), same isolated API and data.
 // Mobile profile: 390x844 @3x, 4x CPU slowdown, Lighthouse "slow 4G" (150 ms RTT, 1.6 Mbps down, 750 kbps up), cold cache.
-const fs = require('node:fs');
-const { chromium } = require(process.env.HOME + '/ExpertBridge/client-v2/node_modules/playwright');
+import fs from "node:fs";
+import { chromium } from "playwright";
 const N = Number(process.env.RUNS || 7);
 const apps = { vite: 'http://localhost:4132', next: 'http://localhost:4130' };
 const allRoutes = [
