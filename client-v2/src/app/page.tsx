@@ -6,8 +6,10 @@ import { OakPlate } from "@/features/art";
 import { FeatureTrio } from "@/features/feature-trio";
 import { showcase } from "@/server/public-content/landing";
 
-// Static shell; the community showcase refreshes from the anonymous feed every five minutes.
-export const revalidate = 300;
+// Rendered per request with runtime settings (SERVER_API_URL is never needed at build time).
+// The showcase reads bypass the fetch cache, so ISR here failed at regeneration with a
+// static-to-dynamic error; the per-process showcase memo (five minutes) bounds upstream reads.
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "ExpertBridge · Ask, hire and deliver skilled work",
   description:

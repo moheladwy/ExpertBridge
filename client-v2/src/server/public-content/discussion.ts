@@ -13,11 +13,12 @@ export const discussion = cache(async (id: string) => {
   );
   if (post.kind === "missing") notFound();
   if (post.kind !== "ok") return post;
+  // The comment read re-checks hidden/banned/deleted visibility. Only an affirmative answer
+  // exposes the post: denied, throttled, malformed or unreachable checks withhold it.
   const comments = await readResource({ kind: "post-comments", id }, (data) =>
     projectComments(id, data),
   );
-  // This endpoint re-checks visibility: never keep a title after removal.
   if (comments.kind === "missing") notFound();
-  if (comments.kind === "denied") return comments;
+  if (comments.kind !== "ok") return comments;
   return { kind: "ok", post: post.value, comments } as const;
 });

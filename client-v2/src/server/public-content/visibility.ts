@@ -1,0 +1,31 @@
+import "server-only";
+import { forbidden, notFound } from "next/navigation";
+import { unavailableDigest, type Unavailable } from "@/contracts/public-status";
+
+/**
+ * Settle a public document before anything streams, so the HTTP status matches the outcome:
+ * missing or hidden → 404, denied → 403, throttled, unreachable or unreadable → 500 with the
+ * route's "unavailable" view. Next.js can only send 401/403/404 from a render; any other
+ * failure thrown before the first byte is a 500. No branch renders content or its metadata.
+ */
+export function requireVisible<T extends { kind: string }>(
+  model: T,
+): Extract<T, { kind: "ok" }> {
+  switch (model.kind) {
+    case "ok":
+      return model as Extract<T, { kind: "ok" }>;
+    case "missing":
+      notFound();
+    case "denied":
+      forbidden();
+    default: {
+      const kind: Unavailable =
+        model.kind === "limited" || model.kind === "invalid"
+          ? model.kind
+          : "offline";
+      throw Object.assign(new Error("Public document unavailable"), {
+        digest: `${unavailableDigest};${kind}`,
+      });
+    }
+  }
+}

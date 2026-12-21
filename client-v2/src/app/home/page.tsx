@@ -3,8 +3,10 @@ import { Site } from "@/features/site";
 import { Feed } from "@/features/posts/feed";
 import { CommunityAside } from "@/features/posts/aside";
 
-// The shell and side column are static; the feed loads in the browser for guests and members.
-export const revalidate = 300;
+// The feed loads in the browser. The side column's showcase uses runtime settings, so the shell
+// renders per request (the per-process showcase memo bounds upstream reads) instead of ISR,
+// which failed at regeneration with a static-to-dynamic error.
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Community | ExpertBridge",
   description:

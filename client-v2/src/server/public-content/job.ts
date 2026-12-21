@@ -16,9 +16,13 @@ export const jobListing = cache(async (id: string) => {
   });
   if (job.kind === "missing") notFound();
   if (job.kind !== "ok") return job;
+  // The job read is broader than public visibility (backend issue, #413 J31); the question read
+  // applies it. Only an affirmative answer exposes the job: denied, throttled, malformed or
+  // unreachable checks withhold it.
   const comments = await readResource({ kind: "job-comments", id }, (data) =>
     projectComments(id, data, "jobPostingId"),
   );
   if (comments.kind === "missing") notFound();
+  if (comments.kind !== "ok") return comments;
   return { kind: "ok", job: job.value, comments } as const;
 });
