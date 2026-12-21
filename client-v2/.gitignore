@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.netlify/
 *.tsbuildinfo
 next-env.d.ts
 .env*

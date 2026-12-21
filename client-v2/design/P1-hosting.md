@@ -1,6 +1,15 @@
-# Hosting decision record · W1 · decided
+# Hosting decision record · W1 · host pending owner confirmation
 
-**Decision (owner, 2026-12-20):** host the Next.js client as the Node standalone container behind Caddy on the VPS, on a new production domain. Netlify keeps serving the Vite client until the approved cutover and remains its rollback target during the observation window. The domain, Firebase authorized domain, API CORS origin and redirect from `expert-bridge.netlify.app` are P3/P4 prerequisites. Owners: deployment and rollback, moheladwy. Adapter policy: pin Next and Node exactly; rebuild the image by digest from a reviewed commit.
+**Status (2026-12-21, #413 J29):** the production host is **not yet approved**. The release
+runbook (`docs/RELEASE.md`) now proposes the owner's likely target: the existing Netlify site
+`expert-bridge`, keeping the production origin, built from `client-v2/netlify.toml` with
+`@netlify/plugin-nextjs` 5.16.13. That removes the origin change below but inherits the Netlify
+findings in the staging comparison (the `*.netlify.app` hydration injection and cold-function
+latency), which must be re-checked on a draft deploy before publishing. The container candidate
+(`Dockerfile`, `tests/hosting/clean-proof.sh`) stays rehearsed as the alternative. Whichever host
+the owner confirms, `docs/RELEASE.md` §5–§6 is the procedure; update this record with the decision.
+
+**Earlier decision (owner, 2026-12-20; replaced only if the owner confirms the proposal above):** host the Next.js client as the Node standalone container behind Caddy on the VPS, on a new production domain. Netlify keeps serving the Vite client until the approved cutover and remains its rollback target during the observation window. The domain, Firebase authorized domain, API CORS origin and redirect from `expert-bridge.netlify.app` are P3/P4 prerequisites. Owners: deployment and rollback, moheladwy. Adapter policy: pin Next and Node exactly; rebuild the image by digest from a reviewed commit.
 
 Both candidates have staging evidence against the isolated `expertbridge-stg-413` authority (below). Production, its Netlify site and its Firebase project were not changed. Do not deploy the rehearsal images or the demo archive.
 

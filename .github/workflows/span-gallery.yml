@@ -56,6 +56,34 @@ jobs:
       - run: npm ci --engine-strict
       - run: npx playwright install --with-deps chromium --only-shell
       - run: bash tests/hosting/clean-proof.sh
+  netlify:
+    name: Client v2 / Netlify artifact (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      NETLIFY_CLI: netlify
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - run: npm ci --engine-strict
+      - run: npm install --global netlify-cli@27.31.0
+      # Edge functions (the proxy) run on a global Deno in ^2.4.2; --offline does not download one.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.9.9
+      # Builds client-v2/netlify.toml with the pinned adapter and serves it offline: no site,
+      # login or deploy. Checks runtime settings, statuses, robots, the proxy and asset caching.
+      - run: node tests/hosting/netlify-rehearse.mjs
   architecture:
     name: Client v2 / Next routes and SignalR
     runs-on: ubuntu-latest

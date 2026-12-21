@@ -1,0 +1,35 @@
+# Client v2 on the existing Netlify site `expert-bridge` (proposed; cutover needs owner approval —
+# docs/RELEASE.md §5). The site's base directory must be switched from `client` to `client-v2` for
+# this file to apply; `client/netlify.toml` stays untouched as the Vite rollback configuration.
+#
+# Settings are not stored here. Set them in the site's environment (docs/RELEASE.md §2):
+#   build time  NEXT_PUBLIC_API_URL, NEXT_PUBLIC_FIREBASE_{API_KEY,AUTH_DOMAIN,APP_ID,PROJECT_ID},
+#               NEXT_PUBLIC_MEDIA_ORIGIN, NEXT_PUBLIC_MEDIA_CACHE_CONTROL, NEXT_PUBLIC_MEDIA_MAX_SIZE
+#   runtime     SERVER_API_URL, SITE_ORIGIN (read by the server function on every request)
+# EB_RELEASE_BUILD makes next.config.ts fail the build when a build-time setting is missing.
+
+[build]
+  base = "client-v2"
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22.24.0"
+  NPM_VERSION = "10.9.4"
+  NPM_FLAGS = "--engine-strict"
+  NEXT_TELEMETRY_DISABLED = "1"
+  EB_RELEASE_BUILD = "1"
+
+# Pinned in package.json devDependencies; the version rehearsed on the staging site.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+# `netlify deploy --no-build` uploads files without the adapter's in-memory header configuration,
+# so the immutable policy for hashed assets is declared here as well (design/P1-hosting.md).
+[[headers]]
+  for = "/_next/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# No SPA fallback: unlike client/netlify.toml, every route (including real 404s) is served by the
+# Next.js server function.
