@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import {
   validatePost,
+  validatePostEdit,
   type PostErrors,
   type PostForm as Form,
 } from "@/contracts/post";
@@ -76,7 +77,8 @@ export function PostForm({
   }
 
   async function submit() {
-    const next = validatePost(form);
+    // Publishing asks for a full question; an edit only needs the API's bounded, nonempty text.
+    const next = editing ? validatePostEdit(form) : validatePost(form);
     setErrors(next);
     setMessage("");
     if (Object.keys(next).length) return;
@@ -137,7 +139,7 @@ export function PostForm({
           label="Question title"
           name="title"
           maxLength={256}
-          hint="At least 3 words."
+          hint={editing ? "At least 3 characters." : "At least 3 words."}
           value={form.title}
           error={errors.title}
           dir="auto"
@@ -164,7 +166,8 @@ export function PostForm({
             }}
           />
           <small id={pickerId + "-hint"}>
-            At least 10 words. Up to 5,000 characters.
+            {editing ? "At least 3 characters." : "At least 10 words."} Up to
+            5,000 characters.
           </small>
           {errors.content && (
             <span className="field-error" id={pickerId + "-err"}>

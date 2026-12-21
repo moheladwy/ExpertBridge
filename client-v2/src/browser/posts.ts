@@ -3,6 +3,7 @@ import {
   projectFeedPage,
   projectFeedPost,
   validatePost,
+  validatePostEdit,
   maxPostMedia,
   type FeedPage,
   type PostForm,
@@ -109,7 +110,8 @@ export async function editPost(
   form: PostForm,
   send?: Send,
 ) {
-  if (Object.keys(validatePost(form)).length) throw new ApiFailure("invalid");
+  if (Object.keys(validatePostEdit(form)).length)
+    throw new ApiFailure("invalid");
   const body = { title: form.title.trim(), content: form.content.trim() };
   return projectFeedPost(
     await json(

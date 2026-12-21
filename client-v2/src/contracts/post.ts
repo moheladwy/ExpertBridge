@@ -232,6 +232,23 @@ export function validatePost({ title, content }: PostForm): PostErrors {
     errors.content = "Remove script or link code from the details.";
   return errors;
 }
+/**
+ * Edit rules mirror EditPostRequestValidator (nonempty, bounded, no markup) plus the legacy
+ * three-character minimum. Word counts apply only when a question is first published.
+ */
+export function validatePostEdit({ title, content }: PostForm): PostErrors {
+  const errors: PostErrors = {};
+  const t = title.trim();
+  const c = content.trim();
+  if (Array.from(t).length < 3) errors.title = "Use at least 3 characters.";
+  else if (t.length > 256) errors.title = "Use 256 characters or fewer.";
+  else if (htmlTag.test(t)) errors.title = "Remove HTML tags from the title.";
+  if (Array.from(c).length < 3) errors.content = "Use at least 3 characters.";
+  else if (c.length > 5000) errors.content = "Use 5,000 characters or fewer.";
+  else if (scriptTag.test(c) || dangerous.test(c))
+    errors.content = "Remove script or link code from the details.";
+  return errors;
+}
 
 export const postMediaTypes = [
   "image/jpeg",

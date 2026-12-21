@@ -288,14 +288,26 @@ export async function postsFlow(browser, site, origin, postId) {
       "What finish keeps oak grain visible?",
     );
     state.editStatus = 200;
+    // J15: edits follow the API's edit rules, not the publish word counts.
+    const patches = () =>
+      calls.filter(
+        (c) => c.method === "PATCH" && c.path === "/api/posts/" + postId,
+      ).length;
+    const sent = patches();
+    await page.getByLabel("Question title").fill("  ");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.getByText("Use at least 3 characters.").waitFor();
+    assert.equal(patches(), sent, "Empty edits never reach PATCH");
+    await page.getByLabel("Question title").fill("Oak repair");
+    await page.getByLabel("Details").fill("Replace cracked board");
     await page.getByRole("button", { name: "Save changes" }).click();
     await page.waitForURL(site + "/posts/" + postId);
     const edit = calls
       .filter((c) => c.method === "PATCH" && c.path === "/api/posts/" + postId)
       .pop();
     assert.deepEqual(edit.body, {
-      title: "What finish keeps oak grain visible?",
-      content: words,
+      title: "Oak repair",
+      content: "Replace cracked board",
     });
     state.owner = other;
     await page.goto(site + `/posts/${postId}/edit`);
