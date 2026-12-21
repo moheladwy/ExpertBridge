@@ -1,7 +1,6 @@
-import type { Session } from "./session";
+import type { Principal, Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
 import { providerNames } from "../contracts/account-form";
-import type { Principal } from "./session";
 export type Account =
   | { kind: "ready" | "onboarding"; profileId: string }
   | { kind: "verify" | "conflict" | "unavailable" | "denied" | "reauth" };
@@ -96,24 +95,43 @@ export async function bootstrap(
     return { kind: "unavailable" };
   }
 }
+type Send = (req: Request) => Promise<Response>;
+type Fence = { send?: Send; signal?: AbortSignal; live?: () => boolean };
+/** The identity this work belonged to is gone; nothing more may be sent or reported. */
+export class Cancelled extends Error {
+  constructor() {
+    super("Account changed");
+  }
+}
+
 /**
  * Bind a just-created email account before verification so its names are kept.
- * Separate from bootstrap: a sign-up write is never replayed automatically.
+ * Separate from bootstrap: a sign-up write is never replayed automatically. Nothing is sent
+ * once the identity is gone (logout or another account), even if its token resolves later.
  */
 export async function register(
   user: Principal,
   apiOrigin: string,
   names: { firstName: string; lastName: string },
-  send: (req: Request) => Promise<Response> = fetch,
+  { send = fetch, signal, live = () => true }: Fence = {},
 ): Promise<"ok" | "conflict" | "unavailable"> {
   const origin = trustedOrigin(apiOrigin);
   if (!user.email || !user.uid) return "conflict";
+  const { email, uid } = user;
+  let bearer: string;
+  try {
+    bearer = await user.getIdToken();
+  } catch {
+    if (!live()) throw new Cancelled();
+    return "unavailable";
+  }
+  if (!live() || signal?.aborted) throw new Cancelled();
   try {
     const response = await send(
       new Request(origin + "/api/users", {
         method: "PUT",
         headers: {
-          Authorization: `Bearer ${await user.getIdToken()}`,
+          Authorization: "Bearer " + bearer,
           Accept: "application/json",
           "Content-Type": "application/json",
         },
@@ -121,47 +139,97 @@ export async function register(
         cache: "no-store",
         redirect: "error",
         referrerPolicy: "no-referrer",
-        signal: AbortSignal.timeout(10000),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+          : AbortSignal.timeout(10000),
         body: JSON.stringify({
-          email: user.email,
-          providerId: user.uid,
+          email,
+          providerId: uid,
           firstName: names.firstName.trim(),
           lastName: names.lastName.trim(),
         }),
       }),
     );
+    if (!live()) throw new Cancelled();
     if (response.ok) return "ok";
     return response.status >= 500 || response.status === 429
       ? "unavailable"
       : "conflict";
-  } catch {
+  } catch (error) {
+    if (error instanceof Cancelled || !live()) throw new Cancelled();
     return "unavailable";
   }
 }
-const reconciled = new Set<string>();
+
+/** What sign-up or resend actually achieved, carried to C26 across navigation; absent = unknown. */
+export type Enrollment = {
+  binding?: "pending" | "ok" | "conflict" | "unavailable";
+  mail?: "pending" | "sent" | "failed";
+};
 /**
- * Refresh the API's copy of the Firebase identity (email verification) once per account per tab,
- * as the legacy client did on every sign-in. Names are omitted so profile edits are never reverted.
+ * Sign-up after Firebase created the identity: names, binding, then the verification mail.
+ * Each outcome is reported as it settles so C26 states what really happened; every step stops
+ * once the identity is no longer current.
+ */
+export async function enroll(
+  user: Principal,
+  apiOrigin: string,
+  names: { firstName: string; lastName: string },
+  steps: {
+    name: () => Promise<unknown>;
+    mail: () => Promise<unknown>;
+    live: () => boolean;
+    note: (update: Partial<Enrollment>) => void;
+    send?: Send;
+  },
+): Promise<Required<Enrollment>> {
+  const { live, note } = steps;
+  note({ binding: "pending", mail: "pending" });
+  // Kept on the identity so a later profile reconciliation can still use the names.
+  await steps.name().catch(() => undefined);
+  if (!live()) throw new Cancelled();
+  const binding = await register(user, apiOrigin, names, {
+    send: steps.send,
+    live,
+  });
+  note({ binding });
+  let mail: Enrollment["mail"] = "sent";
+  try {
+    await steps.mail();
+  } catch {
+    mail = "failed";
+  }
+  if (!live()) throw new Cancelled();
+  note({ mail });
+  return { binding, mail };
+}
+
+/** Identity writes per UID in one mounted tree; an uncertain result is not recorded. */
+export type Ledger = Map<string, "pending" | "done" | "refused">;
+/**
+ * Refresh the API's copy of the Firebase identity (email verification) once per account per
+ * mounted tree, as the legacy client did on every sign-in. Names are omitted so profile edits are
+ * never reverted. Success is recorded only on a 2xx; an uncertain result is left for the next
+ * session, never replayed here. A replaced session sends nothing after any await.
  */
 export async function reconcile(
-  session: Principal & { signal?: AbortSignal },
+  session: Session,
   apiOrigin: string,
-  send: (req: Request) => Promise<Response> = fetch,
+  send: Send = fetch,
+  ledger: Ledger = new Map(),
 ) {
-  if (
-    !session.email ||
-    !session.uid ||
-    !session.emailVerified ||
-    reconciled.has(session.uid)
-  )
-    return;
-  reconciled.add(session.uid);
+  const { email, uid, emailVerified } = session;
+  if (!email || !uid || !emailVerified || ledger.has(uid)) return;
+  ledger.set(uid, "pending");
+  let outcome: "done" | "refused" | undefined;
   try {
-    await send(
+    const bearer = await session.token();
+    session.assertCurrent();
+    const response = await send(
       new Request(trustedOrigin(apiOrigin) + "/api/users", {
         method: "PUT",
         headers: {
-          Authorization: `Bearer ${await session.getIdToken()}`,
+          Authorization: "Bearer " + bearer,
           Accept: "application/json",
           "Content-Type": "application/json",
         },
@@ -169,11 +237,24 @@ export async function reconcile(
         cache: "no-store",
         redirect: "error",
         referrerPolicy: "no-referrer",
-        signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({ email: session.email, providerId: session.uid }),
+        signal: AbortSignal.any([session.signal, AbortSignal.timeout(10000)]),
+        body: JSON.stringify({ email, providerId: uid }),
       }),
     );
+    // Only a 2xx is success. Outages, throttling and an expired token are uncertain and left to
+    // a later session; any other refusal is final for this tree and never retried.
+    if (response.ok) outcome = "done";
+    else if (
+      ![401, 408, 429].includes(response.status) &&
+      response.status < 500
+    )
+      outcome = "refused";
   } catch {
-    reconciled.delete(session.uid);
+    // Unknown outcome: a later session may try again.
+  } finally {
+    if (ledger.get(uid) === "pending") {
+      if (outcome) ledger.set(uid, outcome);
+      else ledger.delete(uid);
+    }
   }
 }

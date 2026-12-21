@@ -29,12 +29,9 @@ export function destination(
   const next = safeReturn(returnTo);
   switch (access.kind) {
     case "guest":
-      return stage === "signin"
-        ? null
-        : withReturn(
-            "/login",
-            stage === "onboarding" ? "/onboarding" : returnTo,
-          );
+      // The original destination survives sign-in; an incomplete account is sent on to
+      // verification or onboarding with it.
+      return stage === "signin" ? null : withReturn("/login", returnTo);
     case "verify":
       return stage === "verify" ? null : withReturn("/verify-email", returnTo);
     case "onboarding":
