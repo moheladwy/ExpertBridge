@@ -233,12 +233,8 @@ export function validatePost({ title, content }: PostForm): PostErrors {
   return errors;
 }
 
-export const postMediaTypes = [
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "video/mp4",
-  "video/webm",
-];
-export const maxPostMedia = 10;
+// One media rule set (src/contracts/media.ts) for pickers, uploads and create requests.
+export {
+  uploadTypes as postMediaTypes,
+  maxAttachments as maxPostMedia,
+} from "./media";

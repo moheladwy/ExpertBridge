@@ -95,11 +95,9 @@ try {
   console.log(
     "PASS session replacement, forced socket loss, reconnect and logout on both hubs",
   );
-  const ungranted = `${origin}/objects/00000000-0000-0000-0000-000000000000`;
-  const rejected = await page.request.put(`${ungranted}?local=put`, {
-    data: "ungranted",
-  });
-  assert.equal(rejected.status(), 404);
+  const ungranted = `${origin}/eb413-media/00000000-0000-0000-0000-000000000000`;
+  const rejected = await page.request.put(ungranted, { data: "ungranted" });
+  assert.equal(rejected.status(), 403, "an unsigned PUT must be refused");
   assert.equal((await page.request.get(ungranted)).status(), 404);
   const video = execFileSync("ffmpeg", [
     "-v",
@@ -120,11 +118,16 @@ try {
     (data) => window.fixture.media(data),
     video.toString("base64"),
   );
+  // The server's S3Service signed both mismatched values; SigV4 refused them like S3 would.
+  assert.deepEqual(result.rejected, [
+    "Storage did not confirm the upload",
+    "Storage did not confirm the upload",
+  ]);
   assert.equal(result.width, 100);
   assert.ok(result.time > 0);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS isolated presign, PUT, readback, image decode, advancing WebM and removal",
+    "PASS S3Service presign with SigV4-checked PUT (exact signed values), readback, image decode, advancing WebM and removal",
     result,
   );
 } finally {

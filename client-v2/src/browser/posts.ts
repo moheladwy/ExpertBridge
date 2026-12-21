@@ -8,6 +8,7 @@ import {
   type PostForm,
 } from "../contracts/post";
 import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
+import { mediaBody } from "./storage";
 import type { Session } from "./session";
 
 const pageSize = 10;
@@ -90,10 +91,11 @@ export async function createPost(
 ) {
   if (Object.keys(validatePost(form)).length || media.length > maxPostMedia)
     throw new ApiFailure("invalid");
+  const list = mediaBody(media);
   const body = {
     title: form.title.trim(),
     content: form.content.trim(),
-    ...(media.length ? { media } : {}),
+    ...(list.length ? { media: list } : {}),
   };
   return projectFeedPost(
     await json(

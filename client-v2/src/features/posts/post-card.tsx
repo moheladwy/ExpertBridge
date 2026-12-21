@@ -116,37 +116,42 @@ export function PostTools({
   );
 }
 
-export function MediaGallery({
-  media,
-  limit = 4,
-}: {
-  media: Media[];
-  limit?: number;
-}) {
+/** Every accepted attachment is shown and has its own link: nothing past the first few is lost. */
+export function MediaGallery({ media }: { media: Media[]; limit?: number }) {
   if (!media.length) return null;
   return (
-    <div className="eb-media">
-      {media.slice(0, limit).map((m) =>
-        m.type.startsWith("video/") ? (
-          <video
-            key={m.url}
-            src={m.url}
-            controls
-            preload="metadata"
-            aria-label={m.name || "Attached video"}
-          />
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived media URLs cannot use the image optimizer
-          <img
-            key={m.url}
-            src={m.url}
-            alt={m.name || "Attached image"}
-            loading="lazy"
+    <ul className="eb-media" aria-label={`Attachments (${media.length})`}>
+      {media.map((m, i) => (
+        <li key={m.url} className="stack snug">
+          {m.type.startsWith("video/") ? (
+            <video
+              src={m.url}
+              controls
+              preload="metadata"
+              aria-label={m.name || "Attached video"}
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived media URLs cannot use the image optimizer
+            <img
+              src={m.url}
+              alt={m.name || "Attached image"}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+            />
+          )}
+          <a
+            className="small"
+            href={m.url}
+            target="_blank"
+            rel="noopener noreferrer"
             referrerPolicy="no-referrer"
-          />
-        ),
-      )}
-    </div>
+          >
+            Open {m.type.startsWith("video/") ? "video" : "image"} {i + 1} of{" "}
+            {media.length}
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -3,6 +3,7 @@ import { messaging } from "../../src/browser/messaging";
 import { observeInbox } from "../../src/browser/inbox";
 import { openChat } from "../../src/browser/chat";
 import { upload } from "../../src/browser/storage";
+import { mediaPolicy } from "../../src/contracts/media";
 if (location.origin !== "http://127.0.0.1:3478")
   throw Error("Local test host only");
 const owner = new SessionOwner();
@@ -59,19 +60,38 @@ export async function media(data: string) {
   );
   const video = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
   const s = begin("local-two");
-  const result = { width: 0, time: 0 };
+  // The policy the attachment picker builds from the production settings the host signs with.
+  const settings = mediaPolicy({
+    origin,
+    cacheControl: "public,max-age=31536000",
+    maxSize: "157286400",
+  });
+  if (!settings.ok) throw Error("Invalid media settings");
+  const target = { api: origin, ...settings.policy };
+  const result = { width: 0, time: 0, rejected: [] as string[] };
   try {
+    // A local limit sent as the signed value (the pre-fix 104857600) must fail the signature.
+    for (const wrong of [
+      { ...target, signedMaxSize: "104857600" },
+      { ...target, cacheControl: "private, no-store" },
+    ])
+      await upload(
+        s,
+        wrong,
+        new File([image], "square.png", { type: "image/png" }),
+        s.signal,
+      ).then(
+        () => {
+          throw Error("A mismatched signed value was accepted");
+        },
+        (e: Error) => result.rejected.push(e.message),
+      );
     for (const file of [
       new File([image], "square.png", { type: "image/png" }),
       new File([video], "motion.webm", { type: "video/webm" }),
     ]) {
-      const key = await upload(
-        s,
-        { api: origin, storage: origin },
-        file,
-        s.signal,
-      );
-      const url = origin + "/objects/" + key;
+      const key = await upload(s, target, file, s.signal);
+      const url = origin + "/eb413-media/" + key;
       try {
         const reply = await fetch(url, {
           credentials: "omit",

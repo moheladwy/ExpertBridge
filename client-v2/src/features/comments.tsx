@@ -448,8 +448,8 @@ function MemberCommentForm({
           setMessage(problem);
           return;
         }
-        if (files.uploading) {
-          setMessage("Wait for attachments to finish uploading.");
+        if (files.blocked) {
+          setMessage(files.blocked);
           return;
         }
         setBusy(true);

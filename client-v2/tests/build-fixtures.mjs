@@ -10,6 +10,10 @@ const env = {
   NEXT_PUBLIC_FIREBASE_PROJECT_ID: "demo-expertbridge",
   NEXT_PUBLIC_FIREBASE_APP_ID: "demo-test",
   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: "demo-expertbridge.firebaseapp.com",
+  // Storage origin and the production presigner values (tests/media-browser.mjs).
+  NEXT_PUBLIC_MEDIA_ORIGIN: "https://storage.example.invalid",
+  NEXT_PUBLIC_MEDIA_CACHE_CONTROL: "public,max-age=31536000",
+  NEXT_PUBLIC_MEDIA_MAX_SIZE: "157286400",
   W1_FIXTURES: "1",
   NEXT_TELEMETRY_DISABLED: "1",
 };

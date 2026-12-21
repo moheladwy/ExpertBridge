@@ -109,8 +109,8 @@ function Editor({
           setErrors(next);
           setMessage("");
           if (Object.keys(next).length) return;
-          if (files.uploading) {
-            setMessage("Wait for attachments to finish uploading.");
+          if (!id && files.blocked) {
+            setMessage(files.blocked);
             return;
           }
           setBusy(true);
