@@ -23,6 +23,19 @@ export type Uploader = (
 
 type Row = AttachmentRow & { file: File; control: AbortController | null };
 
+/**
+ * A row worth keeping across a remount of its composer (a route retry): the file, and the
+ * storage key when its upload finished. Anything unfinished comes back as failed and retryable,
+ * never as a request that silently restarts.
+ */
+export type KeptAttachment = {
+  file: File;
+  name: string;
+  type: string;
+  size: number;
+  key: string | null;
+};
+
 /** Why a composer with these rows cannot be submitted yet, or null. */
 export function blockedBy(rows: readonly AttachmentRow[]): string | null {
   const failed = rows.filter((r) => r.state === "failed").length;
@@ -128,6 +141,39 @@ export class AttachmentBatch {
   /** Attach again after `close()` with no rows (a remounted composer). */
   open() {
     this.#closed = false;
+  }
+
+  /** Every row as it can be kept across a remount (see `KeptAttachment`). */
+  stash(): KeptAttachment[] {
+    return this.#rows.map((row) => ({
+      file: row.file,
+      name: row.name,
+      type: row.type,
+      size: row.size,
+      key: row.state === "ready" ? row.key : null,
+    }));
+  }
+
+  /**
+   * Bring kept rows back after `open()`: uploaded ones stay ready with their keys, the others
+   * are failed and wait for an explicit retry or removal. Nothing is uploaded by restoring.
+   */
+  restore(kept: readonly KeptAttachment[]) {
+    if (this.#closed || !kept.length) return;
+    const room = Math.max(0, maxAttachments - this.#rows.length);
+    const restored = kept.slice(0, room).map((item): Row => ({
+      id: this.#next++,
+      name: item.name,
+      type: item.type,
+      size: item.size,
+      preview: this.preview(item.file),
+      state: item.key ? "ready" : "failed",
+      key: item.key,
+      file: item.file,
+      control: null,
+    }));
+    this.#rows = [...this.#rows, ...restored];
+    this.#emit();
   }
 
   /** Why the composer cannot be submitted yet, or null. */

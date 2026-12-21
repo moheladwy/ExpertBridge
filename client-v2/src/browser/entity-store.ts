@@ -48,6 +48,24 @@ export function applyChange<T extends Entity>(value: T, change: Change): T {
   }
 }
 
+/** The fields of a server answer that a confirmed change is about; the rest are not taken. */
+export function fieldsOf(change: Change, server: Entity): Partial<Entity> {
+  switch (change.type) {
+    case "vote":
+      return {
+        upvotes: server.upvotes,
+        downvotes: server.downvotes,
+        vote: server.vote,
+      };
+    case "replies":
+      return "replies" in server
+        ? { replies: server.replies }
+        : { comments: server.comments };
+    case "applied":
+      return "applied" in server ? { applied: server.applied } : {};
+  }
+}
+
 type Layer = { id: number; at: number; change: Change };
 type Entry<T> = {
   /** The last server value, or a confirmed local change applied to it. */
@@ -209,6 +227,26 @@ const slice = createSlice({
       const entry = entries(state, a.payload.kind)[a.payload.id];
       if (!entry) return;
       entry.layers = entry.layers.filter((l) => l.id !== a.payload.layer);
+      settle(entry);
+    },
+    confirmed(
+      state,
+      a: PayloadAction<{
+        kind: EntityKind;
+        id: string;
+        layer: number;
+        fields: Partial<Entity>;
+        at: number;
+      }>,
+    ) {
+      // A write answered with a whole DTO: only the fields that write is about are taken from
+      // it; its layer becomes part of the base, and every other confirmed change is kept.
+      const { kind, id, layer, fields, at } = a.payload;
+      const entry = entries(state, kind)[id];
+      if (!entry) return;
+      entry.base = { ...entry.base, ...fields } as Entity;
+      entry.at = Math.max(entry.at, at);
+      entry.layers = entry.layers.filter((l) => l.id !== layer);
       settle(entry);
     },
     adjusted(
@@ -424,14 +462,34 @@ export function createEntityStore({
     /**
      * Optimistic change. Returns an undo that removes only this change, rebased over whatever
      * happened since: other confirmed changes stay, and a newer server value already replaced it.
+     * `undo.confirm(server)` settles it from the write's answer, taking only the fields this
+     * change is about (a vote's counts and state): a reply count or an application confirmed
+     * while the write was in flight is never replaced by the answer's older copy of them.
      */
-    optimistic(kind: EntityKind, id: string, change: Change) {
-      if (!get(kind, id)) return () => {};
-      const layer = { id: ++layers, at: stamp(), change };
-      run(act.layered({ kind, id, layer }));
-      return () => {
-        run(act.unlayered({ kind, id, layer: layer.id }));
-      };
+    optimistic<K extends EntityKind>(kind: K, id: string, change: Change) {
+      const pending = { id: ++layers, at: 0, change };
+      const undo = Object.assign(
+        () => {
+          run(act.unlayered({ kind, id, layer: pending.id }));
+        },
+        {
+          confirm(server: EntityOf<K>) {
+            run(
+              act.confirmed({
+                kind,
+                id,
+                layer: pending.id,
+                fields: fieldsOf(change, server),
+                at: stamp(),
+              }),
+            );
+          },
+        },
+      );
+      if (!get(kind, id)) return undo;
+      pending.at = stamp();
+      run(act.layered({ kind, id, layer: pending }));
+      return undo;
     },
     /**
      * A confirmed change the server answered without a value (a reply was posted, an application

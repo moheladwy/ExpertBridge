@@ -9,7 +9,9 @@ import { useViewer } from "../entities";
 /**
  * Writes that every list and detail share. Each one is applied to the viewer's store that was
  * current when it started (a store of an ended session ignores it), so the feed, search, the
- * detail page and a later Back all show the same result. A failure removes only its own change.
+ * detail page and a later Back all show the same result. A failure removes only its own change;
+ * a success takes only the vote from the answer, so a reply count or an application confirmed
+ * while the vote was in flight is never replaced by the answer's older copy of them (L3).
  */
 export async function votePost(
   store: EntityStore,
@@ -21,7 +23,7 @@ export async function votePost(
   const undo = store.optimistic("post", post.id, { type: "vote", direction });
   try {
     const { vote } = await import("@/browser/posts");
-    store.put("post", await vote(session, api, post.id, direction));
+    undo.confirm(await vote(session, api, post.id, direction));
   } catch (error) {
     undo();
     throw error;
@@ -47,7 +49,7 @@ export async function voteJobPosting(
   const undo = store.optimistic("job", job.id, { type: "vote", direction });
   try {
     const { voteJob } = await import("@/browser/jobs");
-    store.put("job", await voteJob(session, api, job.id, direction));
+    undo.confirm(await voteJob(session, api, job.id, direction));
   } catch (error) {
     undo();
     throw error;

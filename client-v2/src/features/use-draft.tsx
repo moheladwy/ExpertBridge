@@ -1,6 +1,11 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { draftStore, localBackend, type SaveResult } from "@/browser/drafts";
+import {
+  draftStore,
+  heldStore,
+  localBackend,
+  type SaveResult,
+} from "@/browser/drafts";
 import { useDraftScope } from "./access";
 
 export type DraftStatus = SaveResult | "idle";
@@ -8,20 +13,27 @@ export type DraftStatus = SaveResult | "idle";
 /**
  * One editor's unsent work for the current owner (see `@/browser/drafts`): versioned, expiring
  * after 24 hours, kept in this tab's memory unless the editor opts in to `persist`, and cleared
- * from memory when the account changes. Editors only mount for a resolved member, so the
- * draft is read once, synchronously, when the editor mounts.
+ * from memory when the account or login changes. `sensitive` work (offers, applications,
+ * messages, profile edits) is kept only for the current session generation: a route retry
+ * brings it back, an ambiguous resume (BFCache, lock) or a new sign-in does not. Editors only
+ * mount for a resolved member, so the draft is read once, synchronously, when it mounts.
  */
 export function useDraft<T>({
   name,
   validate,
   persist = false,
+  sensitive = false,
 }: {
   name: string;
   /** Must be stable (module level): it is part of the store's identity. */
   validate: (value: unknown) => value is T;
   persist?: boolean;
+  sensitive?: boolean;
 }) {
-  const { owner, memory } = useDraftScope();
+  const scope = useDraftScope();
+  const { owner } = scope;
+  const memory = sensitive ? scope.sensitive : scope.memory;
+  const keep = persist && !sensitive;
   const store = useMemo(
     () =>
       owner
@@ -29,11 +41,11 @@ export function useDraft<T>({
             owner,
             name,
             memory,
-            persist: persist ? localBackend() : null,
+            persist: keep ? localBackend() : null,
             validate,
           })
         : null,
-    [owner, name, memory, persist, validate],
+    [owner, name, memory, keep, validate],
   );
   const [restored] = useState(() => store?.read() ?? null);
   const [status, setStatus] = useState<DraftStatus>("idle");
@@ -55,7 +67,7 @@ export function useDraft<T>({
     persist,
   };
 }
-export type Draft = ReturnType<typeof useDraft>;
+export type Draft<T = unknown> = ReturnType<typeof useDraft<T>>;
 
 /** Honest copy for where unsent work is; empty when there is nothing worth saying. */
 export function draftNote(status: DraftStatus, persist: boolean) {
@@ -68,9 +80,30 @@ export function draftNote(status: DraftStatus, persist: boolean) {
   return "";
 }
 
-/** Ask before the page unloads while unsent work would be lost (it is not saved on this device). */
-export function useLeaveWarning(dirty: boolean, status: DraftStatus) {
-  const risky = dirty && status !== "saved";
+/**
+ * The current owner's held objects for one editor (see `heldStore`), such as attachments: kept
+ * in this tab's memory for the current session generation across a remount of the editor (a
+ * route retry), never persisted, and gone with any new generation, login or account. Null
+ * while the owner is unknown, so nothing is held or restored for an unresolved identity.
+ */
+export function useHeld<T>(name: string) {
+  const { owner, sensitive } = useDraftScope();
+  return useMemo(
+    () => (owner ? heldStore<T>({ owner, name, memory: sensitive }) : null),
+    [owner, name, sensitive],
+  );
+}
+
+/**
+ * Ask before the page unloads while unsent work would be lost: text not saved on this device,
+ * or attachments (`media`), which are only ever kept in this tab.
+ */
+export function useLeaveWarning(
+  dirty: boolean,
+  status: DraftStatus,
+  media = false,
+) {
+  const risky = (dirty && status !== "saved") || media;
   useEffect(() => {
     if (!risky) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -88,9 +121,12 @@ export function useLeaveWarning(dirty: boolean, status: DraftStatus) {
 export function ConfirmDiscard({
   onKeep,
   onDiscard,
+  busy = false,
 }: {
   onKeep: () => void;
   onDiscard: () => void;
+  /** A submit is in flight: what it sends cannot be discarded meanwhile. */
+  busy?: boolean;
 }) {
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -108,7 +144,14 @@ export function ConfirmDiscard({
         >
           Keep editing
         </button>
-        <button type="button" className="btn eb-danger" onClick={onDiscard}>
+        <button
+          type="button"
+          className="btn eb-danger"
+          disabled={busy}
+          onClick={() => {
+            if (!busy) onDiscard();
+          }}
+        >
           Discard changes
         </button>
       </div>

@@ -94,7 +94,7 @@ export function Recovery({
       </div>
       <p className="muted">
         {left > 0
-          ? "Try again keeps unsent questions, jobs and comments. "
+          ? "Try again keeps unsent questions, jobs, comments, offers, applications, messages, profile edits and attachments. "
           : "Trying again did not help. "}
         Reloading or leaving may discard text you have not sent.
       </p>

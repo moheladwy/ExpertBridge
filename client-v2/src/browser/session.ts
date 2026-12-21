@@ -5,6 +5,8 @@ export interface Principal {
   readonly emailVerified: boolean;
   readonly displayName?: string | null;
   readonly photoURL?: string | null;
+  /** Firebase sign-in metadata; a fresh sign-in at the same UID changes `lastSignInTime`. */
+  readonly metadata?: { readonly lastSignInTime?: string };
   getIdToken(forceRefresh?: boolean): Promise<string>;
 }
 export class ExpiredSession extends Error {
@@ -30,6 +32,9 @@ export class SessionOwner {
     const displayName = user.displayName ?? null;
     const photoURL = user.photoURL ?? null;
     const key = JSON.stringify([uid, ++this.#generation]);
+    // One login across generations (a BFCache restore or a lock keeps it; a fresh sign-in at
+    // the same UID does not): what private in-memory work is scoped to, never the UID alone.
+    const login = JSON.stringify([uid, user.metadata?.lastSignInTime ?? null]);
     const assertCurrent = () => {
       if (
         controller.signal.aborted ||
@@ -58,6 +63,7 @@ export class SessionOwner {
     return Object.freeze({
       uid,
       key,
+      login,
       email,
       emailVerified,
       displayName,

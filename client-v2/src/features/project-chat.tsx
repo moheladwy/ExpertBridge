@@ -5,6 +5,9 @@ import type { Project } from "@/browser/project-store";
 import { openChat, type View } from "@/browser/chat";
 import { Button, Field } from "@/design-system/controls";
 import { Icon } from "@/design-system/identity";
+import { useDraft, useLeaveWarning } from "./use-draft";
+const isText = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0;
 const live = {
   connecting: "Connecting to live updates…",
   reconnecting: "Reconnecting…",
@@ -36,8 +39,25 @@ export function ProjectChat({
     history: "loading",
     messages: [],
   });
-  const [draft, change] = useState("");
+  // An unsent message is private: kept only in this tab's memory for this session (J16, L4),
+  // so a route retry brings it back; an ambiguous resume (BFCache, lock), a fresh sign-in,
+  // another account or logout never sees it.
+  const kept = useDraft<string>({
+    name: "chat:" + project.chatId,
+    validate: isText,
+    sensitive: true,
+  });
+  const [draft, setDraft] = useState(() => kept.restored ?? "");
   const [sending, busy] = useState(false);
+  // While a message is being sent the field is frozen, so its outcome (clearing the field
+  // after "sent") never discards text typed after it was sent (L5).
+  const inFlight = useRef(false);
+  const change = (next: string) => {
+    setDraft(next);
+    if (next) kept.save(next);
+    else kept.discard();
+  };
+  useLeaveWarning(Boolean(draft.trim()), kept.status);
   const [outcome, report] = useState<"" | "unknown" | "failed">("");
   const [behind, setBehind] = useState(false);
   const chat = useRef<ReturnType<typeof openChat> | null>(null);
@@ -162,13 +182,16 @@ export function ProjectChat({
           onSubmit={(e) => {
             e.preventDefault();
             const current = chat.current;
-            if (!current || blocked || !draft.trim()) return;
+            if (!current || blocked || inFlight.current || !draft.trim())
+              return;
+            inFlight.current = true;
             busy(true);
             void current
               .send(draft)
               .then((result) => {
                 if (current !== chat.current || access.session.signal.aborted)
                   return;
+                inFlight.current = false;
                 busy(false);
                 report(
                   result === "unknown" || result === "failed" ? result : "",
@@ -189,6 +212,7 @@ export function ProjectChat({
             value={draft}
             readOnly={sending}
             onChange={(event) => {
+              if (inFlight.current) return;
               change(event.target.value);
               report("");
             }}

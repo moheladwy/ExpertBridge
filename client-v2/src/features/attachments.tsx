@@ -3,11 +3,13 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { mediaPolicy, uploadAccept, maxAttachments } from "@/contracts/media";
 import type { Session } from "@/browser/session";
+import type { Held } from "@/browser/drafts";
 import {
   AttachmentBatch,
   blockedBy,
   type AttachmentRow,
   type AttachmentState,
+  type KeptAttachment,
 } from "./attachments-batch";
 
 // Inlined at build time; release builds fail without them (next.config.ts).
@@ -30,10 +32,26 @@ function megabytes(size: number) {
   return (size / (1024 * 1024)).toFixed(size < 1024 * 1024 ? 2 : 1) + " MB";
 }
 
-/** Shared media picker for posts, job postings and comments (presigned upload, then key + type). */
+/**
+ * Shared media picker for posts, job postings and comments (presigned upload, then key + type).
+ *
+ * - `held`: the owner's in-memory slot for this composer. Rows survive a remount of the
+ *   composer (a route retry): uploaded files keep their keys, unfinished ones return failed and
+ *   retryable. They are never persisted and are dropped with the owner's memory.
+ * - `frozen`: while the composer's submit is in flight, the files it is sending cannot be
+ *   added, removed or retried.
+ */
 export function useAttachments(
   member: { session: Session; origin: string },
-  label = "Attach media",
+  {
+    label = "Attach media",
+    held = null,
+    frozen = false,
+  }: {
+    label?: string;
+    held?: Held<KeptAttachment[]> | null;
+    frozen?: boolean;
+  } = {},
 ) {
   const [view, setView] = useState<{
     batch: AttachmentBatch | null;
@@ -62,9 +80,15 @@ export function useAttachments(
     return owned;
   }, [session, origin, policy]);
   useEffect(() => {
-    batch?.open();
-    return () => batch?.close();
-  }, [batch]);
+    if (!batch) return;
+    batch.open();
+    batch.restore(held?.take() ?? []);
+    return () => {
+      // Kept for this owner only; a holder of an earlier owner or login writes nothing.
+      held?.keep(batch.stash());
+      batch.close();
+    };
+  }, [batch, held]);
 
   // Rows emitted by an earlier owner's batch are never shown or submitted.
   const rows = view.batch === batch ? view.rows : [];
@@ -87,13 +111,14 @@ export function useAttachments(
         onChange={(e) => {
           const files = [...(e.target.files ?? [])];
           e.target.value = "";
+          if (frozen) return;
           setNotice(batch?.add(files) ?? "");
         }}
       />
       <button
         type="button"
         className="upload"
-        disabled={!batch || rows.length >= maxAttachments}
+        disabled={!batch || frozen || rows.length >= maxAttachments}
         onClick={() => picker.current?.click()}
       >
         <Icon name="paperclip" />
@@ -109,6 +134,10 @@ export function useAttachments(
           <p className="small" role="status" aria-live="polite">
             {settled} of {rows.length} attachments ready
             {blocked && settled < rows.length ? ` · ${blocked}` : ""}
+          </p>
+          <p className="small muted">
+            Attachments are kept in this tab only until you send. Leaving or
+            reloading the page drops them.
           </p>
           <progress
             value={settled}
@@ -160,7 +189,10 @@ export function useAttachments(
                     <button
                       type="button"
                       className="btn outline"
-                      onClick={() => batch?.retry(f.id)}
+                      disabled={frozen}
+                      onClick={() => {
+                        if (!frozen) batch?.retry(f.id);
+                      }}
                     >
                       Retry {f.name}
                     </button>
@@ -169,7 +201,10 @@ export function useAttachments(
                     type="button"
                     className="ico"
                     aria-label={"Remove " + f.name}
-                    onClick={() => batch?.remove(f.id)}
+                    disabled={frozen}
+                    onClick={() => {
+                      if (!frozen) batch?.remove(f.id);
+                    }}
                   >
                     <Icon name="x" />
                   </button>
@@ -187,6 +222,8 @@ export function useAttachments(
     /** Why the composer cannot submit yet (uploading or failed rows), or null. */
     blocked,
     uploading: blocked !== null,
+    /** Rows (sent or not) that only this tab holds: leaving the page would drop them. */
+    unsent: rows.length,
     /** Every attachment or an error; never a subset. */
     media: () => batch?.media() ?? [],
     reset: () => {
