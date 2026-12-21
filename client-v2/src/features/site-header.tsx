@@ -7,6 +7,7 @@ import { wrapModalFocus } from "@/design-system/modal-focus";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess, useAttempt } from "./access";
 import { BrandMark } from "./art";
+import { UnreadBadge } from "./unread-badge";
 
 const guestLinks = [
   { href: "/AboutUs", label: "About us" },
@@ -128,6 +129,7 @@ export function SiteHeader() {
           {items}
         </nav>
         <div className="end">
+          <UnreadBadge />
           <ThemeToggle />
           <span className="wideOnly row">{account}</span>
           <button

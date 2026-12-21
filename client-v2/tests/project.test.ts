@@ -62,7 +62,7 @@ const first = {
   content: "Monday at 10?",
   createdAt: "2026-01-01T10:00:00Z",
 };
-test("messages wait for group membership, reconcile buffer with history by ID, and stop on switch", async () => {
+test("messages load over REST at once, reconcile pushes with history by ID, and stop on switch", async () => {
   assert.ok(existsSync("src/browser/chat.ts"), "no chat owner");
   const { openChat } = await import("../src/browser/chat");
   const owner = new SessionOwner();
@@ -101,20 +101,24 @@ test("messages wait for group membership, reconcile buffer with history by ID, a
     },
   );
   try {
+    // History does not wait for the hub (#413 J7).
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(calls[0].url, origin + "/api/messages?chatId=" + chatId);
+    assert.deepEqual(visible, ["m1"]);
     receive(first);
     receive({ ...first, id: "m2" });
     receive({ ...first, id: "m4", chatId: id });
-    assert.deepEqual(visible, []);
-    assert.equal(calls.length, 0);
-    await ready();
     assert.deepEqual(visible, ["m1", "m2"]);
-    assert.equal(calls[0].url, origin + "/api/messages?chatId=" + chatId);
-    assert.equal(await chat.send(" Yes "), "sent");
-    assert.deepEqual(await calls[1].json(), { chatId, content: "Yes" });
-    assert.deepEqual(visible, ["m1", "m2", "m3"]);
-    disconnect();
     await ready();
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 2, "joining triggers one catch-up read");
+    assert.deepEqual(visible, ["m1"], "history is authoritative after a gap");
+    assert.equal(await chat.send(" Yes "), "sent");
+    assert.deepEqual(await calls[2].json(), { chatId, content: "Yes" });
+    assert.deepEqual(visible, ["m1", "m3"]);
+    disconnect();
+    assert.deepEqual(visible, ["m1", "m3"], "a dropped hub keeps history");
+    await ready();
+    assert.equal(calls.length, 4);
     assert.deepEqual(visible, ["m1"]);
     owner.clear();
     assert.equal(stopped, 1);
@@ -122,7 +126,7 @@ test("messages wait for group membership, reconcile buffer with history by ID, a
     receive({ ...first, id: "m9" });
     await ready();
     assert.deepEqual(visible, before);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
   } finally {
     chat.close();
     owner.clear();
@@ -156,7 +160,7 @@ test("lost POST response triggers a history reconciliation without resending; re
     },
   );
   try {
-    await ready();
+    await new Promise((r) => setTimeout(r, 5));
     assert.equal(await chat.send("Hello"), "unknown");
     assert.deepEqual(calls, ["GET", "POST", "GET"]);
     assert.equal(size, 1);

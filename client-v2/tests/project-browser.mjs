@@ -34,6 +34,8 @@ export async function projectFlow(browser, site, origin, id) {
     const calls = [];
     let outsider = false,
       channel;
+    const hub = { down: false };
+    let history = [message];
     await ctx.route("**/*", async (route) => {
       const req = route.request(),
         url = new URL(req.url());
@@ -75,17 +77,19 @@ export async function projectFlow(browser, site, origin, id) {
       if (url.pathname === "/api/jobs/" + id)
         return reply(job, outsider ? 404 : 200);
       if (url.pathname === "/api/messagingHub/negotiate")
-        return reply({
-          connectionId: "test-socket",
-          connectionToken: "test-session",
-          negotiateVersion: 1,
-          availableTransports: [
-            { transport: "WebSockets", transferFormats: ["Text"] },
-          ],
-        });
+        return hub.down
+          ? reply({}, 503)
+          : reply({
+              connectionId: "test-socket",
+              connectionToken: "test-session",
+              negotiateVersion: 1,
+              availableTransports: [
+                { transport: "WebSockets", transferFormats: ["Text"] },
+              ],
+            });
       if (url.pathname === "/api/messages") {
         if (req.method() === "GET" && url.searchParams.get("chatId") === chatId)
-          return reply([message]);
+          return reply(history);
         if (req.method() === "POST") {
           assert.deepEqual(req.postDataJSON(), {
             chatId,
@@ -141,15 +145,31 @@ export async function projectFlow(browser, site, origin, id) {
     await page.getByText("Bring the sketch.").waitFor();
     // Identity reconciliation (PUT /api/users) runs once per account, like the legacy client.
     assert.equal(calls.filter((c) => c[1] === "/api/users").length, 1);
+    assert.equal(
+      calls.filter((c) => c.join(" ") === "GET /api/notifications").length,
+      1,
+      "one session-owned inbox read for the shell badge",
+    );
+    // History is read at once (not after the hub joins), again on joining, then one POST.
+    // The shell's unread badge reads the inbox for the session (#413 J7).
     assert.deepEqual(
-      calls.map((c) => c[1]).filter((p) => p !== "/api/users"),
+      calls
+        .filter(
+          (c) =>
+            c[1] !== "/api/users" &&
+            c.join(" ") !== "GET /api/notifications" &&
+            c.join(" ") !== "POST /api/notificationsHub/negotiate",
+        )
+        .map((c) => c.join(" "))
+        .sort(),
       [
-        "/api/profiles",
-        "/api/jobs/" + id,
-        "/api/messagingHub/negotiate",
-        "/api/messages",
-        "/api/messages",
-      ],
+        "GET /api/jobs/" + id,
+        "GET /api/messages",
+        "GET /api/messages",
+        "GET /api/profiles",
+        "POST /api/messagingHub/negotiate",
+        "POST /api/messages",
+      ].sort(),
     );
     for (const width of [320, 375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
@@ -166,6 +186,59 @@ export async function projectFlow(browser, site, origin, id) {
           fullPage: true,
         });
     }
+    // J7: with the hub unavailable, history still loads and a deliberate send still works.
+    hub.down = true;
+    await page.reload();
+    await page
+      .getByText("Live updates are offline. Messages still load and send.")
+      .waitFor();
+    await page.getByText(message.content).waitFor();
+    await page.getByLabel("Write a message").fill("See you then.");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.getByText("See you then.").waitFor();
+    assert.equal(
+      await page.getByRole("alert").filter({ hasText: /\S/ }).count(),
+      0,
+    );
+    // Times are exact and the log follows the newest message, offering a jump when scrolled up.
+    hub.down = false;
+    history = Array.from({ length: 40 }, (_, i) => ({
+      ...message,
+      id: "h" + i,
+      content: "History line " + i,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 9, i)).toISOString(),
+    }));
+    await page.reload();
+    await page.getByText("Connected", { exact: true }).waitFor();
+    await page.getByText("History line 39").waitFor();
+    const log = page.getByRole("log", { name: "Messages" });
+    const atEnd = () =>
+      log.evaluate(
+        (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48,
+      );
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[role="log"]');
+      return el && el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    });
+    assert.equal(
+      await log.locator("time").first().getAttribute("datetime"),
+      history[0].createdAt,
+    );
+    await log.evaluate((el) => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    channel.send(
+      frame("ReceiveMessage", { ...message, id: "late", content: "Late line" }),
+    );
+    await page.getByRole("button", { name: "Jump to latest message" }).click();
+    assert.ok(await atEnd());
+    await page
+      .getByRole("button", { name: "Jump to latest message" })
+      .waitFor({ state: "detached" });
+    history = [message];
+    await page.reload();
+    await page.getByText("Connected", { exact: true }).waitFor();
     await page.getByLabel("Write a message").fill("unsent private text");
     await page.evaluate(() =>
       window.dispatchEvent(
@@ -192,8 +265,9 @@ export async function projectFlow(browser, site, origin, id) {
     calls.length = 0;
     await login();
     await page.getByText("Project not found or no longer available.").waitFor();
+    // Only the shell's session-owned inbox reads accompany the denied project read.
     assert.deepEqual(
-      calls.map((c) => c[1]),
+      calls.map((c) => c[1]).filter((p) => !p.startsWith("/api/notifications")),
       ["/api/profiles", "/api/jobs/" + id],
     );
     assert.ok(!(await page.content()).includes(job.title));

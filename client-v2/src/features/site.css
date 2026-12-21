@@ -475,6 +475,23 @@
   border-radius: 50%;
   font-weight: 600;
 }
+.eb-site .eb-bell {
+  position: relative;
+}
+.eb-site .eb-bell-count {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 0;
+  min-inline-size: 20px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
 .eb-site .avatar.big {
   width: 80px;
   height: 80px;

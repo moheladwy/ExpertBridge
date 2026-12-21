@@ -1,6 +1,6 @@
 import { SessionOwner } from "../../src/browser/session";
 import { messaging } from "../../src/browser/messaging";
-import { observeInbox } from "../../src/browser/inbox";
+import { openInbox } from "../../src/browser/inbox";
 import { openChat } from "../../src/browser/chat";
 import { upload } from "../../src/browser/storage";
 if (location.origin !== "http://127.0.0.1:3478")
@@ -21,9 +21,12 @@ function begin(value: string) {
 }
 export function connect(value = "local-one") {
   const s = begin(value);
-  observeInbox(s, origin, "worker", (rows, status) => {
-    phase = status;
-    notes = rows.map((n) => n.id);
+  // REST reads do not wait for the hub; `live` reports the push channel (#413 J7).
+  const inbox = openInbox(s, origin, "worker");
+  inbox.subscribe(() => {
+    const view = inbox.getSnapshot();
+    phase = view.live === "connecting" ? "joining" : view.live;
+    notes = view.rows.map((n) => n.id);
   });
   openChat(
     s,
