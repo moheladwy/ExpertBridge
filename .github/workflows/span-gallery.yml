@@ -62,7 +62,6 @@ jobs:
     timeout-minutes: 25
     env:
       NEXT_TELEMETRY_DISABLED: "1"
-      NETLIFY_CLI: netlify
     defaults:
       run:
         working-directory: client-v2
@@ -74,9 +73,20 @@ jobs:
         with:
           node-version-file: client-v2/.nvmrc
           cache: npm
-          cache-dependency-path: client-v2/package-lock.json
+          cache-dependency-path: |
+            client-v2/package-lock.json
+            client-v2/tests/hosting/netlify-cli/package-lock.json
       - run: npm ci --engine-strict
-      - run: npm install --global netlify-cli@27.31.0
+      # netlify-cli and its whole dependency tree come from a lockfile (#413 L6): a floating
+      # global install resolved a dependency published seconds earlier and failed with E404.
+      # Installed outside client-v2 so its node_modules never joins the app's typecheck.
+      - name: Install netlify-cli from tests/hosting/netlify-cli/package-lock.json
+        run: |
+          cli="$RUNNER_TEMP/netlify-cli"
+          mkdir -p "$cli"
+          cp tests/hosting/netlify-cli/package.json tests/hosting/netlify-cli/package-lock.json "$cli/"
+          npm ci --prefix "$cli" --no-audit --no-fund
+          echo "NETLIFY_CLI=$cli/node_modules/.bin/netlify" >> "$GITHUB_ENV"
       # Edge functions (the proxy) run on a global Deno in ^2.4.2; --offline does not download one.
       - uses: denoland/setup-deno@v2
         with:

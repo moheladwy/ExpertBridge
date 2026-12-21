@@ -88,6 +88,27 @@ export async function continuityFlow(browser, site, origin, id) {
     arabicName: "موضوع " + i,
   }));
   const state = { p0Up: 39, p0Voted: false, applied: false, jobUp: 0 };
+  // The API's thread for the first post. Like the API, a reply it accepted is in every later
+  // read (#413 L6: a stateless thread made the follow-up read hide the accepted reply).
+  const thread = [
+    {
+      id: id.slice(0, -1) + "7",
+      postId: id,
+      authorId: other,
+      content: "Test a water-based finish on the underside first.",
+      replies: [
+        {
+          id: id.slice(0, -1) + "8",
+          postId: id,
+          authorId: other,
+          content: "How long should I let it cure?",
+          replies: [],
+        },
+      ],
+    },
+  ];
+  const threadSize = () =>
+    thread.reduce((n, row) => n + 1 + row.replies.length, 0);
   const gates = { posts: deferred(), jobs: deferred() };
   const now = Date.now();
   const post = (i) => ({
@@ -115,7 +136,7 @@ export async function continuityFlow(browser, site, origin, id) {
     ).toISOString(),
     upvotes: i === 0 ? state.p0Up : 3,
     downvotes: i === 0 ? 1 : 0,
-    comments: i === 0 ? 2 : 0,
+    comments: i === 0 ? threadSize() : 0,
     isUpvoted: i === 0 && state.p0Voted,
     isDownvoted: false,
     tags: i === 0 ? tags : [],
@@ -173,24 +194,7 @@ export async function continuityFlow(browser, site, origin, id) {
         });
       }
       if (c.path === `/api/posts/${id}` && c.m === "GET") return send(post(0));
-      if (c.path === `/api/posts/${id}/comments`)
-        return send([
-          {
-            id: id.slice(0, -1) + "7",
-            postId: id,
-            authorId: other,
-            content: "Test a water-based finish on the underside first.",
-            replies: [
-              {
-                id: id.slice(0, -1) + "8",
-                postId: id,
-                authorId: other,
-                content: "How long should I let it cure?",
-                replies: [],
-              },
-            ],
-          },
-        ]);
+      if (c.path === `/api/posts/${id}/comments`) return send(thread);
       if (c.path === `/api/posts/${id}/upvote`) {
         state.p0Up = 40;
         state.p0Voted = true;
@@ -199,20 +203,20 @@ export async function continuityFlow(browser, site, origin, id) {
       if (c.path === `/api/posts/${ids[1]}/upvote`) return send({}, 409);
       if (c.path === `/api/posts/${ids[2]}` && c.m === "DELETE")
         return send({}, 204);
-      if (c.path === "/api/comments" && c.m === "POST")
-        return send(
-          {
-            id: id.slice(0, -1) + "9",
-            postId: id,
-            authorId: me,
-            author: { id: me, firstName: "Me", lastName: "Member" },
-            content: c.body.content,
-            createdAt: new Date().toISOString(),
-            upvotes: 0,
-            downvotes: 0,
-          },
-          201,
-        );
+      if (c.path === "/api/comments" && c.m === "POST") {
+        const saved = {
+          id: id.slice(0, -1) + "9",
+          postId: id,
+          authorId: me,
+          author: { id: me, firstName: "Me", lastName: "Member" },
+          content: c.body.content,
+          createdAt: new Date().toISOString(),
+          upvotes: 0,
+          downvotes: 0,
+        };
+        thread.push({ ...saved, replies: [] });
+        return send(saved, 201);
+      }
       if (c.path === `/api/jobpostings/${id}` && c.m === "GET")
         return send(job(0));
       if (c.path === `/api/jobpostings/${id}/apply`) {
@@ -233,6 +237,29 @@ export async function continuityFlow(browser, site, origin, id) {
     "w10-user",
   );
   const { page, calls, errors, ctx } = run;
+  const answer = "Thanks, oil it is.";
+  // This viewer's own thread reads (anonymous visibility reads use the same path).
+  const threadReads = () =>
+    calls.filter(
+      (c) => c.m === "GET" && c.auth && c.path === `/api/posts/${id}/comments`,
+    ).length;
+  // #413 L6: the accepted reply is server state. After the next thread read of this viewer
+  // has answered, the row and the count must be shown and stay shown, not merely flash
+  // between the reply and that read.
+  async function settledReply(readsBefore) {
+    for (let i = 0; i < 200 && threadReads() <= readsBefore; i++)
+      await page.waitForTimeout(50);
+    assert.ok(threadReads() > readsBefore, "no thread read after the reply");
+    const row = page.getByText(answer, { exact: true });
+    const count = page.getByRole("link", { name: "3 replies" });
+    await row.waitFor();
+    await count.first().waitFor();
+    for (let i = 0; i < 10; i++) {
+      await page.waitForTimeout(100);
+      assert.equal(await row.count(), 1, "settled reply row");
+      assert.ok(await count.count(), "settled reply count");
+    }
+  }
   try {
     // Short enough that two cards overflow, so the end of the list starts off screen.
     await page.setViewportSize({ width: 1280, height: 420 });
@@ -302,9 +329,10 @@ export async function continuityFlow(browser, site, origin, id) {
     await page.getByRole("button", { name: "Upvote, 38 net votes" }).click();
     await page.getByRole("button", { name: "Upvote, 39 net votes" }).waitFor();
     await page.getByRole("link", { name: "2 replies" }).waitFor();
-    await page.getByLabel("Your reply").fill("Thanks, oil it is.");
+    await page.getByLabel("Your reply").fill(answer);
+    const beforeReply = threadReads();
     await page.getByRole("button", { name: "Post reply" }).click();
-    await page.getByRole("link", { name: "3 replies" }).waitFor();
+    await settledReply(beforeReply);
     gates.posts.resolve();
     await page.waitForTimeout(300);
     await page.goBack();
@@ -344,14 +372,32 @@ export async function continuityFlow(browser, site, origin, id) {
       post(4).title,
       post(5).title,
     ]);
-    // History-aware Back from a detail page returns to the list it came from.
+    // History-aware Back from a detail page returns to the list it came from. The reply is
+    // still there on the warm detail page once its thread is read again (#413 L6).
+    let reads = threadReads();
     await page.getByRole("link", { name: post(0).title }).click();
     await page.waitForURL(site + "/feed/" + id);
+    await settledReply(reads);
     await page.getByRole("link", { name: "Back to feed" }).click();
     await page.waitForURL(site + "/home");
     await page.getByRole("link", { name: post(5).title }).waitFor();
+    await cards.first().getByRole("link", { name: "3 replies" }).waitFor();
+    // L6: after Back and Forward to the discussion, and after a refresh of it, the settled
+    // row and count come from the server's thread, which now holds the reply.
+    reads = threadReads();
+    await page.goForward();
+    await page.waitForURL(site + "/feed/" + id);
+    await settledReply(reads);
+    reads = threadReads();
+    await page.reload();
+    await settledReply(reads);
+    assert.equal(
+      calls.filter((c) => c.m === "POST" && c.path === "/api/comments").length,
+      1,
+      "the reply was sent once",
+    );
     console.log(
-      "PASS J10 post feed: auto paging, held append across detail writes and Back, cursor, scroll, no duplicates or resurrection, rollback; J11 shared card",
+      "PASS J10 post feed: auto paging, held append across detail writes and Back, cursor, scroll, no duplicates or resurrection, rollback; J11 shared card; L6 settled reply row and count after the re-read, Back, Forward and refresh",
     );
 
     // Jobs: an append held while applying and voting on the detail page.
