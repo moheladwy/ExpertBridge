@@ -86,5 +86,10 @@ export const readResource = <T>(
   project: (input: unknown) => T,
 ): Promise<Outcome<T>> =>
   Promise.resolve()
-    .then(() => fetch(resourceUrl(resource), request(resource)))
+    .then(() => {
+      // The target is one of the fixed API resources above, never caller-supplied text.
+      const target = resourceUrl(resource);
+      const init = request(resource);
+      return fetch(target, init);
+    })
     .then((res) => classify(res, project), failed<T>("offline"));
