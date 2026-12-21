@@ -40,9 +40,17 @@ const raw = {
 test("public profiles never carry email, phone or user ids", () => {
   const p = projectProfile(raw);
   assert.equal(p.name, "Dina Fathy");
-  assert.equal(p.upvotes, 282);
+  // Question totals stay post-only; answer votes are a separate score (J17).
+  assert.equal(p.upvotes, 200);
+  assert.equal(p.downvotes, 1);
+  assert.equal(p.answerScore, 80);
   assert.doesNotMatch(JSON.stringify(p), /private\.example|\+2010|hidden-user/);
-  assert.equal(projectOwnProfile(raw).phoneNumber, "+201000000000");
+  // The owner's projection drops contact fields too (J1).
+  assert.equal("phoneNumber" in projectOwnProfile(raw), false);
+  assert.doesNotMatch(
+    JSON.stringify(projectOwnProfile(raw)),
+    /private\.example|\+2010/,
+  );
   assert.doesNotMatch(
     JSON.stringify(projectPerson({ ...raw, rank: 1 })),
     /private\.example|\+2010/,
@@ -78,26 +86,20 @@ test("profile validation mirrors the API", () => {
     lastName: "O'Neil-Fathy",
     username: "dina.f",
     jobTitle: "Architect",
-    phoneNumber: "+201000000000",
     bio: "",
-    skills: "Oak, Interiors, Oak",
+    skills: ["Oak", "Interiors", "oak"],
   };
   assert.deepEqual(validateProfile(ok), {});
   assert.deepEqual(profileBody(ok).skills, ["Oak", "Interiors"]);
-  assert.equal(profileBody(ok).bio, null);
+  assert.equal("bio" in profileBody(ok), false);
+  assert.equal("phoneNumber" in profileBody(ok), false);
   const bad = validateProfile({
     ...ok,
     firstName: "دينا",
     username: "bad name",
-    phoneNumber: "123",
     bio: "<script>x</script>",
   });
-  assert.deepEqual(Object.keys(bad).sort(), [
-    "bio",
-    "firstName",
-    "phoneNumber",
-    "username",
-  ]);
+  assert.deepEqual(Object.keys(bad).sort(), ["bio", "firstName", "username"]);
   // Unclosed or spaced script tags are rejected too (CodeQL js/bad-tag-filter).
   for (const bio of ["<SCRIPT >alert(1)", "x </script >", "<script\nsrc=x>"])
     assert.ok(validateProfile({ ...ok, bio }).bio, bio);
@@ -152,7 +154,7 @@ test("search and profile requests encode input and stay anonymous for guests", a
   );
   assert.equal(
     new URL(calls[1].url).search,
-    "?query=oak&limit=20&isRemote=false&minBudget=10",
+    "?query=oak&limit=100&isRemote=false&minBudget=10",
   );
   const session = {
     uid: "u",

@@ -5,6 +5,7 @@ import { Icon } from "@/design-system/identity";
 import type { Notice } from "@/browser/inbox";
 import { MemberGate, type Member } from "./member-gate";
 import { ago } from "./posts/post-card";
+import { ExactTime } from "./exact-time";
 
 type Phase = "joining" | "live" | "offline";
 
@@ -123,7 +124,12 @@ function Inbox({ member }: { member: Member }) {
                 <span className="small muted">
                   {!n.isRead && <span className="eb-dot" aria-hidden="true" />}
                   {n.isRead ? "Read" : "Unread"}
-                  {n.createdAt ? " · " + ago(n.createdAt) : ""}
+                  {n.createdAt && (
+                    <>
+                      {" · "}
+                      <ExactTime iso={n.createdAt} label={ago} />
+                    </>
+                  )}
                 </span>
                 {!n.isRead && (
                   <button

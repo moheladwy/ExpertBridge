@@ -9,12 +9,17 @@ import type { FeedPost } from "@/contracts/post";
 import {
   jobFilterParams,
   readJobFilters,
+  searchable,
+  searchLimit,
+  searchMin,
   searchQuery,
   type JobFilters,
   type PersonResult,
 } from "@/contracts/profile";
+import { pageStore, recentOwner, saveRecent } from "@/browser/recent-searches";
 import { useAccess } from "../access";
 import { ago, Byline } from "../posts/post-card";
+import { Avatar } from "../profiles/avatar";
 
 export type Kind = "p" | "u" | "jobs";
 type Results =
@@ -22,7 +27,10 @@ type Results =
   | { kind: "u"; rows: PersonResult[] }
   | { kind: "jobs"; rows: JobPosting[] };
 
-/** C15–C17: the URL is the only search state, so refresh, back and shared links reproduce results. */
+/**
+ * C15–C17: the URL is the search state, so refresh, back and shared links reproduce results.
+ * Results belong to one session, query and attempt; anything else is never shown.
+ */
 export function Search({ kind }: { kind: Kind }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -31,20 +39,27 @@ export function Search({ kind }: { kind: Kind }) {
   const session = access.kind === "ready" ? access.session : null;
   const filters = readJobFilters(params);
   const query = searchQuery(params.get("query"));
+  const valid = searchable(query);
   const signature =
     kind === "jobs" ? jobFilterParams(filters).toString() : query;
   const [draft, setDraft] = useState({ sig: signature, filters });
   if (draft.sig !== signature) setDraft({ sig: signature, filters });
+  const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<
-    { sig: string; data: Results } | { sig: string; error: true } | null
+    { key: string; data: Results } | { key: string; error: true } | null
   >(null);
   const inputId = useId();
   const ready = access.kind !== "checking";
+  const key = JSON.stringify([
+    session?.key ?? "guest",
+    kind,
+    signature,
+    attempt,
+  ]);
   useEffect(() => {
-    if (!ready || !query) return;
+    if (!ready || !valid) return;
     let live = true;
     const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
-    const key = kind + ":" + signature;
     import("@/browser/profiles")
       .then(async (p): Promise<Results> =>
         kind === "p"
@@ -61,23 +76,34 @@ export function Search({ kind }: { kind: Kind }) {
               },
       )
       .then((data) => {
-        if (live) setResult({ sig: key, data });
+        if (live) setResult({ key, data });
       })
       .catch(() => {
-        if (live) setResult({ sig: key, error: true });
+        if (live) setResult({ key, error: true });
       });
     return () => {
       live = false;
     };
-  }, [ready, query, kind, signature, session]);
-  const current =
-    result && result.sig === kind + ":" + signature ? result : null;
+  }, [ready, valid, query, kind, signature, session, key]);
+  const current = result && result.key === key ? result : null;
+  const failed = !!current && "error" in current;
   const go = (f: JobFilters) => {
+    const q = searchQuery(f.query);
+    const owner = recentOwner(access);
+    if (owner && searchable(q))
+      saveRecent(pageStore(), owner, { term: q, kind });
     const p =
       kind === "jobs"
-        ? jobFilterParams(f)
-        : new URLSearchParams(f.query ? { query: f.query } : {});
-    router.push(path + (p.size ? "?" + p : ""));
+        ? jobFilterParams({ ...f, query: q })
+        : new URLSearchParams(q ? { query: q } : {});
+    const next = p.toString();
+    const now =
+      kind === "jobs"
+        ? signature
+        : new URLSearchParams(query ? { query } : {}).toString();
+    // Submitting the same search again (for example after a failure) retries it.
+    if (next === now) setAttempt((n) => n + 1);
+    else router.push(path + (next ? "?" + next : ""));
   };
   const tabHref = (k: Kind) =>
     `/search/${k}` + (query ? "?query=" + encodeURIComponent(query) : "");
@@ -94,7 +120,7 @@ export function Search({ kind }: { kind: Kind }) {
           role="search"
           onSubmit={(e) => {
             e.preventDefault();
-            go({ ...f, query: searchQuery(f.query) });
+            go(f);
           }}
         >
           <label htmlFor={inputId} className="eb-visually-hidden">
@@ -140,17 +166,36 @@ export function Search({ kind }: { kind: Kind }) {
         <div role="status" aria-live="polite">
           {!query ? (
             <p className="muted">Type a word or phrase to search.</p>
+          ) : !valid ? (
+            <p className="alert">
+              Type at least {searchMin} characters to search.
+            </p>
           ) : !current ? (
             <p className="muted">Searching…</p>
-          ) : "error" in current ? (
+          ) : failed ? (
             <p className="alert">Search is unavailable. Try again.</p>
           ) : (
             <p>
               {count} {count === 1 ? "result" : "results"} for “
               <bdi>{query}</bdi>”
+              {count >= searchLimit
+                ? ` (the ${searchLimit} closest matches)`
+                : ""}
             </p>
           )}
         </div>
+        {failed && (
+          <button
+            type="button"
+            className="btn outline"
+            onClick={() => {
+              setAttempt((n) => n + 1);
+            }}
+          >
+            <Icon name="refresh-cw" />
+            Try again
+          </button>
+        )}
         {current &&
           "data" in current &&
           current.data.kind === "p" &&
@@ -177,13 +222,16 @@ export function Search({ kind }: { kind: Kind }) {
           current.data.rows.map((person) => (
             <article className="stack card" key={person.id}>
               <div className="by">
-                <span className="avatar" aria-hidden="true">
-                  {person.initials || "?"}
-                </span>
+                <Avatar photo={person.photo} initials={person.initials} />
                 <div>
                   <b>
                     <bdi>{person.name}</bdi>
                   </b>
+                  {person.username && (
+                    <small className="mono">
+                      @<bdi>{person.username}</bdi>
+                    </small>
+                  )}
                   {person.jobTitle && <small>{person.jobTitle}</small>}
                 </div>
               </div>
@@ -234,7 +282,7 @@ export function Search({ kind }: { kind: Kind }) {
             aria-label="Filter jobs"
             onSubmit={(e) => {
               e.preventDefault();
-              go({ ...f, query: searchQuery(f.query) });
+              go(f);
             }}
           >
             <h2 className="eb-h3">Filter jobs</h2>

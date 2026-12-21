@@ -1,6 +1,7 @@
 import type { Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
 import { providerNames } from "../contracts/account-form";
+import { providerPhoto } from "./provider-photo";
 import type { Principal } from "./session";
 export type Account =
   | { kind: "ready" | "onboarding"; profileId: string }
@@ -170,7 +171,11 @@ export async function reconcile(
         redirect: "error",
         referrerPolicy: "no-referrer",
         signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({ email: session.email, providerId: session.uid }),
+        body: JSON.stringify({
+          email: session.email,
+          providerId: session.uid,
+          ...providerPhoto(session),
+        }),
       }),
     );
   } catch {

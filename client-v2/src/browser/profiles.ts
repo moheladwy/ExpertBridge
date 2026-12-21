@@ -6,6 +6,8 @@ import {
   projectPaged,
   projectPerson,
   projectProfile,
+  searchable,
+  searchLimit,
   searchQuery,
   validateProfile,
   type JobFilters,
@@ -44,6 +46,7 @@ export async function publicProfile(
   if (p.id !== id) throw new ApiFailure("missing");
   return p;
 }
+/** PUT the editable fields only: never a contact field, never a flattened skill string. */
 export async function updateProfile(
   session: Session,
   api: string,
@@ -61,6 +64,7 @@ export async function updateProfile(
     ),
   );
 }
+/** True or false only from a definite API answer; failures reject instead of guessing. */
 export async function usernameAvailable(
   session: Session,
   api: string,
@@ -77,7 +81,8 @@ export async function usernameAvailable(
       { send },
     ),
   );
-  return v === true;
+  if (typeof v !== "boolean") throw new ApiFailure("unavailable");
+  return v;
 }
 const history = (page: number) =>
   `?page=${Math.max(1, Math.floor(page))}&pageSize=10&sortBy=createdAt&order=desc`;
@@ -122,22 +127,26 @@ export async function profileAnswers(
   );
 }
 
-const q = (s: string) => encodeURIComponent(searchQuery(s));
+/** A normalized query within the API's 2–200 rule, or an `invalid` failure before transport. */
+function searchTerm(query: string) {
+  const q = searchQuery(query);
+  if (!searchable(q)) throw new ApiFailure("invalid");
+  return q;
+}
+// The API applies Take(limit) without paging, so request its maximum (the legacy value).
+const limit = String(searchLimit);
 export async function searchPosts(
   session: Session | null,
   api: string,
   query: string,
   send?: Send,
 ) {
+  const p = new URLSearchParams({ query: searchTerm(query), limit });
   return listOf(
     await json(
-      await apiRequest(
-        session,
-        api,
-        "GET",
-        `/api/search/posts?query=${q(query)}&limit=20`,
-        { send },
-      ),
+      await apiRequest(session, api, "GET", `/api/search/posts?${p}`, {
+        send,
+      }),
     ),
     projectFeedPost,
   );
@@ -148,15 +157,12 @@ export async function searchPeople(
   query: string,
   send?: Send,
 ) {
+  const p = new URLSearchParams({ query: searchTerm(query), limit });
   return listOf(
     await json(
-      await apiRequest(
-        session,
-        api,
-        "GET",
-        `/api/search/users?query=${q(query)}&limit=20`,
-        { send },
-      ),
+      await apiRequest(session, api, "GET", `/api/search/users?${p}`, {
+        send,
+      }),
     ),
     projectPerson,
   );
@@ -168,8 +174,8 @@ export async function searchJobs(
   send?: Send,
 ) {
   const p = new URLSearchParams({
-    query: searchQuery(f.query),
-    limit: "20",
+    query: searchTerm(f.query),
+    limit,
     isRemote: String(f.isRemote),
   });
   if (f.area) p.set("area", f.area);

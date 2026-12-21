@@ -3,6 +3,31 @@ import type { Session } from "./session";
 
 export type Send = (req: Request) => Promise<Response>;
 
+// RFC 3986 path characters; the path never carries a query, fragment or traversal.
+const pathPattern = /^\/api(?:\/[A-Za-z0-9\-._~%!$&'()*+,;=:@]+)+$/;
+/**
+ * Validate the pathname and the query separately: query data (for example "oak..wood")
+ * is opaque and only needs to be a well-formed, fragment-free query string.
+ */
+export function apiPath(path: string) {
+  const mark = path.indexOf("?");
+  const pathname = mark === -1 ? path : path.slice(0, mark);
+  const query = mark === -1 ? "" : path.slice(mark + 1);
+  const segmentOk = (s: string) => {
+    try {
+      const d = decodeURIComponent(s);
+      return d !== "." && d !== ".." && !/[/\\]/.test(d);
+    } catch {
+      return false;
+    }
+  };
+  return (
+    pathPattern.test(pathname) &&
+    pathname.split("/").slice(1).every(segmentOk) &&
+    !/[#\s\p{Cc}]/u.test(query)
+  );
+}
+
 /**
  * One request path for every browser API call: bearer only when a session exists,
  * no cookies, no redirects, bounded time, and the session must still own the result.
@@ -18,8 +43,7 @@ export async function apiRequest(
     signal,
   }: { body?: unknown; send?: Send; signal?: AbortSignal } = {},
 ) {
-  if (!path.startsWith("/api/") || path.includes("//") || path.includes(".."))
-    throw Error("Unexpected API path");
+  if (!apiPath(path)) throw Error("Unexpected API path");
   const headers = new Headers({ Accept: "application/json" });
   if (session) {
     const bearer = await session.token();
