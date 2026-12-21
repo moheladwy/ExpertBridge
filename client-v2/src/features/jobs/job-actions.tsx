@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
-import { validateApply } from "@/contracts/job";
+import { validateApply, type JobPosting } from "@/contracts/job";
 import { amountHint, moneyBounds, readMoney } from "@/contracts/money";
 import { withReturn } from "@/contracts/return-to";
+import type { EntityStore } from "@/browser/entity-store";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
 import { CommentForm, questionCopy } from "../comments";
+import type { Member } from "../member-gate";
 import { MediaGallery } from "../posts/post-card";
 import { useEntity, useViewer } from "../entities";
 import { OwnerTools } from "../posts/owner-tools";
@@ -19,17 +21,8 @@ import { removeJobPosting, voteJobPosting } from "../posts/mutations";
 export function JobActions({ id, self }: { id: string; self: string }) {
   const access = useAccess();
   const member = access.kind === "ready" ? access : null;
-  const router = useRouter();
   // The same viewer snapshot JobVotes uses: one read per job, retryable, cleared on success.
   const { store, value: job, snapshot, retry } = useEntity("job", id);
-  const failed = snapshot.status === "failed" && !job;
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ offeredCost: "", coverLetter: "" });
-  const [errors, setErrors] = useState<ReturnType<typeof validateApply>>({});
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const coverId = useId();
-
   if (access.kind === "checking") return null;
   if (!member)
     return (
@@ -39,23 +32,53 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         </Link>
       </div>
     );
-  if (failed)
-    return (
-      <div className="stack snug">
-        <p role="status" className="muted">
-          Your application status is unavailable.
-        </p>
-        <button type="button" className="btn outline" onClick={retry}>
-          Try again
-        </button>
-      </div>
-    );
+  // A failed read is always retryable, even while a copy this viewer loaded earlier is shown.
+  const retrying = snapshot.status === "failed" && (
+    <div className="stack snug">
+      <p role="status" className="muted">
+        {job
+          ? "Your application status could not be refreshed. Showing what you loaded earlier."
+          : "Your application status is unavailable."}
+      </p>
+      <button type="button" className="btn outline" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  );
   if (!job)
     return (
-      <p role="status" className="muted">
-        Checking your access…
-      </p>
+      retrying || (
+        <p role="status" className="muted">
+          Checking your access…
+        </p>
+      )
     );
+  return (
+    <>
+      {retrying}
+      <ApplyPanel id={id} job={job} member={member} store={store} />
+    </>
+  );
+}
+
+function ApplyPanel({
+  id,
+  job,
+  member,
+  store,
+}: {
+  id: string;
+  job: JobPosting;
+  member: Member;
+  store: EntityStore | null;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ offeredCost: "", coverLetter: "" });
+  const [errors, setErrors] = useState<ReturnType<typeof validateApply>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const coverId = useId();
   if (job.author.profileId === member.profileId)
     return (
       <div className="actions">
@@ -113,8 +136,9 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         try {
           const jobs = await import("@/browser/jobs");
           await jobs.apply(member.session, member.origin, id, form);
-          // The feed shows the application on Back without a re-read.
-          store?.put("job", { ...job, applied: true });
+          // The feed shows the application on Back without a re-read. Only the applied flag
+          // changes: a vote or count that changed meanwhile is kept.
+          store?.adjust("job", id, { type: "applied" });
         } catch (error) {
           const { failureCopy, ApiFailure } = await import("@/browser/api");
           setMessage(

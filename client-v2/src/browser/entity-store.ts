@@ -1,19 +1,64 @@
-import type { FeedPost } from "../contracts/post";
+import {
+  configureStore,
+  createSlice,
+  type PayloadAction,
+  type UnknownAction,
+} from "@reduxjs/toolkit";
+import { applyVote, type FeedPost } from "../contracts/post";
 import type { JobPosting } from "../contracts/job";
 import { ApiFailure, type Failure } from "./api";
 import type { Cursor } from "./posts";
-import type { Session } from "./session";
 
 /**
- * One viewer-scoped cache for posts and job postings: the warm feeds, their entities and the
- * detail snapshots. A store belongs to one session generation (or the guest view) of this
- * browser tree; switching accounts, a fresh login with the same UID, or logout replaces it.
- * Feed rows reference entities by ID, so a vote, reply count or application made on a detail
- * page is what the feed shows on Back, and a removed ID is never resurrected by a late page.
+ * The viewer cache for posts and job postings: warm feeds, their entities and detail snapshots.
+ * It is a Redux Toolkit store created per React tree for one session generation (or the guest
+ * view) and passed down by context, never looked up from module state. A store bound to an ended
+ * generation ignores every later write, so a late response of one account cannot reach the next.
+ *
+ * Feed rows reference entities by ID, so a vote, reply count or application made on a detail page
+ * is what the feed and search show on Back. Each entity keeps its last server value (`base`) and
+ * the optimistic changes still pending over it (`layers`); the shown value is the layers applied
+ * in order over the base. A failed write removes only its own layer, so it reverts that change
+ * and keeps every other confirmed change made meanwhile (for example a reply count).
  */
 export type EntityKind = "post" | "job";
-type EntityOf<K extends EntityKind> = K extends "post" ? FeedPost : JobPosting;
-type Stamped<T> = { value: T; at: number };
+export type EntityOf<K extends EntityKind> = K extends "post"
+  ? FeedPost
+  : JobPosting;
+type Entity = FeedPost | JobPosting;
+
+/** Serializable local changes, applied over a server value. */
+export type Change =
+  | { type: "vote"; direction: "up" | "down" }
+  /** Replies of a post or questions of a job. */
+  | { type: "replies"; delta: number }
+  /** The viewer applied for this job. */
+  | { type: "applied" };
+
+export function applyChange<T extends Entity>(value: T, change: Change): T {
+  switch (change.type) {
+    case "vote":
+      return applyVote(value, change.direction);
+    case "replies":
+      return "replies" in value
+        ? { ...value, replies: Math.max(0, value.replies + change.delta) }
+        : { ...value, comments: Math.max(0, value.comments + change.delta) };
+    case "applied":
+      return "applied" in value ? { ...value, applied: true } : value;
+  }
+}
+
+type Layer = { id: number; at: number; change: Change };
+type Entry<T> = {
+  /** The last server value, or a confirmed local change applied to it. */
+  base: T;
+  /** Observation stamp of the base: an older response never replaces it. */
+  at: number;
+  /** Pending optimistic changes, oldest first. */
+  layers: Layer[];
+  /** What every list and detail shows: the layers applied over the base. */
+  value: T;
+};
 export type FeedStatus = "idle" | "loading" | "error" | "done";
 export type FeedState = {
   ids: string[];
@@ -22,17 +67,22 @@ export type FeedState = {
   started: boolean;
   order: string;
   scroll: number;
+  /** A reset feed ignores pages requested before the reset. */
+  epoch: number;
 };
 export type Snapshot =
   | { status: "loading" }
   | { status: "ready" }
   | { status: "missing" | "denied" }
   | { status: "failed"; failure: Failure };
+/** Withheld entities: deleted ones forever, revoked ones until a later read proves them again. */
+type Hidden = { at: number; permanent: boolean };
 export type StoreState = {
-  post: ReadonlyMap<string, Stamped<FeedPost>>;
-  job: ReadonlyMap<string, Stamped<JobPosting>>;
+  post: Record<string, Entry<FeedPost>>;
+  job: Record<string, Entry<JobPosting>>;
   feeds: Record<EntityKind, FeedState>;
-  snapshots: ReadonlyMap<string, Snapshot>;
+  snapshots: Record<string, Snapshot>;
+  hidden: Record<string, Hidden>;
 };
 export type Page<K extends EntityKind> = {
   rows: EntityOf<K>[];
@@ -41,99 +91,284 @@ export type Page<K extends EntityKind> = {
 
 /** Unused warm feeds expire like the legacy five-minute RTK Query cache. */
 export const warmFor = 5 * 60_000;
-const freshFeed = (order: string): FeedState => ({
+const freshFeed = (order: string, epoch = 0): FeedState => ({
   ids: [],
   cursor: null,
   status: "idle",
   started: false,
   order,
   scroll: 0,
+  epoch,
+});
+const keyOf = (kind: EntityKind, id: string) => kind + ":" + id;
+const initialState = (): StoreState => ({
+  post: {},
+  job: {},
+  feeds: { post: freshFeed("Recommended"), job: freshFeed("Recommended") },
+  snapshots: {},
+  hidden: {},
 });
 
+type Entries = Record<string, Entry<Entity>>;
+const entries = (state: StoreState, kind: EntityKind) =>
+  state[kind] as unknown as Entries;
+const settle = (entry: Entry<Entity>) => {
+  entry.value = entry.layers.reduce<Entity>(
+    (value, layer) => applyChange(value, layer.change),
+    entry.base,
+  );
+};
+/**
+ * True when a value observed at `at` may be shown. A deleted entity never is. A revoked one is
+ * shown again only by a proof of visibility (this viewer's own read of it) requested after the
+ * revocation; list pages and search results never prove it, since they can include it anyway.
+ */
+function visible(
+  state: StoreState,
+  kind: EntityKind,
+  id: string,
+  at: number,
+  proves: boolean,
+) {
+  const hidden = state.hidden[keyOf(kind, id)];
+  return !hidden || (!hidden.permanent && proves && hidden.at < at);
+}
+function receive(
+  state: StoreState,
+  kind: EntityKind,
+  rows: readonly Entity[],
+  at: number,
+  proves = false,
+) {
+  const map = entries(state, kind);
+  for (const row of rows) {
+    if (!visible(state, kind, row.id, at, proves)) continue;
+    delete state.hidden[keyOf(kind, row.id)];
+    const known = map[row.id];
+    if (!known) {
+      map[row.id] = { base: row, at, layers: [], value: row };
+      continue;
+    }
+    // A response requested before a newer write never overwrites that write.
+    if (known.at > at) continue;
+    known.base = row;
+    known.at = at;
+    // A server value requested after a change was made already answers for it.
+    known.layers = known.layers.filter((layer) => layer.at > at);
+    settle(known);
+  }
+}
+function withhold(
+  state: StoreState,
+  kind: EntityKind,
+  id: string,
+  at: number,
+  status: "missing" | "denied",
+  permanent: boolean,
+) {
+  const k = keyOf(kind, id);
+  state.hidden[k] = {
+    at,
+    permanent: permanent || !!state.hidden[k]?.permanent,
+  };
+  delete entries(state, kind)[id];
+  state.snapshots[k] = { status };
+  const feed = state.feeds[kind];
+  feed.ids = feed.ids.filter((x) => x !== id);
+}
+
+const slice = createSlice({
+  name: "entities",
+  initialState,
+  reducers: {
+    received(
+      state,
+      a: PayloadAction<{
+        kind: EntityKind;
+        rows: Entity[];
+        at: number;
+        proves?: boolean;
+      }>,
+    ) {
+      const { kind, rows, at, proves } = a.payload;
+      receive(state, kind, rows, at, proves);
+    },
+    layered(
+      state,
+      a: PayloadAction<{ kind: EntityKind; id: string; layer: Layer }>,
+    ) {
+      const entry = entries(state, a.payload.kind)[a.payload.id];
+      if (!entry) return;
+      entry.layers.push(a.payload.layer);
+      settle(entry);
+    },
+    unlayered(
+      state,
+      a: PayloadAction<{ kind: EntityKind; id: string; layer: number }>,
+    ) {
+      const entry = entries(state, a.payload.kind)[a.payload.id];
+      if (!entry) return;
+      entry.layers = entry.layers.filter((l) => l.id !== a.payload.layer);
+      settle(entry);
+    },
+    adjusted(
+      state,
+      a: PayloadAction<{
+        kind: EntityKind;
+        id: string;
+        change: Change;
+        at: number;
+      }>,
+    ) {
+      // A confirmed change with no server value to show: absent entities are left alone.
+      const entry = entries(state, a.payload.kind)[a.payload.id];
+      if (!entry) return;
+      entry.base = applyChange(entry.base, a.payload.change);
+      entry.at = Math.max(entry.at, a.payload.at);
+      settle(entry);
+    },
+    withheld(
+      state,
+      a: PayloadAction<{
+        kind: EntityKind;
+        id: string;
+        at: number;
+        status: "missing" | "denied";
+        permanent: boolean;
+      }>,
+    ) {
+      const { kind, id, at, status, permanent } = a.payload;
+      withhold(state, kind, id, at, status, permanent);
+    },
+    feedReset(state, a: PayloadAction<EntityKind>) {
+      const feed = state.feeds[a.payload];
+      state.feeds[a.payload] = freshFeed(feed.order, feed.epoch + 1);
+    },
+    ordered(state, a: PayloadAction<{ kind: EntityKind; order: string }>) {
+      state.feeds[a.payload.kind].order = a.payload.order;
+    },
+    scrolled(state, a: PayloadAction<{ kind: EntityKind; scroll: number }>) {
+      state.feeds[a.payload.kind].scroll = a.payload.scroll;
+    },
+    pageStarted(state, a: PayloadAction<EntityKind>) {
+      const feed = state.feeds[a.payload];
+      feed.status = "loading";
+      feed.started = true;
+    },
+    pageLoaded(
+      state,
+      a: PayloadAction<{
+        kind: EntityKind;
+        epoch: number;
+        rows: Entity[];
+        cursor: Cursor | null;
+        at: number;
+      }>,
+    ) {
+      const { kind, epoch, rows, cursor, at } = a.payload;
+      const feed = state.feeds[kind];
+      if (feed.epoch !== epoch) return;
+      receive(state, kind, rows, at);
+      const map = entries(state, kind);
+      for (const row of rows)
+        if (map[row.id] && !feed.ids.includes(row.id)) feed.ids.push(row.id);
+      feed.cursor = cursor;
+      feed.status = cursor ? "idle" : "done";
+    },
+    pageFailed(state, a: PayloadAction<{ kind: EntityKind; epoch: number }>) {
+      const feed = state.feeds[a.payload.kind];
+      if (feed.epoch === a.payload.epoch) feed.status = "error";
+    },
+    readStarted(state, a: PayloadAction<string>) {
+      state.snapshots[a.payload] = { status: "loading" };
+    },
+    readLoaded(
+      state,
+      a: PayloadAction<{ kind: EntityKind; value: Entity; at: number }>,
+    ) {
+      const { kind, value, at } = a.payload;
+      const k = keyOf(kind, value.id);
+      // This viewer's own read of the entity is the proof of visibility.
+      if (!visible(state, kind, value.id, at, true)) {
+        // Withheld after this read was requested: keep it withheld.
+        if (state.snapshots[k]?.status === "loading")
+          state.snapshots[k] = {
+            status: state.hidden[k]?.permanent ? "missing" : "denied",
+          };
+        return;
+      }
+      receive(state, kind, [value], at, true);
+      state.snapshots[k] = { status: "ready" };
+    },
+    readFailed(state, a: PayloadAction<{ key: string; failure: Failure }>) {
+      state.snapshots[a.payload.key] = {
+        status: "failed",
+        failure: a.payload.failure,
+      };
+    },
+  },
+});
+const act = slice.actions;
+
+export type EntityStoreOptions = {
+  now?: () => number;
+  /** The session generation this store belongs to; once it ends, every write is ignored. */
+  signal?: AbortSignal;
+};
+
 let stores = 0;
-export function createEntityStore(now: () => number = Date.now) {
+export function createEntityStore({
+  now = Date.now,
+  signal,
+}: EntityStoreOptions = {}) {
   const id = ++stores;
   const controller = new AbortController();
-  // A reset feed ignores pages requested before the reset.
-  const epochs: Record<EntityKind, number> = { post: 0, job: 0 };
+  const ended = () => controller.signal.aborted || !!signal?.aborted;
+  const redux = configureStore({
+    reducer: slice.reducer,
+    devTools: false,
+  });
   const listeners = new Set<() => void>();
-  const removed = new Set<string>();
   const pages: Partial<Record<EntityKind, Promise<void>>> = {};
   const reads = new Map<string, Promise<void>>();
   const released: Record<EntityKind, number | null> = { post: null, job: null };
   const users: Record<EntityKind, number> = { post: 0, job: 0 };
   let clock = 0;
+  let layers = 0;
   // Observation order, not wall time: two writes in one millisecond still have an order.
   const stamp = () => (clock = Math.max(clock + 1, now()));
-  let state: StoreState = {
-    post: new Map(),
-    job: new Map(),
-    feeds: { post: freshFeed("Recommended"), job: freshFeed("Recommended") },
-    snapshots: new Map(),
-  };
-  const key = (kind: EntityKind, id: string) => kind + ":" + id;
-  function commit(next: Partial<StoreState>) {
-    if (controller.signal.aborted) return;
-    state = { ...state, ...next };
+  // A remembered scroll position needs no render.
+  let quiet = false;
+  redux.subscribe(() => {
+    if (quiet) return;
     for (const listener of listeners) listener();
-  }
-  function feed(kind: EntityKind, patch: Partial<FeedState>) {
-    commit({
-      feeds: { ...state.feeds, [kind]: { ...state.feeds[kind], ...patch } },
-    });
-  }
-  function upsert<K extends EntityKind>(
-    kind: K,
-    rows: EntityOf<K>[],
-    at: number,
-  ) {
-    const map = new Map(state[kind] as Map<string, Stamped<EntityOf<K>>>);
-    for (const value of rows) {
-      if (removed.has(key(kind, value.id))) continue;
-      const known = map.get(value.id);
-      // A page that was requested before a newer write never overwrites that write.
-      if (!known || known.at <= at) map.set(value.id, { value, at });
+  });
+  function run(action: UnknownAction) {
+    if (ended()) return;
+    quiet = act.scrolled.match(action);
+    try {
+      redux.dispatch(action);
+    } finally {
+      quiet = false;
     }
-    return map;
   }
+  const state = () => redux.getState();
   function get<K extends EntityKind>(kind: K, id: string) {
-    return (state[kind] as ReadonlyMap<string, Stamped<EntityOf<K>>>).get(id)
-      ?.value;
+    return (state()[kind] as Record<string, Entry<EntityOf<K>>>)[id]?.value;
   }
-  function put<K extends EntityKind>(
-    kind: K,
-    value: EntityOf<K>,
-    at = stamp(),
-  ) {
-    if (removed.has(key(kind, value.id))) return;
-    commit({ [kind]: upsert(kind, [value], at) } as Partial<StoreState>);
-  }
-  function remove(
+  /** Withhold an entity everywhere: lists, search, detail and snapshot. */
+  function withhold(
     kind: EntityKind,
     id: string,
-    status: "missing" | "denied" = "missing",
+    status: "missing" | "denied",
+    permanent: boolean,
   ) {
-    removed.add(key(kind, id));
-    const map = new Map<string, unknown>(state[kind]);
-    map.delete(id);
-    const snapshots = new Map(state.snapshots);
-    snapshots.set(key(kind, id), { status });
-    commit({
-      [kind]: map,
-      snapshots,
-      feeds: {
-        ...state.feeds,
-        [kind]: {
-          ...state.feeds[kind],
-          ids: state.feeds[kind].ids.filter((x) => x !== id),
-        },
-      },
-    } as Partial<StoreState>);
+    run(act.withheld({ kind, id, at: stamp(), status, permanent }));
   }
   return {
     id,
     signal: controller.signal,
-    getState: () => state,
+    getState: state,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -141,51 +376,81 @@ export function createEntityStore(now: () => number = Date.now) {
       };
     },
     get,
-    put,
-    remove,
-    isRemoved: (kind: EntityKind, id: string) => removed.has(key(kind, id)),
+    /** Store server values (a mutation result or a list of search results). */
+    put<K extends EntityKind>(kind: K, value: EntityOf<K> | EntityOf<K>[]) {
+      run(
+        act.received({
+          kind,
+          rows: Array.isArray(value) ? value : [value],
+          at: stamp(),
+        }),
+      );
+    },
     /**
-     * Optimistic local change. Returns a rollback that restores the prior value only while the
-     * optimistic value is still current, so a later authoritative write is never undone.
+     * Start a read of several entities (a search). Its answer is stored as of now, so a write
+     * made while it was in flight wins, and an entity withheld meanwhile stays withheld.
      */
-    patch<K extends EntityKind>(
-      kind: K,
-      id: string,
-      change: (value: EntityOf<K>) => EntityOf<K>,
-    ) {
-      const before = (
-        state[kind] as ReadonlyMap<string, Stamped<EntityOf<K>>>
-      ).get(id);
-      if (!before) return () => {};
-      const after = { value: change(before.value), at: stamp() };
-      const map = new Map(state[kind] as Map<string, Stamped<EntityOf<K>>>);
-      map.set(id, after);
-      commit({ [kind]: map } as Partial<StoreState>);
-      return () => {
-        const current = (
-          state[kind] as ReadonlyMap<string, Stamped<EntityOf<K>>>
-        ).get(id);
-        if (current !== after) return;
-        const restore = new Map(
-          state[kind] as Map<string, Stamped<EntityOf<K>>>,
-        );
-        restore.set(id, { value: before.value, at: stamp() });
-        commit({ [kind]: restore } as Partial<StoreState>);
+    begin<K extends EntityKind>(kind: K) {
+      const at = stamp();
+      return (rows: EntityOf<K>[]) => {
+        run(act.received({ kind, rows, at }));
       };
+    },
+    /** A deleted entity: gone everywhere, and no page or read in flight can bring it back. */
+    remove(
+      kind: EntityKind,
+      id: string,
+      status: "missing" | "denied" = "missing",
+    ) {
+      withhold(kind, id, status, true);
+    },
+    /**
+     * Visibility was revoked: withhold the entity from every list, search result and detail in
+     * one operation. No page or search result brings it back (they can include hidden content);
+     * only this viewer's own read of it requested afterwards proves it visible again.
+     */
+    evict(kind: EntityKind, id: string) {
+      withhold(kind, id, "denied", false);
+    },
+    /**
+     * Store a value whose visibility this viewer has just proved (a visibility check made after
+     * any revocation); this lifts the revocation. Deleted entities stay deleted.
+     */
+    admit<K extends EntityKind>(kind: K, value: EntityOf<K>) {
+      run(act.received({ kind, rows: [value], at: stamp(), proves: true }));
+    },
+    isRemoved: (kind: EntityKind, id: string) =>
+      !!state().hidden[keyOf(kind, id)],
+    /**
+     * Optimistic change. Returns an undo that removes only this change, rebased over whatever
+     * happened since: other confirmed changes stay, and a newer server value already replaced it.
+     */
+    optimistic(kind: EntityKind, id: string, change: Change) {
+      if (!get(kind, id)) return () => {};
+      const layer = { id: ++layers, at: stamp(), change };
+      run(act.layered({ kind, id, layer }));
+      return () => {
+        run(act.unlayered({ kind, id, layer: layer.id }));
+      };
+    },
+    /**
+     * A confirmed change the server answered without a value (a reply was posted, an application
+     * sent). An entity this viewer has not loaded is left alone; that is not a failure.
+     */
+    adjust(kind: EntityKind, id: string, change: Change) {
+      run(act.adjusted({ kind, id, change, at: stamp() }));
     },
     /** Start a feed over, e.g. after publishing; entities and removals are kept. */
     reset(kind: EntityKind) {
-      epochs[kind]++;
       delete pages[kind];
-      feed(kind, freshFeed(state.feeds[kind].order));
+      run(act.feedReset(kind));
     },
     /** Mark a feed in use; an expired, unused feed starts over. */
     acquire(kind: EntityKind) {
       const last = released[kind];
       if (!users[kind] && last !== null && now() - last > warmFor) {
-        epochs[kind]++;
         delete pages[kind];
-        feed(kind, freshFeed(state.feeds[kind].order));
+        run(act.feedReset(kind));
       }
       users[kind]++;
       released[kind] = null;
@@ -194,13 +459,11 @@ export function createEntityStore(now: () => number = Date.now) {
         if (!users[kind]) released[kind] = now();
       };
     },
-    setOrder: (kind: EntityKind, order: string) => feed(kind, { order }),
+    setOrder: (kind: EntityKind, order: string) => {
+      run(act.ordered({ kind, order }));
+    },
     setScroll: (kind: EntityKind, scroll: number) => {
-      // No listeners need a render for a remembered position.
-      state = {
-        ...state,
-        feeds: { ...state.feeds, [kind]: { ...state.feeds[kind], scroll } },
-      };
+      run(act.scrolled({ kind, scroll }));
     },
     /**
      * Load the next page. One request at a time per feed; it belongs to the store, not to the
@@ -210,42 +473,33 @@ export function createEntityStore(now: () => number = Date.now) {
       kind: K,
       load: (cursor: Cursor | null) => Promise<Page<K>>,
     ) {
-      const current = state.feeds[kind];
       const pending = pages[kind];
       if (pending) return pending;
-      if (current.status === "done") return Promise.resolve();
+      const current = state().feeds[kind];
+      if (current.status === "done" || ended()) return Promise.resolve();
       const at = stamp();
-      const from = current.cursor;
-      const epoch = epochs[kind];
-      feed(kind, { status: "loading", started: true });
-      const run = load(from)
+      const epoch = current.epoch;
+      run(act.pageStarted(kind));
+      const request = load(current.cursor)
         .then((page) => {
-          if (controller.signal.aborted || epoch !== epochs[kind]) return;
-          const ids = [...state.feeds[kind].ids];
-          for (const row of page.rows)
-            if (!removed.has(key(kind, row.id)) && !ids.includes(row.id))
-              ids.push(row.id);
-          commit({
-            [kind]: upsert(kind, page.rows, at),
-            feeds: {
-              ...state.feeds,
-              [kind]: {
-                ...state.feeds[kind],
-                ids,
-                cursor: page.cursor,
-                status: page.cursor ? "idle" : "done",
-              },
-            },
-          } as Partial<StoreState>);
+          run(
+            act.pageLoaded({
+              kind,
+              epoch,
+              rows: page.rows,
+              cursor: page.cursor,
+              at,
+            }),
+          );
         })
         .catch(() => {
-          if (epoch === epochs[kind]) feed(kind, { status: "error" });
+          run(act.pageFailed({ kind, epoch }));
         })
         .finally(() => {
-          if (pages[kind] === run) delete pages[kind];
+          if (pages[kind] === request) delete pages[kind];
         });
-      pages[kind] = run;
-      return run;
+      pages[kind] = request;
+      return request;
     },
     /** One shared, retryable viewer read per resource; missing or denied overrides stale data. */
     read<K extends EntityKind>(
@@ -253,48 +507,30 @@ export function createEntityStore(now: () => number = Date.now) {
       id: string,
       load: () => Promise<EntityOf<K>>,
     ) {
-      const k = key(kind, id);
+      const k = keyOf(kind, id);
       const inflight = reads.get(k);
       if (inflight) return inflight;
       const at = stamp();
-      const snapshots = new Map(state.snapshots);
-      snapshots.set(k, { status: "loading" });
-      commit({ snapshots });
-      const run = load()
+      run(act.readStarted(k));
+      const request = load()
         .then((value) => {
-          if (controller.signal.aborted) return;
-          const next = new Map(state.snapshots);
-          if (removed.has(k)) {
-            next.set(k, { status: "missing" });
-            commit({ snapshots: next });
-            return;
-          }
-          next.set(k, { status: "ready" });
-          commit({
-            [kind]: upsert(kind, [value], at),
-            snapshots: next,
-          } as Partial<StoreState>);
+          run(act.readLoaded({ kind, value, at }));
         })
         .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
           const failure: Failure =
             error instanceof ApiFailure ? error.kind : "unavailable";
-          if (failure === "missing" || failure === "denied") {
-            remove(kind, id, failure);
-            return;
-          }
-          const next = new Map(state.snapshots);
-          next.set(k, { status: "failed", failure });
-          commit({ snapshots: next });
+          if (failure === "missing") withhold(kind, id, "missing", true);
+          else if (failure === "denied") withhold(kind, id, "denied", false);
+          else run(act.readFailed({ key: k, failure }));
         })
         .finally(() => {
-          if (reads.get(k) === run) reads.delete(k);
+          if (reads.get(k) === request) reads.delete(k);
         });
-      reads.set(k, run);
-      return run;
+      reads.set(k, request);
+      return request;
     },
     snapshot: (kind: EntityKind, id: string): Snapshot | undefined =>
-      state.snapshots.get(key(kind, id)),
+      state().snapshots[keyOf(kind, id)],
     dispose() {
       controller.abort();
       listeners.clear();
@@ -302,32 +538,3 @@ export function createEntityStore(now: () => number = Date.now) {
   };
 }
 export type EntityStore = ReturnType<typeof createEntityStore>;
-
-const guest = Object.freeze({ guest: true });
-let current: { owner: object; store: EntityStore } | null = null;
-/** The live store, for writes made outside a React tree (e.g. after a form navigates away). */
-export function currentEntityStore() {
-  return current?.store ?? null;
-}
-/**
- * The store for this tree's current viewer. Module state is per JS realm, which is one browser
- * tree; the owner object is the session generation (or the guest view), never the UID.
- */
-export function entityStore(session: Session | null) {
-  const owner = session ?? guest;
-  if (current?.owner !== owner) {
-    current?.store.dispose();
-    const store = createEntityStore();
-    current = { owner, store };
-    session?.signal.addEventListener(
-      "abort",
-      () => {
-        if (current?.store !== store) return;
-        store.dispose();
-        current = null;
-      },
-      { once: true },
-    );
-  }
-  return current.store;
-}

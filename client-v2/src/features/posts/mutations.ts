@@ -1,12 +1,15 @@
 "use client";
-import { applyVote, type FeedPost } from "@/contracts/post";
+import type { FeedPost } from "@/contracts/post";
 import type { JobPosting } from "@/contracts/job";
 import type { EntityStore } from "@/browser/entity-store";
 import type { Session } from "@/browser/session";
+import { useState } from "react";
+import { useViewer } from "../entities";
 
 /**
- * Writes that every list and detail share. Each one is applied to the viewer's store, so the
- * feed, the detail page and a later Back all show the same result, and a failure rolls back.
+ * Writes that every list and detail share. Each one is applied to the viewer's store that was
+ * current when it started (a store of an ended session ignores it), so the feed, search, the
+ * detail page and a later Back all show the same result. A failure removes only its own change.
  */
 export async function votePost(
   store: EntityStore,
@@ -15,7 +18,7 @@ export async function votePost(
   post: FeedPost,
   direction: "up" | "down",
 ) {
-  const undo = store.patch("post", post.id, (p) => applyVote(p, direction));
+  const undo = store.optimistic("post", post.id, { type: "vote", direction });
   try {
     const { vote } = await import("@/browser/posts");
     store.put("post", await vote(session, api, post.id, direction));
@@ -41,7 +44,7 @@ export async function voteJobPosting(
   job: JobPosting,
   direction: "up" | "down",
 ) {
-  const undo = store.patch("job", job.id, (j) => applyVote(j, direction));
+  const undo = store.optimistic("job", job.id, { type: "vote", direction });
   try {
     const { voteJob } = await import("@/browser/jobs");
     store.put("job", await voteJob(session, api, job.id, direction));
@@ -60,26 +63,55 @@ export async function removeJobPosting(
   await deleteJob(session, api, id);
   store.remove("job", id);
 }
-/** Keep list counts in step with a thread change made on the detail page. */
+/**
+ * Inline votes and owner delete for shared cards (feeds and search): one vote at a time per
+ * list, a failure explained in `notice`, and delete offered only on the viewer's own cards.
+ */
+export function useCardActions(store: EntityStore | null) {
+  const { session, api, member } = useViewer();
+  const [voting, setVoting] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  async function vote(entity: FeedPost | JobPosting, direction: "up" | "down") {
+    if (!store || !session || voting) return;
+    setVoting(entity.id);
+    setNotice("");
+    try {
+      if ("replies" in entity)
+        await votePost(store, session, api, entity, direction);
+      else await voteJobPosting(store, session, api, entity, direction);
+    } catch (error) {
+      const { describeFailure } = await import("@/browser/failures");
+      setNotice(describeFailure(error));
+    } finally {
+      setVoting(null);
+    }
+  }
+  function remove(entity: FeedPost | JobPosting) {
+    if (!store || !member || !session) return undefined;
+    if (entity.author.profileId !== member.profileId) return undefined;
+    return "replies" in entity
+      ? () => removePost(store, session, api, entity.id)
+      : () => removeJobPosting(store, session, api, entity.id);
+  }
+  return {
+    canVote: Boolean(session),
+    voting,
+    notice,
+    vote: (entity: FeedPost | JobPosting, direction: "up" | "down") =>
+      void vote(entity, direction),
+    remove,
+  };
+}
+
+/**
+ * Keep list counts in step with a thread change made on the detail page. A parent this viewer
+ * has not loaded is simply not cached: the write still succeeded.
+ */
 export function countReplies(
   store: EntityStore | null,
   kind: "post" | "job",
   id: string,
   delta: number,
 ) {
-  if (!store) return;
-  if (kind === "post")
-    store.put("post", bump(store.get("post", id), "replies", delta));
-  else store.put("job", bump(store.get("job", id), "comments", delta));
-}
-function bump<T extends object>(
-  value: T | undefined,
-  field: keyof T,
-  delta: number,
-): T {
-  if (!value) return value as unknown as T;
-  const n = value[field];
-  return typeof n === "number"
-    ? { ...value, [field]: Math.max(0, n + delta) }
-    : value;
+  if (delta) store?.adjust(kind, id, { type: "replies", delta });
 }

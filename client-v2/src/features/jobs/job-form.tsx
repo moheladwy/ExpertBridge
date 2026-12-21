@@ -14,6 +14,7 @@ import { amountHint, moneyBounds } from "@/contracts/money";
 import { MemberGate, type Member } from "../member-gate";
 import { FormField } from "../account/field";
 import { forgetJobs } from "./jobs-feed";
+import { useEntityStore } from "../entities";
 import { useAttachments } from "../attachments";
 
 const empty: Form = { title: "", budget: "", area: "", content: "" };
@@ -53,6 +54,7 @@ function Editor({
   initial?: Form;
 }) {
   const router = useRouter();
+  const store = useEntityStore();
   const key = draftKey(member.session.uid, id);
   const [form, setForm] = useState<Form>(initial ?? empty);
   const [restored, setRestored] = useState(false);
@@ -133,7 +135,7 @@ function Editor({
                   files.media(),
                 );
             writeDraft(key, null);
-            forgetJobs();
+            forgetJobs(store);
             // Nothing changed: no PATCH was sent, so return to the unchanged job.
             router.push("/job/" + (saved?.id ?? id));
           } catch (error) {
@@ -249,7 +251,7 @@ function Editor({
                       const jobs = await import("@/browser/jobs");
                       await jobs.deleteJob(member.session, member.origin, id);
                       writeDraft(key, null);
-                      forgetJobs(id);
+                      forgetJobs(store, id);
                       router.push("/jobs");
                     } catch (error) {
                       await fail(error);

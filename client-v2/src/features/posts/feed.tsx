@@ -1,20 +1,15 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Icon } from "@/design-system/identity";
-import {
-  feedOrders,
-  orderPosts,
-  type FeedOrder,
-  type FeedPost,
-} from "@/contracts/post";
+import { feedOrders, orderPosts, type FeedOrder } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
 import type { EntityStore } from "@/browser/entity-store";
 import { useAccess } from "../access";
-import { useEntityStore, useStoreState, useViewer } from "../entities";
+import { present, useEntityStore, useStoreState, useViewer } from "../entities";
 import { AutoPage, useWarmScroll } from "../paging";
 import { PostCard } from "./post-card";
-import { removePost, votePost } from "./mutations";
+import { useCardActions } from "./mutations";
 
 export function Feed() {
   const store = useEntityStore();
@@ -35,11 +30,10 @@ export function Feed() {
 
 function FeedList({ store }: { store: EntityStore }) {
   const access = useAccess();
-  const { session, api, member } = useViewer();
+  const { session, api } = useViewer();
   const state = useStoreState(store);
   const feed = state.feeds.post;
-  const [voting, setVoting] = useState<string | null>(null);
-  const [notice, setNotice] = useState("");
+  const cards = useCardActions(store);
   const more = () =>
     void store.loadMore("post", async (cursor) => {
       const { loadFeed, firstCursor } = await import("@/browser/posts");
@@ -56,24 +50,7 @@ function FeedList({ store }: { store: EntityStore }) {
     store.setScroll("post", y);
   });
 
-  async function vote(post: FeedPost, direction: "up" | "down") {
-    if (!session || voting) return;
-    setVoting(post.id);
-    setNotice("");
-    try {
-      await votePost(store, session, api, post, direction);
-    } catch (error) {
-      const { describeFailure } = await import("@/browser/failures");
-      setNotice(describeFailure(error));
-    } finally {
-      setVoting(null);
-    }
-  }
-
-  const posts = feed.ids.flatMap((id) => {
-    const p = state.post.get(id)?.value;
-    return p ? [p] : [];
-  });
+  const posts = present(state, "post", feed.ids);
   const order = feed.order as FeedOrder;
   const shown = orderPosts(posts, order);
   const ask =
@@ -109,21 +86,19 @@ function FeedList({ store }: { store: EntityStore }) {
           Sorted among the {posts.length} questions loaded so far.
         </p>
       )}
-      <p role="alert" className={notice ? "alert" : undefined}>
-        {notice}
+      <p role="alert" className={cards.notice ? "alert" : undefined}>
+        {cards.notice}
       </p>
       {shown.map((post) => (
         <PostCard
           key={post.id}
           post={post}
-          canVote={Boolean(session)}
-          busy={voting === post.id}
-          onVote={(d) => void vote(post, d)}
-          remove={
-            member && session && post.author.profileId === member.profileId
-              ? () => removePost(store, session, api, post.id)
-              : undefined
-          }
+          canVote={cards.canVote}
+          busy={cards.voting === post.id}
+          onVote={(d) => {
+            cards.vote(post, d);
+          }}
+          remove={cards.remove(post)}
         />
       ))}
       {feed.cursor && (feed.status === "idle" || feed.status === "loading") && (

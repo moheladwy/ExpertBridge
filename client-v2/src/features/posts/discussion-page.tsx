@@ -87,7 +87,7 @@ export async function DiscussionPage({
               label={from === "feed" ? "Back to feed" : "Back"}
             />
           </div>
-          <CommentScope parent={parent} self={self}>
+          <CommentScope parent={parent} self={self} served={rows}>
             <Unavailable kind="post" id={postId} noun="post">
               <article
                 className="stack card"

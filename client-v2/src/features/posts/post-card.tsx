@@ -257,6 +257,7 @@ export function PostCard({
   onVote,
   now,
   remove,
+  href = "/feed/" + post.id,
 }: {
   post: FeedPost;
   canVote: boolean;
@@ -265,8 +266,9 @@ export function PostCard({
   now?: number;
   /** Present only for the post's owner. */
   remove?: () => Promise<void>;
+  /** The discussion route: the feed alias in the feed, the canonical one elsewhere. */
+  href?: string;
 }) {
-  const href = "/feed/" + post.id;
   return (
     <article className="stack card" aria-labelledby={"post-" + post.id}>
       <Byline post={post} now={now} />

@@ -172,10 +172,8 @@ export function Thread({
   noun?: "Replies" | "Questions";
 }) {
   const scope = useThreadScope();
-  const rows =
-    scope?.status === "ready" || (scope?.rows && scope.status === "failed")
-      ? (scope.rows ?? [])
-      : served;
+  // The scope's rows once this viewer's read or a local write produced them.
+  const rows = scope?.rows ?? (scope?.status === "ready" ? [] : served);
   const [order, setOrder] = useState<ThreadOrder>("oldest");
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const fragment = anchor.exec(useSyncExternalStore(onHash, hash, noHash));

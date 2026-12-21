@@ -11,6 +11,7 @@ import {
 import { useAttachments } from "../attachments";
 import type { Member } from "../member-gate";
 import { FormField } from "../account/field";
+import { useEntityStore } from "../entities";
 
 /** Drafts are scoped to the signed-in identity and the post, so accounts never see each other's text. */
 export function draftKey(uid: string, postId?: string) {
@@ -46,6 +47,7 @@ export function PostForm({
   initial?: Form;
 }) {
   const router = useRouter();
+  const store = useEntityStore();
   const key = draftKey(member.session.uid, postId);
   const [form, setForm] = useState<Form>(
     () => initial ?? { title: "", content: "" },
@@ -94,9 +96,8 @@ export function PostForm({
         ? await posts.editPost(member.session, member.origin, postId, form)
         : await posts.createPost(member.session, member.origin, form, media);
       writeDraft(key, null);
-      // An edit updates the retained lists in place; a new question restarts the feed.
-      const { currentEntityStore } = await import("@/browser/entity-store");
-      const store = currentEntityStore();
+      // An edit updates the retained lists in place; a new question restarts the feed. The
+      // store is this form's own: a store of an ended session ignores the write.
       if (postId) store?.put("post", saved);
       else store?.reset("post");
       router.push("/posts/" + saved.id);
