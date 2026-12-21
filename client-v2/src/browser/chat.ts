@@ -126,18 +126,18 @@ export function openChat(
   }
   async function ready() {
     if (isStopped()) return;
-    const pass = ++revision;
+    const attempt = ++revision;
     publish("syncing");
     try {
       const res = await request();
-      if (isStopped() || pass !== revision) return;
+      if (isStopped() || attempt !== revision) return;
       if ([401, 403, 404].includes(res.status)) {
         denied();
         return;
       }
       if (!res.ok) throw Error();
       const rows: unknown = await res.json();
-      if (isStopped() || pass !== revision) return;
+      if (isStopped() || attempt !== revision) return;
       if (!Array.isArray(rows)) throw Error();
       const next = new Map<string, Message>();
       for (const row of rows) {
@@ -150,7 +150,7 @@ export function openChat(
       records = next;
       publish("live");
     } catch {
-      if (pass === revision) publish("offline");
+      if (attempt === revision) publish("offline");
     }
   }
   const hub = connect({

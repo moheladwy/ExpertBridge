@@ -97,11 +97,11 @@ export function observeInbox(
   }
   async function synchronize() {
     if (isStopped()) return;
-    const pass = ++revision;
+    const attempt = ++revision;
     live = false;
     update([], "joining");
     const timeout = setTimeout(() => {
-      if (pass === revision) {
+      if (attempt === revision) {
         offline();
         close();
       }
@@ -109,11 +109,11 @@ export function observeInbox(
     try {
       // ASP.NET dispatches invocations after OnConnectedAsync; that method awaits group membership.
       const confirmed = await hub.invoke<string>("GetConnectionId");
-      if (isStopped() || pass !== revision) return;
+      if (isStopped() || attempt !== revision) return;
       if (!confirmed || confirmed !== hub.connectionId)
         throw Error("Unconfirmed group");
       const bearer = await token();
-      if (pass !== revision || isStopped()) return;
+      if (attempt !== revision || isStopped()) return;
       const reply = await fetch(api + "/api/notifications", {
         headers: { Authorization: "Bearer " + bearer },
         signal,
@@ -124,7 +124,7 @@ export function observeInbox(
       });
       if (!reply.ok) throw Error("Cannot read inbox");
       const all = await reply.json();
-      if (isStopped() || pass !== revision) return;
+      if (isStopped() || attempt !== revision) return;
       if (!Array.isArray(all)) throw Error("Invalid inbox");
       rows = new Map();
       for (const row of all) {
@@ -136,7 +136,7 @@ export function observeInbox(
       live = true;
       update([...rows.values()], "live");
     } catch {
-      if (pass === revision) {
+      if (attempt === revision) {
         offline();
         close();
       }

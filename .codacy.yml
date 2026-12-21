@@ -5,3 +5,6 @@
 exclude_paths:
   - "deployment/postgresql/firebase-binding-reconcile.sql"
   - "server/ExpertBridge.ContentMigrator/content-runtime-grants.sql"
+  # client-v2 browser/hub/media suites talk to fixture servers bound to 127.0.0.1 over plain HTTP by
+  # design; they are not shipped and run in CI on every pull request.
+  - "client-v2/tests/**"
