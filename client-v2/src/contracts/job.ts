@@ -1,4 +1,10 @@
-import { projectMedia, type Media } from "./post";
+import {
+  editedAfter,
+  projectMedia,
+  projectTags,
+  publicHandle,
+  type Media,
+} from "./post";
 import { entityId } from "./entity";
 import { isAsciiDecimal } from "./decimal";
 
@@ -7,6 +13,7 @@ type Person = {
   name: string;
   initials: string;
   profileId: string | null;
+  handle: string | null;
   jobTitle: string;
 };
 export type JobPosting = {
@@ -15,6 +22,7 @@ export type JobPosting = {
   content: string;
   author: Person;
   createdAt: string | null;
+  editedAt: string | null;
   budget: number;
   area: string;
   applied: boolean;
@@ -121,6 +129,7 @@ export function person(v: unknown): Person {
       .slice(0, 2)
       .toUpperCase(),
     profileId: a && entityId(String(a.id ?? "")) ? String(a.id) : null,
+    handle: publicHandle(a?.username),
     jobTitle: optional(a?.jobTitle, 80),
   };
 }
@@ -147,16 +156,8 @@ export function projectJobPosting(v: unknown): JobPosting {
     upvotes: count(j.upvotes ?? 0),
     downvotes: count(j.downvotes ?? 0),
     comments: count(j.comments ?? 0),
-    tags: (Array.isArray(j.tags) ? j.tags : [])
-      .map((t) => {
-        try {
-          return optional(record(t).englishName, 40);
-        } catch {
-          return "";
-        }
-      })
-      .filter(Boolean)
-      .slice(0, 5),
+    tags: projectTags(j.tags, optional(j.language, 20)),
+    editedAt: editedAfter(date(j.createdAt), j.lastModified),
   };
 }
 

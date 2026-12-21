@@ -1,7 +1,10 @@
 import { CommentScope } from "../comments";
-import { Thread } from "../posts/discussion-page";
+import { Thread } from "../posts/thread";
+import { Byline } from "../posts/post-card";
+import { BackLink } from "../posts/back-link";
+import { Unavailable } from "../posts/post-actions";
+import { ShareTool } from "../share";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { jobListing } from "@/server/public-content/job";
 import { trustedOrigin } from "@/contracts/origin";
 import { formatMoney } from "@/contracts/job";
@@ -42,28 +45,6 @@ const reasons = {
   invalid: "We couldn’t read this job.",
 };
 
-function By({ name, meta }: { name: string; meta?: string }) {
-  const initials = name
-    .split(/\s+/)
-    .map((w) => Array.from(w)[0] ?? "")
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-  return (
-    <div className="by">
-      <span className="avatar" aria-hidden="true">
-        {initials || "?"}
-      </span>
-      <div>
-        <b>
-          <bdi>{name}</bdi>
-        </b>
-        {meta && <small>{meta}</small>}
-      </div>
-    </div>
-  );
-}
-
 export async function JobPage({
   id,
   from,
@@ -87,61 +68,66 @@ export async function JobPage({
       </Site>
     );
   const { job, comments } = model;
+  const rows = comments.kind === "ok" ? comments.value : null;
+  const parent = { kind: "job", id } as const;
   return (
     <Site>
       <div className="layout">
         <div className="stack airy">
           <div className="between">
-            <Link className="action" href="/jobs">
-              <Icon name="arrow-left" />
-              {from === "feed" ? "Back to jobs" : "Browse jobs"}
-            </Link>
+            <BackLink
+              fallback="/jobs"
+              label={from === "feed" ? "Back to jobs" : "Back"}
+            />
           </div>
-          <article className="stack card" aria-labelledby="job-title">
-            <By name={job.author.name} meta="Hirer" />
-            <h1 id="job-title" dir="auto">
-              {job.title}
-            </h1>
-            <div className="row eb-meta">
-              <span>
-                <Icon name="map-pin" />
-                <bdi>{job.area}</bdi>
-              </span>
-              <b className="mono">{formatMoney(job.budget)}</b>
-            </div>
-            <p className="eb-prose" dir="auto">
-              {job.content}
-            </p>
-            {job.tags.length > 0 && (
-              <ul className="chips" aria-label="Topics">
-                {job.tags.map((t) => (
-                  <li className="chip" key={t}>
-                    {t}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <JobVotes id={id} votes={job.upvotes - job.downvotes} self={self} />
-            <JobActions id={id} self={self} />
-          </article>
-          <section className="stack card" aria-labelledby="questions">
-            <h2 id="questions">Questions</h2>
-            <CommentScope parent={{ kind: "job", id }} self={self}>
-              {comments.kind !== "ok" ? (
-                <p>
-                  Questions are unavailable.{" "}
-                  <a className="action" href={self + "#questions"}>
-                    Try again
-                  </a>
+          <CommentScope parent={parent} self={self}>
+            <Unavailable kind="job" id={id} noun="job">
+              <article className="stack card" aria-labelledby="job-title">
+                <Byline post={job} role="Hirer" />
+                <h1 id="job-title" dir="auto">
+                  {job.title}
+                </h1>
+                <div className="row eb-meta">
+                  <span>
+                    <Icon name="map-pin" />
+                    <bdi>{job.area}</bdi>
+                  </span>
+                  <b className="mono">{formatMoney(job.budget)}</b>
+                </div>
+                <p className="eb-prose" dir="auto">
+                  {job.content}
                 </p>
-              ) : comments.value.length === 0 ? (
-                <p className="muted">No questions yet.</p>
-              ) : (
-                <Thread rows={comments.value} />
-              )}
-              <QuestionForm id={id} self={self} />
-            </CommentScope>
-          </section>
+                {job.tags.length > 0 && (
+                  <ul className="chips" aria-label="Topics">
+                    {job.tags.map((t) => (
+                      <li className="chip" key={t} dir="auto">
+                        {t}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <JobVotes
+                  id={id}
+                  votes={job.upvotes - job.downvotes}
+                  self={self}
+                />
+                <div className="posttool">
+                  <ShareTool url={jobCanonical(id)} title={job.title} />
+                </div>
+                <JobActions id={id} self={self} />
+              </article>
+              <section className="stack card" aria-labelledby="questions">
+                <h2 id="questions">Questions</h2>
+                <Thread
+                  rows={rows}
+                  noun="Questions"
+                  empty="No questions yet."
+                  retry={self + "#questions"}
+                />
+                <QuestionForm id={id} self={self} />
+              </section>
+            </Unavailable>
+          </CommentScope>
         </div>
         <CommunityAside related={["similar-jobs"]} id={id} />
       </div>

@@ -1,44 +1,33 @@
 "use client";
 import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
-import { validateApply, type JobPosting } from "@/contracts/job";
-import { applyVote } from "@/contracts/post";
+import { validateApply } from "@/contracts/job";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
 import { CommentForm, questionCopy } from "../comments";
 import { MediaGallery } from "../posts/post-card";
-import { trustedOrigin } from "@/contracts/origin";
+import { useEntity, useViewer } from "../entities";
+import { OwnerTools } from "../posts/owner-tools";
+import { removeJobPosting, voteJobPosting } from "../posts/mutations";
 
 /** Viewer-specific layer: owner tools, application state and the apply form exist only in the browser. */
 export function JobActions({ id, self }: { id: string; self: string }) {
   const access = useAccess();
   const member = access.kind === "ready" ? access : null;
-  const [job, setJob] = useState<JobPosting | null>(null);
-  const [failed, setFailed] = useState(false);
+  const router = useRouter();
+  // The same viewer snapshot JobVotes uses: one read per job, retryable, cleared on success.
+  const { store, value: job, snapshot, retry } = useEntity("job", id);
+  const failed = snapshot.status === "failed" && !job;
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ offeredCost: "", coverLetter: "" });
   const [errors, setErrors] = useState<ReturnType<typeof validateApply>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const coverId = useId();
-  useEffect(() => {
-    if (!member) return;
-    let live = true;
-    import("@/browser/jobs")
-      .then(({ readJob }) => readJob(member.session, member.origin, id))
-      .then((j) => {
-        if (live) setJob(j);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [member, id]);
 
   if (access.kind === "checking") return null;
   if (!member)
@@ -51,9 +40,14 @@ export function JobActions({ id, self }: { id: string; self: string }) {
     );
   if (failed)
     return (
-      <p className="muted">
-        Your application status is unavailable. Reload to try again.
-      </p>
+      <div className="stack snug">
+        <p role="status" className="muted">
+          Your application status is unavailable.
+        </p>
+        <button type="button" className="btn outline" onClick={retry}>
+          Try again
+        </button>
+      </div>
     );
   if (!job)
     return (
@@ -68,10 +62,16 @@ export function JobActions({ id, self }: { id: string; self: string }) {
           <Icon name="users" />
           View applicants
         </Link>
-        <Link className="btn outline" href={`/job-postings/${id}/edit`}>
-          <Icon name="pencil" />
-          Edit job
-        </Link>
+        {store && (
+          <OwnerTools
+            noun="job"
+            edit={`/job-postings/${id}/edit`}
+            remove={async () => {
+              await removeJobPosting(store, member.session, member.origin, id);
+              router.push("/jobs");
+            }}
+          />
+        )}
       </div>
     );
   if (job.applied)
@@ -110,7 +110,8 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         try {
           const jobs = await import("@/browser/jobs");
           await jobs.apply(member.session, member.origin, id, form);
-          setJob({ ...job, applied: true });
+          // The feed shows the application on Back without a re-read.
+          store?.put("job", { ...job, applied: true });
         } catch (error) {
           const { failureCopy, ApiFailure } = await import("@/browser/api");
           setMessage(
@@ -192,49 +193,20 @@ export function JobVotes({
   self: string;
 }) {
   const access = useAccess();
-  const member = access.kind === "ready" ? access : null;
-  const [job, setJob] = useState<JobPosting | null>(null);
+  const { member, session, api } = useViewer();
+  const { store, value: job } = useEntity("job", id);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const ready = access.kind !== "checking";
-  useEffect(() => {
-    if (!ready) return;
-    let live = true;
-    // Guests read anonymously too: attached media URLs are signed and never server-rendered.
-    import("@/browser/jobs")
-      .then(({ readJob }) =>
-        readJob(
-          member?.session ?? null,
-          member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
-          id,
-        ),
-      )
-      .then((j) => {
-        if (live) setJob(j);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [ready, member, id]);
   const net = job ? job.upvotes - job.downvotes : votes;
   async function vote(direction: "up" | "down") {
-    if (!member || !job || busy) return;
+    if (!member || !session || !job || !store || busy) return;
     setBusy(true);
     setNotice("");
-    const before = job;
-    setJob(applyVote(job, direction));
     try {
-      const { voteJob } = await import("@/browser/jobs");
-      setJob(await voteJob(member.session, member.origin, id, direction));
+      await voteJobPosting(store, session, api, job, direction);
     } catch (error) {
-      setJob(before);
-      const { failureCopy, ApiFailure } = await import("@/browser/api");
-      setNotice(
-        error instanceof ApiFailure
-          ? failureCopy[error.kind]
-          : failureCopy.unavailable,
-      );
+      const { describeFailure } = await import("@/browser/failures");
+      setNotice(describeFailure(error));
     } finally {
       setBusy(false);
     }

@@ -26,12 +26,24 @@ test("guest projection returns only public text; binds replies to this post and 
   );
   const { projectPost, projectComments } =
     await import("../src/contracts/discussion");
+  // Public identity is a display name, a GUID-shaped profile link and a handle only.
+  const anonymous = {
+    name: "Dina Fathy",
+    profileId: null,
+    handle: null,
+    jobTitle: "",
+  };
   assert.deepEqual(projectPost(id, post), {
     title: post.title,
     content: post.content,
     by: "Dina Fathy",
+    author: anonymous,
+    createdAt: null,
+    editedAt: null,
     votes: 4,
+    tags: [],
   });
+  assert.doesNotMatch(JSON.stringify(projectPost(id, post)), /SECRET/);
   const reply = {
     content: "Try oil.",
     postId: id,
@@ -47,10 +59,21 @@ test("guest projection returns only public text; binds replies to this post and 
       {
         id: null,
         by: "Dina Fathy",
+        author: anonymous,
+        createdAt: null,
+        editedAt: null,
         content: "How about wax?",
         votes: 0,
         replies: [
-          { id: null, by: "Dina Fathy", content: "Try oil.", votes: 0 },
+          {
+            id: null,
+            by: "Dina Fathy",
+            author: anonymous,
+            createdAt: null,
+            editedAt: null,
+            content: "Try oil.",
+            votes: 0,
+          },
         ],
       },
     ],

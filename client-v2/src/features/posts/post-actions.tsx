@@ -1,18 +1,59 @@
 "use client";
-import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "@/design-system/identity";
-import { applyVote, type FeedPost } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
+import { threadSize } from "@/contracts/discussion";
 import { useAccess } from "../access";
 import { ShareTool } from "../share";
 import { MediaGallery } from "./post-card";
-import { trustedOrigin } from "@/contracts/origin";
-import { CommentForm, replyCopy } from "../comments";
+import { CommentForm, replyCopy, useThreadScope } from "../comments";
+import { useEntity, useViewer } from "../entities";
+import { OwnerTools } from "./owner-tools";
+import { removePost, votePost } from "./mutations";
 
-/** Member layer over the server-rendered post: personal vote state, voting and owner edit. */
+/**
+ * Replaces stale server-rendered content when this viewer's read proves the post or job is
+ * gone or no longer visible: a 404/403 for the resource overrides the server snapshot.
+ */
+export function Unavailable({
+  kind,
+  id,
+  noun,
+  children,
+}: {
+  kind: "post" | "job";
+  id: string;
+  noun: "post" | "job";
+  children: ReactNode;
+}) {
+  // Only the resource's own read decides; a failed thread read hides just the thread.
+  const { snapshot } = useEntity(kind, id);
+  const gone =
+    snapshot.status === "missing" || snapshot.status === "denied"
+      ? snapshot.status
+      : null;
+  if (!gone) return <>{children}</>;
+  return (
+    <section className="stack card" aria-labelledby="gone-title">
+      <Icon name="circle-alert" />
+      <h1 id="gone-title">
+        {noun === "post" ? "Post unavailable" : "Job unavailable"}
+      </h1>
+      <p>
+        {gone === "missing"
+          ? `This ${noun} no longer exists.`
+          : `This ${noun} is restricted.`}
+      </p>
+      <Link className="action" href={noun === "post" ? "/home" : "/jobs"}>
+        {noun === "post" ? "Back to the community" : "Browse jobs"}
+      </Link>
+    </section>
+  );
+}
+
+/** Member layer over the server-rendered post: one shared viewer snapshot for votes, media and owner tools. */
 export function PostActions({
   postId,
   votes,
@@ -27,56 +68,31 @@ export function PostActions({
   shareUrl: string;
 }) {
   const access = useAccess();
-  const member = access.kind === "ready" ? access : null;
-  const [post, setPost] = useState<FeedPost | null>(null);
+  const { member, session, api } = useViewer();
+  const { store, value: post, snapshot, retry } = useEntity("post", postId);
+  const thread = useThreadScope();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [confirming, setConfirming] = useState(false);
   const router = useRouter();
-  const ready = access.kind !== "checking";
-  useEffect(() => {
-    if (!ready) return;
-    let live = true;
-    // Guests read anonymously too: attached media URLs are signed and never server-rendered.
-    import("@/browser/posts")
-      .then(({ readPost }) =>
-        readPost(
-          member?.session ?? null,
-          member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
-          postId,
-        ),
-      )
-      .then((p) => {
-        if (live) setPost(p);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [ready, member, postId]);
-
   const net = post ? post.upvotes - post.downvotes : votes;
+  const count =
+    thread?.rows && thread.status !== "loading"
+      ? threadSize(thread.rows)
+      : replies;
   async function vote(direction: "up" | "down") {
-    if (!member || !post || busy) return;
+    if (!member || !session || !post || !store || busy) return;
     setBusy(true);
     setNotice("");
-    const before = post;
-    setPost(applyVote(post, direction));
     try {
-      const { vote } = await import("@/browser/posts");
-      setPost(await vote(member.session, member.origin, postId, direction));
+      await votePost(store, session, api, post, direction);
     } catch (error) {
-      setPost(before);
-      const { failureCopy, ApiFailure } = await import("@/browser/api");
-      setNotice(
-        error instanceof ApiFailure
-          ? failureCopy[error.kind]
-          : failureCopy.unavailable,
-      );
+      const { describeFailure } = await import("@/browser/failures");
+      setNotice(describeFailure(error));
     } finally {
       setBusy(false);
     }
   }
+  const failed = snapshot.status === "failed" && !post;
   return (
     <>
       {post && <MediaGallery media={post.media} limit={10} />}
@@ -106,6 +122,12 @@ export function PostActions({
               <Icon name="arrow-down" />
             </button>
           </>
+        ) : access.kind === "checking" || member ? (
+          // A member whose read failed or is pending sees the public count, not a sign-in link.
+          <span className="tool" aria-label={`${net} net votes`}>
+            <Icon name="arrow-up" />
+            {net} net votes
+          </span>
         ) : (
           <Link
             className="tool"
@@ -118,71 +140,35 @@ export function PostActions({
         )}
         <a className="tool" href="#replies">
           <Icon name="message-square" />
-          {replies === null
+          {count === null
             ? "Replies"
-            : `${replies} ${replies === 1 ? "reply" : "replies"}`}
+            : `${count} ${count === 1 ? "reply" : "replies"}`}
         </a>
         <ShareTool url={shareUrl} />
-        {member && post?.author.profileId === member.profileId && (
-          <>
-            <Link className="tool" href={`/posts/${postId}/edit`}>
-              <Icon name="pencil" />
-              Edit
-            </Link>
-            <button
-              type="button"
-              className="tool eb-danger"
-              onClick={() => {
-                setConfirming(true);
+        {member &&
+          session &&
+          store &&
+          post?.author.profileId === member.profileId && (
+            <OwnerTools
+              noun="question"
+              edit={`/posts/${postId}/edit`}
+              remove={async () => {
+                await removePost(store, session, api, postId);
+                router.push("/home");
               }}
-            >
-              <Icon name="trash-2" />
-              Delete
-            </button>
-          </>
-        )}
+            />
+          )}
       </div>
-      {confirming && member && (
-        <div className="stack snug" role="group" aria-label="Confirm delete">
-          <p>Delete this post and its replies? This cannot be undone.</p>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn eb-danger"
-              disabled={busy}
-              onClick={asyncEvent(async () => {
-                setBusy(true);
-                setNotice("");
-                try {
-                  const { deletePost } = await import("@/browser/posts");
-                  await deletePost(member.session, member.origin, postId);
-                  const { forgetFeeds } = await import("./feed");
-                  forgetFeeds();
-                  router.push("/home");
-                } catch (error) {
-                  const { failureCopy, ApiFailure } =
-                    await import("@/browser/api");
-                  setNotice(
-                    error instanceof ApiFailure
-                      ? failureCopy[error.kind]
-                      : failureCopy.unavailable,
-                  );
-                  setBusy(false);
-                }
-              })}
-            >
-              Delete permanently
-            </button>
-            <button
-              type="button"
-              className="btn outline"
-              onClick={() => {
-                setConfirming(false);
-              }}
-            >
-              Keep post
-            </button>
-          </div>
+      {failed && (
+        <div className="stack snug">
+          <p role="status" className="small muted">
+            {member
+              ? "Your vote and owner tools could not load."
+              : "Attachments could not load."}
+          </p>
+          <button type="button" className="btn outline" onClick={retry}>
+            Try again
+          </button>
         </div>
       )}
       <p role="alert" className={notice ? "alert" : undefined}>

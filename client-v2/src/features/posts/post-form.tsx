@@ -94,16 +94,21 @@ export function PostForm({
         ? await posts.editPost(member.session, member.origin, postId, form)
         : await posts.createPost(member.session, member.origin, form, media);
       writeDraft(key, null);
-      const { forgetFeeds } = await import("./feed");
-      forgetFeeds();
+      // An edit updates the retained lists in place; a new question restarts the feed.
+      const { currentEntityStore } = await import("@/browser/entity-store");
+      const store = currentEntityStore();
+      if (postId) store?.put("post", saved);
+      else store?.reset("post");
       router.push("/posts/" + saved.id);
     } catch (error) {
-      const { failureCopy, ApiFailure } = await import("@/browser/api");
+      const { describeFailure, FieldFailure } =
+        await import("@/browser/failures");
+      // The API's field errors land on the matching inputs.
+      if (error instanceof FieldFailure)
+        setErrors({ title: error.fields.title, content: error.fields.content });
       // The draft stays in this browser, so nothing typed is lost on failure.
       setMessage(
-        (error instanceof ApiFailure
-          ? failureCopy[error.kind]
-          : failureCopy.unavailable) + " Your draft is saved on this device.",
+        describeFailure(error) + " Your draft is saved on this device.",
       );
       setBusy(false);
     }

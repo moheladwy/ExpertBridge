@@ -79,6 +79,14 @@ export async function postsFlow(browser, site, origin, postId) {
           json: {},
           headers: { "Access-Control-Allow-Origin": site },
         });
+      // The thread read (#413 J13) is a side read here; like the API, an existing parent
+      // answers with its (here empty) list. This flow asserts the resource calls only.
+      if (/^\/api\/(posts|jobPostings)\/[^/]+\/comments$/.test(url.pathname))
+        return route.fulfill({
+          status: 200,
+          json: [],
+          headers: { "Access-Control-Allow-Origin": site },
+        });
       calls.push({ method: req.method(), path: url.pathname, auth, body });
       if (url.pathname === "/api/posts/feed") {
         const page = body.page;

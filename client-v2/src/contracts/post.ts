@@ -9,9 +9,13 @@ export type FeedPost = {
     name: string;
     initials: string;
     profileId: string | null;
+    /** Public handle (username), shown as @handle; null when absent or unsafe. */
+    handle: string | null;
     jobTitle: string;
   };
   createdAt: string | null;
+  /** Set only when the post changed after it was published (legacy "(edited)"). */
+  editedAt: string | null;
   upvotes: number;
   downvotes: number;
   replies: number;
@@ -85,6 +89,37 @@ export function projectMedia(list: unknown): Media[] {
     .slice(0, 10);
 }
 
+/** A username safe to show as @handle. */
+export function publicHandle(value: unknown) {
+  const h = typeof value === "string" ? value.trim() : "";
+  return /^[\p{L}\p{N}_.-]{1,40}$/u.test(h) ? h : null;
+}
+/** Every topic in the content's language (legacy PostingTags), not only five English names. */
+export function projectTags(value: unknown, language = "") {
+  const arabic = /^ar/i.test(language);
+  const out: string[] = [];
+  for (const t of Array.isArray(value) ? value : []) {
+    if (!t || typeof t !== "object") continue;
+    const r = t as Record<string, unknown>;
+    const name =
+      (arabic ? optional(r.arabicName, 60) : "") ||
+      optional(r.englishName, 60) ||
+      optional(r.arabicName, 60);
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out.slice(0, 50);
+}
+/** The API stamps LastModified on every save; only a later change counts as an edit. */
+export function editedAfter(created: string | null, modified: unknown) {
+  if (
+    !created ||
+    typeof modified !== "string" ||
+    Number.isNaN(Date.parse(modified))
+  )
+    return null;
+  return Date.parse(modified) - Date.parse(created) > 60_000 ? modified : null;
+}
+
 export function projectFeedPost(value: unknown): FeedPost {
   const p = record(value);
   const id = String(p.id ?? "");
@@ -100,16 +135,7 @@ export function projectFeedPost(value: unknown): FeedPost {
     typeof p.createdAt === "string" && !Number.isNaN(Date.parse(p.createdAt))
       ? p.createdAt
       : null;
-  const tags = (Array.isArray(p.tags) ? p.tags : [])
-    .map((t) => {
-      try {
-        return optional(record(t).englishName, 40);
-      } catch {
-        return "";
-      }
-    })
-    .filter(Boolean)
-    .slice(0, 5);
+  const tags = projectTags(p.tags, optional(p.language, 20));
   const media = projectMedia(p.medias);
 
   return {
@@ -125,9 +151,11 @@ export function projectFeedPost(value: unknown): FeedPost {
         .slice(0, 2)
         .toUpperCase(),
       profileId,
+      handle: publicHandle(a?.username),
       jobTitle: optional(a?.jobTitle, 80),
     },
     createdAt: created,
+    editedAt: editedAfter(created, p.lastModified),
     upvotes: count(p.upvotes),
     downvotes: count(p.downvotes),
     replies: count(p.comments ?? 0),
