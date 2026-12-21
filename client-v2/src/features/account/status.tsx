@@ -1,5 +1,6 @@
 "use client";
-import { useAttempt, type AccessState } from "../access";
+import Link from "next/link";
+import { useAccessRetry, useAttempt, type AccessState } from "../access";
 
 const copy: Partial<Record<AccessState["kind"], string>> = {
   checking: "Checking your session…",
@@ -11,10 +12,44 @@ const copy: Partial<Record<AccessState["kind"], string>> = {
   unavailable:
     "We could not reach ExpertBridge. Check your connection and try again.",
 };
+const stale =
+  "We could not load sign-in. ExpertBridge may have been updated, or your connection dropped.";
+
+/** Sign-in code failed to load: bounded retry in place, or a manual reload the visitor chooses. */
+function LoadProblem() {
+  const retry = useAccessRetry();
+  return (
+    <div className="stack">
+      <p className="alert" role="alert">
+        {stale}
+      </p>
+      <div className="actions">
+        <button type="button" className="btn" onClick={retry}>
+          Try again
+        </button>
+        <button
+          type="button"
+          className="btn outline"
+          onClick={() => {
+            window.location.reload();
+          }}
+        >
+          Reload page
+        </button>
+      </div>
+      <p className="muted">
+        Try again keeps what you have typed. Reloading loads the latest version
+        but may discard unsaved text.
+      </p>
+    </div>
+  );
+}
 
 /** Shared recovery for account states that no form can resolve on its own. */
 export function AccountProblem({ access }: { access: AccessState }) {
   const { attempt, pending, message, tone } = useAttempt();
+  if (access.kind === "configuration" && access.cause === "load")
+    return <LoadProblem />;
   const text = copy[access.kind];
   if (!text) return null;
   const recoverable = !["checking", "configuration"].includes(access.kind);
@@ -26,6 +61,13 @@ export function AccountProblem({ access }: { access: AccessState }) {
       >
         {text}
       </p>
+      {access.kind === "configuration" && (
+        <p>
+          <Link className="action" href="/">
+            Go to the home page
+          </Link>
+        </p>
+      )}
       {recoverable && (
         <div className="actions">
           <button

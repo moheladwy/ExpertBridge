@@ -294,6 +294,10 @@ try {
     await (
       await import("./parity-browser.mjs")
     ).parityFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./continuity-browser.mjs")
+    ).continuityFlow(browser, site, origin, id);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];

@@ -13,6 +13,9 @@ import {
   type ProjectStatus,
 } from "@/contracts/job";
 import { useAccess, useAttempt } from "./access";
+import Link from "next/link";
+import { withReturn } from "@/contracts/return-to";
+import { AccountProblem } from "./account/status";
 
 const info = {
   onboarding: "Complete your profile before opening this project.",
@@ -129,12 +132,19 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
 export function ProjectAccess({ id }: { id: string }) {
   const access = useAccess();
   const { pending, message, attempt } = useAttempt();
-  if (access.kind === "checking" || access.kind === "configuration")
+  if (access.kind === "checking")
     return (
       <div className="paper" role="status">
         {info[access.kind]}
       </div>
     );
+  if (access.kind === "configuration")
+    return (
+      <div className="paper">
+        <AccountProblem access={access} />
+      </div>
+    );
+  const here = "/my-jobs/" + id;
   return (
     <>
       {access.kind === "guest" ? (
@@ -187,6 +197,16 @@ export function ProjectAccess({ id }: { id: string }) {
             <p role="status">{info[access.kind]}</p>
           )}
           <div className="engagement">
+            {access.kind === "onboarding" && (
+              <Link className="btn" href={withReturn("/onboarding", here)}>
+                Complete your profile
+              </Link>
+            )}
+            {access.kind === "verify" && (
+              <Link className="btn" href={withReturn("/verify-email", here)}>
+                Verify your email
+              </Link>
+            )}
             {access.kind === "verify" && (
               <Button
                 disabled={pending}
