@@ -14,7 +14,7 @@ export default function GlobalError({
     <html lang="en">
       <body style={{ fontFamily: "system-ui, sans-serif", margin: "2rem" }}>
         <main>
-          <Recovery error={error} reset={reset} />
+          <Recovery error={error} reset={reset} boundary="root" />
         </main>
       </body>
     </html>

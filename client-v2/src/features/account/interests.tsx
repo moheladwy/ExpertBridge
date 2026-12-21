@@ -10,6 +10,7 @@ import {
 import { useAccess, useAttempt } from "../access";
 import { useAccountRedirect } from "./redirect";
 import { AccountProblem } from "./status";
+import { owned } from "@/browser/session";
 
 // Shown when suggestions cannot load; the onboarding API also accepts custom interests.
 const starter: Interest[] = [
@@ -185,13 +186,22 @@ export function InterestsPanel() {
               return;
             }
             void attempt(async (a) => {
-              const { saveInterests } = await import("@/browser/onboarding");
-              const result = await saveInterests(
-                access.session,
-                access.origin,
-                chosen,
-                undefined,
-                options,
+              // Each step settles only for the session that started it (K1): a late import
+              // or reply after logout or another sign-in never refreshes the next account.
+              const session = access.session;
+              const { saveInterests } = await owned(
+                session,
+                import("@/browser/onboarding"),
+              );
+              const result = await owned(
+                session,
+                saveInterests(
+                  session,
+                  access.origin,
+                  chosen,
+                  undefined,
+                  options,
+                ),
               );
               if (result === "invalid")
                 throw Object.assign(Error(), { code: "onboarding/invalid" });

@@ -852,6 +852,8 @@ export async function discussionFlow(browser, site, origin, id) {
     await page.getByRole("button", { name: "Save comment" }).click();
     await page.getByText("Remove the link.").waitFor();
     await mine.getByRole("button", { name: "Cancel" }).click();
+    // J16: dirty edits ask before they are discarded.
+    await mine.getByRole("button", { name: "Discard changes" }).click();
     // J13: verification-required 401 is not an expired session.
     await mine.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByRole("button", { name: "Delete comment" }).click();

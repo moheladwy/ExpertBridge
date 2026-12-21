@@ -112,6 +112,49 @@ export async function continuityFlow(browser, site, origin, postId) {
     }
     assert.equal((await fetch(site + "/unknown-route")).status, 404);
 
+    // J19: the header's sign-in link keeps the validated path, query and fragment on both
+    // job aliases; signing in lands there once, and Back never returns to the login step.
+    for (const alias of ["/job/", "/jobs/"]) {
+      const target = alias + postId + "?ref=mail#questions";
+      await page.goto(site + target);
+      const link = page.locator('header a[href^="/login"]:visible').first();
+      await page.waitForFunction(
+        (want) =>
+          [...document.querySelectorAll('header a[href^="/login"]')].some(
+            (a) => a.getAttribute("href") === want,
+          ),
+        "/login?returnTo=" + encodeURIComponent(target),
+      );
+      assert.equal(
+        await link.getAttribute("href"),
+        "/login?returnTo=" + encodeURIComponent(target),
+        alias,
+      );
+      if (alias === "/jobs/") {
+        await link.click();
+        await page.waitForURL(/\/login\?returnTo=/);
+        await signIn(page, "a");
+        await page.waitForURL(site + target);
+        assert.equal(await page.evaluate(() => location.hash), "#questions");
+        await page.goBack();
+        await page.waitForTimeout(300);
+        assert.doesNotMatch(
+          page.url(),
+          /\/login/,
+          "the login step was replaced",
+        );
+        // Consumed once: a later plain sign-in goes to the default, not the old target.
+        await page.goto(site + "/home");
+        await page.getByRole("button", { name: "Sign out" }).first().click();
+        await page.getByRole("link", { name: "Sign in" }).first().waitFor();
+        await page.goto(site + "/login");
+        await signIn(page, "a");
+        await page.waitForURL(site + "/home");
+        await page.getByRole("button", { name: "Sign out" }).first().click();
+        await page.getByRole("link", { name: "Sign in" }).first().waitFor();
+      }
+    }
+
     // J19: a protected destination keeps its query and fragment through sign-in.
     await page.goto(site + "/profile?tab=answers#history");
     await page.waitForURL(

@@ -1,5 +1,5 @@
 import { trustedOrigin } from "../contracts/origin";
-import type { Session } from "./session";
+import { owned, type Session } from "./session";
 
 export type Send = (req: Request) => Promise<Response>;
 
@@ -66,7 +66,40 @@ export async function apiRequest(
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
   );
-  session?.assertCurrent();
+  if (!session) return response;
+  session.assertCurrent();
+  return fenceBody(response, session);
+}
+
+const bodyReads = [
+  "json",
+  "text",
+  "arrayBuffer",
+  "blob",
+  "formData",
+  "bytes",
+] as const;
+/**
+ * The body arrives after the headers. It belongs to the session only if that session is still
+ * current once the body has been read, so a late body never reaches the next account.
+ */
+function fenceBody(response: Response, session: Session): Response {
+  const target = response as unknown as Record<string, unknown>;
+  for (const name of bodyReads) {
+    const read = target[name];
+    if (typeof read !== "function") continue;
+    Object.defineProperty(response, name, {
+      configurable: true,
+      value: () =>
+        owned(session, (read as () => Promise<unknown>).call(response)),
+    });
+  }
+  const clone = target.clone;
+  if (typeof clone === "function")
+    Object.defineProperty(response, "clone", {
+      configurable: true,
+      value: () => fenceBody((clone as () => Response).call(response), session),
+    });
   return response;
 }
 

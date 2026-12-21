@@ -421,3 +421,48 @@ test("an incomplete member on a project gets completion links that return there 
     "/verify-email?returnTo=%2Fmy-jobs%2FProj-42",
   );
 });
+
+test("project completion links keep the project's query and fragment (J19)", async () => {
+  const { act, render, screen } = await testing();
+  const { AccessProvider } = await import("../src/features/access");
+  const { ProjectAccess } = await import("../src/features/project-access");
+  const { safeReturn } = await import("../src/contracts/return-to");
+  const before = window.location.href;
+  window.history.replaceState(null, "", "/my-jobs/Proj-42?tab=chat#message-7");
+  try {
+    const { load, publish } = harness();
+    render(
+      <AccessProvider load={load}>
+        <ProjectAccess id="Proj-42" />
+      </AccessProvider>,
+    );
+    await act(async () =>
+      publish({
+        kind: "onboarding",
+        session: session("carol", 1),
+        profileId: "p",
+        origin: "https://api.example.invalid",
+      }),
+    );
+    const href = screen
+      .getByRole("link", { name: "Complete your profile" })
+      .getAttribute("href")!;
+    const target = new URL(href, "https://x.invalid").searchParams.get(
+      "returnTo",
+    );
+    assert.equal(target, "/my-jobs/Proj-42?tab=chat#message-7");
+    assert.equal(safeReturn(target), target, "a valid, consumable destination");
+    await act(async () =>
+      publish({ kind: "verify", email: "carol@example.invalid" }),
+    );
+    assert.equal(
+      screen
+        .getByRole("link", { name: "Verify your email" })
+        .getAttribute("href"),
+      "/verify-email?returnTo=" +
+        encodeURIComponent("/my-jobs/Proj-42?tab=chat#message-7"),
+    );
+  } finally {
+    window.history.replaceState(null, "", before);
+  }
+});
