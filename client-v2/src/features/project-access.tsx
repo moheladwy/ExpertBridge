@@ -17,6 +17,7 @@ import {
 import { useAccess, useAttempt } from "./access";
 import { withReturn } from "@/contracts/return-to";
 import { AccountProblem } from "./account/status";
+import { useHere } from "./member-gate";
 
 const info = {
   onboarding: "Complete your profile before opening this project.",
@@ -160,6 +161,9 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
 export function ProjectAccess({ id }: { id: string }) {
   const access = useAccess();
   const { pending, message, attempt } = useAttempt();
+  // Completion links return to exactly this project address, query and fragment (J19).
+  const address = useHere();
+  const here = address.startsWith("/my-jobs/") ? address : "/my-jobs/" + id;
   if (access.kind === "checking")
     return (
       <div className="paper" role="status">
@@ -172,7 +176,6 @@ export function ProjectAccess({ id }: { id: string }) {
         <AccountProblem access={access} />
       </div>
     );
-  const here = "/my-jobs/" + id;
   return (
     <>
       {access.kind === "guest" ? (

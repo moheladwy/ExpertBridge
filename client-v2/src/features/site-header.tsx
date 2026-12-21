@@ -24,6 +24,7 @@ import { BrandMark } from "./art";
 import { SearchLauncher } from "./search/search-dialog";
 import "./site-parts.css";
 import { UnreadBadge } from "./unread-badge";
+import { useHere } from "./member-gate";
 
 const guestLinks = [
   { href: "/AboutUs", label: "About us" },
@@ -178,9 +179,11 @@ export function SiteHeader() {
   const member = !["guest", "checking", "configuration"].includes(access.kind);
   const ready = access.kind === "ready";
   const links = member ? memberLinks : guestLinks;
+  // The full validated address (path, query and fragment) survives sign-in (J19).
+  const here = useHere();
   const signIn = authRoutes.includes(path)
     ? "/login"
-    : withReturn("/login", path);
+    : withReturn("/login", here);
   const current = (href: string) =>
     path === href || (href !== "/home" && path.startsWith(href + "/"));
   // Every activation closes the phone menu, including the current page and query-only links.
