@@ -218,14 +218,35 @@ export async function profilesFlow(browser, site, origin, postId) {
     await page.goto(site + "/profile/" + expert);
     await page.getByRole("button", { name: "Hire me" }).click();
     await page.getByRole("button", { name: "Send offer" }).click();
-    await page.getByText(/Fill in every field/).waitFor();
+    await page.getByText("Check the highlighted fields.").waitFor();
+    // J9: CreateJobOfferRequest limits (500/1000/450), not the posting limits.
+    assert.equal(
+      await page.getByLabel("Offer title").getAttribute("maxlength"),
+      "500",
+    );
+    assert.equal(
+      await page.getByLabel("Describe the work").getAttribute("maxlength"),
+      "1000",
+    );
+    assert.equal(
+      await page.getByLabel("Location").getAttribute("maxlength"),
+      "450",
+    );
     await page.getByLabel("Offer title").fill("Plan a home library");
     await page
       .getByLabel("Describe the work")
       .fill("Design oak shelving for a small study.");
     await page.getByLabel("Location").fill("Maadi, Cairo");
-    await page.getByLabel("Budget (USD)").fill("1200");
-    await page.getByRole("button", { name: "Send offer" }).click();
+    // J5: the same strict parser as bids; nothing is sent for an ambiguous amount.
+    await page.getByLabel("Budget (USD)").fill("12,50");
+    await page.getByRole("button", { name: "Send offer", exact: true }).click();
+    await page.getByText("Use a dot for cents, like 12.50.").waitFor();
+    assert.ok(!calls.some((c) => c.path === "/api/jobs/offers"));
+    await page.getByLabel("Budget (USD)").fill("1,200");
+    await page.getByText("Offer: $1,200.00").waitFor();
+    await page
+      .getByRole("button", { name: "Send offer for $1,200.00" })
+      .click();
     await page.getByText("Offer sent.").waitFor();
     assert.deepEqual(calls.find((c) => c.path === "/api/jobs/offers").body, {
       title: "Plan a home library",

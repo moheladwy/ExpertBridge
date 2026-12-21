@@ -3,17 +3,34 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
+  formatDay,
   formatMoney,
-  isActive,
+  paymentLabel,
+  projectFolder,
+  projectFolders,
   statusLabel,
+  type ProjectFolder,
   type ProjectSummary,
 } from "@/contracts/job";
 import { MemberGate, type Member } from "../member-gate";
 
+const folderNames: Record<ProjectFolder, string> = {
+  active: "Active",
+  completed: "Completed",
+  closed: "Declined or cancelled",
+};
+const emptyCopy: Record<ProjectFolder, string> = {
+  active: "No active projects. Accepted offers and hires appear here.",
+  completed: "No completed projects yet.",
+  closed: "No declined or cancelled projects.",
+};
+
 function List({ member }: { member: Member }) {
   const params = useSearchParams();
   const path = usePathname();
-  const completed = params.get("tab") === "completed";
+  const tab = params.get("tab");
+  const folder: ProjectFolder =
+    tab === "completed" ? "completed" : tab === "closed" ? "closed" : "active";
   const [state, set] = useState<
     | { kind: "loading" }
     | { kind: "ok"; rows: ProjectSummary[] }
@@ -42,10 +59,8 @@ function List({ member }: { member: Member }) {
       cancelAnimationFrame(frame);
     };
   }, [load]);
-  const rows =
-    state.kind === "ok"
-      ? state.rows.filter((r) => isActive(r.status) !== completed)
-      : [];
+  const all = state.kind === "ok" ? state.rows : [];
+  const rows = all.filter((r) => projectFolder(r.status) === folder);
   return (
     <div className="layout">
       <div className="stack airy">
@@ -53,22 +68,21 @@ function List({ member }: { member: Member }) {
           <h1>My jobs</h1>
         </div>
         <nav className="tabs" aria-label="Project folders">
-          <Link
-            className={!completed ? "tab selected" : "tab"}
-            aria-current={!completed ? "page" : undefined}
-            href={path}
-            replace
-          >
-            Active
-          </Link>
-          <Link
-            className={completed ? "tab selected" : "tab"}
-            aria-current={completed ? "page" : undefined}
-            href={path + "?tab=completed"}
-            replace
-          >
-            Completed
-          </Link>
+          {projectFolders.map((f) => {
+            const n = all.filter((r) => projectFolder(r.status) === f).length;
+            return (
+              <Link
+                key={f}
+                className={f === folder ? "tab selected" : "tab"}
+                aria-current={f === folder ? "page" : undefined}
+                href={f === "active" ? path : path + "?tab=" + f}
+                replace
+              >
+                {folderNames[f]}
+                {state.kind === "ok" && ` (${n})`}
+              </Link>
+            );
+          })}
         </nav>
         {state.kind === "loading" ? (
           <p role="status" className="muted">
@@ -86,11 +100,7 @@ function List({ member }: { member: Member }) {
             </button>
           </div>
         ) : rows.length === 0 ? (
-          <p className="stack card muted">
-            {completed
-              ? "No completed projects yet."
-              : "No active projects. Accepted offers and hires appear here."}
-          </p>
+          <p className="stack card muted">{emptyCopy[folder]}</p>
         ) : (
           rows.map((p) => (
             <article
@@ -119,6 +129,17 @@ function List({ member }: { member: Member }) {
                   </small>
                 </div>
               </div>
+              <small className="eb-meta">
+                {[
+                  "Payment: " + paymentLabel(p.paid),
+                  p.startedAt
+                    ? "Started " + formatDay(p.startedAt)
+                    : "Not started yet",
+                  p.endedAt ? "Ended " + formatDay(p.endedAt) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
               <Link className="btn outline" href={"/my-jobs/" + p.id}>
                 Open project
               </Link>

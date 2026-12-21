@@ -1,64 +1,118 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { formatMoney, type Offer } from "@/contracts/job";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  formatMoney,
+  offerFolder,
+  type Offer,
+  type OfferFolder,
+} from "@/contracts/job";
 import { MemberGate, type Member } from "../member-gate";
 import { ago } from "../posts/post-card";
 
-type Box = "received" | "sent";
+type Box = OfferFolder;
+type Folder =
+  { kind: "loading" } | { kind: "ok"; rows: Offer[] } | { kind: "error" };
+const boxes: Box[] = ["sent", "received"];
+const changed =
+  "This offer changed since the list loaded. Its latest status is shown.";
 
 function Inbox({ member }: { member: Member }) {
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
-  const box: Box = params.get("tab") === "sent" ? "sent" : "received";
-  const [state, set] = useState<
-    | { kind: "loading" }
-    | { kind: "ok"; box: Box; rows: Offer[] }
-    | { kind: "error" }
-  >({
-    kind: "loading",
+  const box = offerFolder(params.get("tab"));
+  // Each folder has its own state and request sequence, so a slow response for one
+  // folder can never overwrite the other or a newer response for itself.
+  const [folders, setFolders] = useState<Record<Box, Folder>>({
+    sent: { kind: "loading" },
+    received: { kind: "loading" },
   });
+  const reads = useRef<Record<Box, number>>({ sent: 0, received: 0 });
   const [busy, setBusy] = useState<string | null>(null);
+  const acting = useRef(false);
   const [message, setMessage] = useState("");
-  const load = useCallback(async () => {
-    try {
-      const jobs = await import("@/browser/jobs");
-      set({
-        kind: "ok",
-        box,
-        rows: await jobs.offers(member.session, member.origin, box),
-      });
-    } catch {
-      set({ kind: "error" });
-    }
-  }, [member, box]);
+  const read = useCallback(
+    async (b: Box): Promise<Folder> => {
+      try {
+        const jobs = await import("@/browser/jobs");
+        return {
+          kind: "ok",
+          rows: await jobs.offers(member.session, member.origin, b),
+        };
+      } catch {
+        return { kind: "error" };
+      }
+    },
+    [member],
+  );
+  const load = useCallback(
+    async (b: Box) => {
+      const mine = ++reads.current[b];
+      const next = await read(b);
+      if (mine === reads.current[b])
+        setFolders((all) => ({ ...all, [b]: next }));
+      return next;
+    },
+    [read],
+  );
   useEffect(() => {
-    const frame = requestAnimationFrame(() => void load());
+    let live = true;
+    const frame = requestAnimationFrame(() => {
+      for (const b of boxes) {
+        const mine = ++reads.current[b];
+        void read(b).then((next) => {
+          if (live && mine === reads.current[b])
+            setFolders((all) => ({ ...all, [b]: next }));
+        });
+      }
+    });
     return () => {
+      live = false;
       cancelAnimationFrame(frame);
     };
-  }, [load]);
-  async function act(
-    offer: Offer,
-    action: "accepted" | "declined" | "withdraw",
-  ) {
+  }, [read]);
+
+  async function act(offer: Offer, action: "accept" | "decline" | "withdraw") {
+    if (acting.current) return;
+    acting.current = true;
+    const from: Box = action === "withdraw" ? "sent" : "received";
     setBusy(offer.id);
     setMessage("");
     try {
+      // Revalidate: act only on an offer the server still reports as pending.
+      const fresh = await load(from);
+      const row =
+        fresh.kind === "ok" ? fresh.rows.find((o) => o.id === offer.id) : null;
+      if (!row || row.state !== "pending") {
+        setMessage(
+          fresh.kind === "ok"
+            ? changed
+            : "We could not confirm this offer. Try again.",
+        );
+        return;
+      }
       const jobs = await import("@/browser/jobs");
-      if (action === "withdraw")
+      if (action === "accept") {
+        const { projectId } = await jobs.acceptOffer(
+          member.session,
+          member.origin,
+          offer.id,
+        );
+        if (projectId) {
+          router.push("/my-jobs/" + projectId);
+          return;
+        }
+        setMessage("Offer accepted. Your project is in My jobs.");
+      } else if (action === "decline") {
+        await jobs.declineOffer(member.session, member.origin, offer.id);
+        setMessage("Offer declined.");
+      } else {
         await jobs.withdrawOffer(member.session, member.origin, offer.id);
-      else
-        await jobs.decideOffer(member.session, member.origin, offer.id, action);
-      setMessage(
-        action === "accepted"
-          ? "Offer accepted. Your project is in My jobs."
-          : action === "declined"
-            ? "Offer declined."
-            : "Offer withdrawn.",
-      );
+        setMessage("Offer withdrawn.");
+      }
+      await load(from);
     } catch (error) {
       const { failureCopy, ApiFailure } = await import("@/browser/api");
       setMessage(
@@ -66,13 +120,13 @@ function Inbox({ member }: { member: Member }) {
           ? failureCopy[error.kind]
           : failureCopy.unavailable,
       );
+      await load(from);
     } finally {
-      // Always re-read: the latest server state decides which actions remain.
-      await load();
+      acting.current = false;
       setBusy(null);
     }
   }
-  const rows = state.kind === "ok" && state.box === box ? state.rows : null;
+  const state = folders[box];
   return (
     <div className="layout">
       <div className="stack airy">
@@ -80,44 +134,50 @@ function Inbox({ member }: { member: Member }) {
           <h1>Offers</h1>
         </div>
         <nav className="tabs" aria-label="Offer folders">
-          {(["received", "sent"] as const).map((b) => (
-            <Link
-              key={b}
-              className={b === box ? "tab selected" : "tab"}
-              aria-current={b === box ? "page" : undefined}
-              href={b === "received" ? path : path + "?tab=sent"}
-              replace
-            >
-              {b === "received" ? "Received" : "Sent"}
-            </Link>
-          ))}
+          {boxes.map((b) => {
+            const f = folders[b];
+            return (
+              <Link
+                key={b}
+                className={b === box ? "tab selected" : "tab"}
+                aria-current={b === box ? "page" : undefined}
+                href={b === "sent" ? path : path + "?tab=received"}
+                replace
+              >
+                {b === "received" ? "Received" : "Sent"}
+                {f.kind === "ok" && ` (${f.rows.length})`}
+              </Link>
+            );
+          })}
         </nav>
         <p role="status" className={message ? "note" : undefined}>
           {message}
         </p>
         {state.kind === "error" ? (
           <div className="stack card">
-            <p>Offers could not load.</p>
+            <p>
+              {box === "received" ? "Received" : "Sent"} offers could not load.
+            </p>
             <button
               type="button"
               className="btn outline"
-              onClick={() => void load()}
+              onClick={() => void load(box)}
             >
               Try again
             </button>
           </div>
-        ) : !rows ? (
+        ) : state.kind === "loading" ? (
           <p role="status" className="muted">
             Loading offers…
           </p>
-        ) : rows.length === 0 ? (
+        ) : state.rows.length === 0 ? (
           <p className="stack card muted">
             {box === "received"
               ? "No offers received yet."
               : "You haven’t sent any offers."}
           </p>
         ) : (
-          rows.map((offer) => {
+          state.rows.map((offer) => {
             const who = box === "received" ? offer.author : offer.worker;
             return (
               <article
@@ -164,7 +224,8 @@ function Inbox({ member }: { member: Member }) {
                       type="button"
                       className="btn"
                       disabled={busy !== null}
-                      onClick={() => void act(offer, "accepted")}
+                      aria-busy={busy === offer.id || undefined}
+                      onClick={() => void act(offer, "accept")}
                     >
                       Accept offer
                     </button>
@@ -172,7 +233,7 @@ function Inbox({ member }: { member: Member }) {
                       type="button"
                       className="btn outline"
                       disabled={busy !== null}
-                      onClick={() => void act(offer, "declined")}
+                      onClick={() => void act(offer, "decline")}
                     >
                       Decline
                     </button>
@@ -204,18 +265,12 @@ function Inbox({ member }: { member: Member }) {
         <section className="stack card">
           <h2 className="eb-h3">After you accept</h2>
           <p className="muted">
-            Start work, share updates and submit your project for review in My
-            jobs.
+            Accepting opens the new project. Start work, share updates and
+            submit it for review in My jobs.
           </p>
-          <button
-            type="button"
-            className="btn outline"
-            onClick={() => {
-              router.push("/my-jobs");
-            }}
-          >
+          <Link className="btn outline" href="/my-jobs">
             Open my jobs
-          </button>
+          </Link>
         </section>
       </aside>
     </div>

@@ -1,8 +1,10 @@
 import { entityId } from "../contracts/entity";
 import {
+  applyBody,
   jobBody,
+  jobEdit,
   listOf,
-  parseMoney,
+  offerBody,
   projectApplication,
   projectJobPosting,
   projectJobsPage,
@@ -10,8 +12,10 @@ import {
   projectSummary,
   validateApply,
   validateJob,
+  validateOffer,
   type ApplyForm,
   type JobForm,
+  type OfferForm,
   type ProjectStatus,
 } from "../contracts/job";
 import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
@@ -87,14 +91,21 @@ export async function createJob(
   );
 }
 
+/**
+ * Sends only the fields that differ from `initial` (the loaded job); returns null and
+ * sends nothing when the owner changed nothing.
+ */
 export async function editJob(
   session: Session,
   api: string,
   postingId: string,
+  initial: JobForm,
   form: JobForm,
   send?: Send,
 ) {
   if (Object.keys(validateJob(form)).length) throw new ApiFailure("invalid");
+  const body = jobEdit(initial, form);
+  if (!Object.keys(body).length) return null;
   return projectJobPosting(
     await json(
       await apiRequest(
@@ -102,7 +113,7 @@ export async function editJob(
         api,
         "PATCH",
         `/api/jobpostings/${segment(postingId)}`,
-        { body: jobBody(form), send },
+        { body, send },
       ),
     ),
   );
@@ -132,16 +143,8 @@ export async function apply(
   form: ApplyForm,
   send?: Send,
 ) {
-  const offeredCost = parseMoney(form.offeredCost);
-  if (offeredCost === null || Object.keys(validateApply(form)).length)
-    throw new ApiFailure("invalid");
-  const body = {
-    jobPostingId: postingId,
-    offeredCost,
-    ...(form.coverLetter.trim()
-      ? { coverLetter: form.coverLetter.trim() }
-      : {}),
-  };
+  if (Object.keys(validateApply(form)).length) throw new ApiFailure("invalid");
+  const body = applyBody(postingId, form);
   const res = await apiRequest(
     session,
     api,
@@ -173,6 +176,15 @@ export async function applications(
   return rows.filter((a) => a.jobPostingId === postingId);
 }
 
+/** The project a hire or offer acceptance created, read from its JobResponse. */
+async function createdProject(res: Response) {
+  const job: unknown = await json(res);
+  const projectId =
+    job && typeof job === "object" && "id" in job ? job.id : undefined;
+  return entityId(projectId) ? projectId : null;
+}
+
+/** Accepting returns the created project's ID (JobResponse); rejecting returns null. */
 export async function decideApplication(
   session: Session,
   api: string,
@@ -187,7 +199,11 @@ export async function decideApplication(
     `/api/jobs/applications/${segment(applicationId)}/${decision}`,
     { send },
   );
-  requireOk(res);
+  if (decision === "reject") {
+    requireOk(res);
+    return { projectId: null };
+  }
+  return { projectId: await createdProject(res) };
 }
 
 export async function offers(
@@ -204,11 +220,27 @@ export async function offers(
   );
 }
 
-export async function decideOffer(
+/** PATCH /jobs/offers/{id}/accept (JobOffersController) returns the created project. */
+export async function acceptOffer(
   session: Session,
   api: string,
   offerId: string,
-  decision: "accepted" | "declined",
+  send?: Send,
+) {
+  const res = await apiRequest(
+    session,
+    api,
+    "PATCH",
+    `/api/jobs/offers/${segment(offerId)}/accept`,
+    { send },
+  );
+  return { projectId: await createdProject(res) };
+}
+
+export async function declineOffer(
+  session: Session,
+  api: string,
+  offerId: string,
   send?: Send,
 ) {
   return projectOffer(
@@ -219,10 +251,30 @@ export async function decideOffer(
         "PATCH",
         `/api/jobs/offers/${segment(offerId)}/status`,
         {
-          body: { status: decision },
+          body: { status: "declined" },
           send,
         },
       ),
+    ),
+  );
+}
+
+/** Direct offer from a profile; validated with the API's limits before anything is sent. */
+export async function sendOffer(
+  session: Session,
+  api: string,
+  workerId: string,
+  form: OfferForm,
+  send?: Send,
+) {
+  if (!entityId(workerId) || Object.keys(validateOffer(form)).length)
+    throw new ApiFailure("invalid");
+  return projectOffer(
+    await json(
+      await apiRequest(session, api, "POST", "/api/jobs/offers", {
+        body: offerBody(workerId, form),
+        send,
+      }),
     ),
   );
 }

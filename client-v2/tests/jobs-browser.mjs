@@ -13,11 +13,20 @@ export async function jobsFlow(browser, site, origin, jobId) {
   const offerIds = [jobId.slice(0, -1) + "7", jobId.slice(0, -1) + "6"];
   const projectId = jobId.slice(0, -1) + "5";
   const chatId = "1c16c943-c82b-4651-9e00-865ab46cc4dd";
+  const otherApps = [jobId.slice(0, -1) + "4", jobId.slice(0, -1) + "3"];
+  // J33: a stored location longer than the old 120-character display cap.
+  const longArea = ("Villa 12, Road 9, Maadi, Cairo. " + "x".repeat(450)).slice(
+    0,
+    450,
+  );
   const state = {
     profile: worker,
     applied: false,
     hired: false,
     deleted: false,
+    longArea: false,
+    omarRejected: false,
+    receivedFailures: 1,
     projectStatus: "Accepted",
     offers: { [offerIds[0]]: "pending", [offerIds[1]]: "pending" },
   };
@@ -33,7 +42,12 @@ export async function jobsFlow(browser, site, origin, jobId) {
     },
     createdAt: new Date(Date.now() - 3600_000).toISOString(),
     budget: id === jobId ? 850 : 320,
-    area: id === jobId ? "Maadi, Cairo" : "Zamalek, Cairo",
+    area:
+      id === jobId
+        ? state.longArea
+          ? longArea
+          : "Maadi, Cairo"
+        : "Zamalek, Cairo",
     isAppliedFor: id === jobId && state.applied && state.profile === worker,
     upvotes: 0,
     downvotes: 0,
@@ -55,7 +69,7 @@ export async function jobsFlow(browser, site, origin, jobId) {
     createdAt: new Date().toISOString(),
     ...people,
   });
-  const project = () => ({
+  const project = (extra = {}) => ({
     id: projectId,
     chatId,
     title: "Build oak bookshelves",
@@ -63,9 +77,25 @@ export async function jobsFlow(browser, site, origin, jobId) {
     status: state.projectStatus,
     area: "Maadi, Cairo",
     actualCost: 850,
+    isPaid: false,
+    startedAt: "2026-12-01T09:00:00Z",
+    endedAt: null,
     authorId: hirer,
     workerId: worker,
     ...people,
+    ...extra,
+  });
+  const application = (id, status, applicant, extra = {}) => ({
+    id,
+    jobPostingId: jobId,
+    applicantId: applicant.id,
+    offeredCost: 800,
+    status,
+    appliedAt: new Date().toISOString(),
+    jobId: null,
+    jobAvailable: false,
+    applicant: { userId: "u", reputation: 5, ...applicant },
+    ...extra,
   });
   const calls = [];
   const ctx = await browser.newContext({ serviceWorkers: "block" });
@@ -153,49 +183,71 @@ export async function jobsFlow(browser, site, origin, jobId) {
           : reply(
               state.applied
                 ? [
-                    {
-                      id: appId,
-                      jobPostingId: jobId,
-                      applicantId: worker,
-                      coverLetter: "I can start Monday.",
-                      offeredCost: 800,
-                      status: state.hired ? "Hired" : "Pending",
-                      appliedAt: new Date().toISOString(),
-                      jobId: state.hired ? projectId : null,
-                      applicant: {
+                    application(
+                      appId,
+                      state.hired ? "Hired" : "Pending",
+                      {
                         id: worker,
-                        userId: "u",
                         firstName: "Amr",
                         lastName: "Salem",
                         jobTitle: "Furniture maker",
-                        reputation: 5,
-                        jobsDone: 3,
                       },
-                    },
+                      {
+                        coverLetter: "I can start Monday.",
+                        appliedAt: "2026-12-20T10:00:00Z",
+                        jobId: state.hired ? projectId : null,
+                        jobAvailable: state.hired,
+                      },
+                    ),
+                    // J8: a status this client cannot read offers no decision.
+                    application(
+                      otherApps[0],
+                      "Withdrawn",
+                      {
+                        id: otherApps[0],
+                        firstName: "Laila",
+                        lastName: "Adel",
+                      },
+                      { appliedAt: "2026-12-19T10:00:00Z" },
+                    ),
+                    application(
+                      otherApps[1],
+                      state.omarRejected ? "Rejected" : "Pending",
+                      {
+                        id: otherApps[1],
+                        firstName: "Omar",
+                        lastName: "Nabil",
+                      },
+                      { offeredCost: 950, appliedAt: "2026-12-20T09:00:00Z" },
+                    ),
                   ]
                 : [],
             );
-      if (
-        url.pathname === `/api/jobs/applications/${appId}/accept` &&
-        m === "PATCH"
-      ) {
+      if (url.pathname.startsWith("/api/jobs/applications/") && m === "PATCH") {
+        if (url.pathname !== `/api/jobs/applications/${appId}/accept`)
+          return reply({}, 409);
         state.hired = true;
         return reply(project());
       }
-      if (url.pathname === "/api/jobs/offers/received")
+      if (url.pathname === "/api/jobs/offers/received") {
+        // J9: the received folder fails once while Sent succeeds late.
+        if (state.receivedFailures-- > 0) return reply({}, 503);
         return reply(offerIds.slice(0, 1).map((id) => offer(id, 0)));
-      if (url.pathname === "/api/jobs/offers")
+      }
+      if (url.pathname === "/api/jobs/offers") {
+        await new Promise((r) => setTimeout(r, 400));
         return reply(
           state.offers[offerIds[1]] === "withdrawn"
             ? []
             : [offer(offerIds[1], 1)],
         );
+      }
       if (
-        url.pathname === `/api/jobs/offers/${offerIds[0]}/status` &&
+        url.pathname === `/api/jobs/offers/${offerIds[0]}/accept` &&
         m === "PATCH"
       ) {
-        state.offers[offerIds[0]] = body.status;
-        return reply(offer(offerIds[0], 0));
+        state.offers[offerIds[0]] = "accepted";
+        return reply(project());
       }
       if (
         url.pathname === `/api/jobs/offers/${offerIds[1]}` &&
@@ -207,12 +259,23 @@ export async function jobsFlow(browser, site, origin, jobId) {
       if (url.pathname === "/api/jobs")
         return reply([
           project(),
-          {
-            ...project(),
+          project({
             id: second,
             status: "Completed",
             title: "Old table repair",
-          },
+            isPaid: true,
+            endedAt: "2026-12-10T09:00:00Z",
+          }),
+          project({
+            id: offerIds[0],
+            status: "Declined",
+            title: "Declined fit-out",
+          }),
+          project({
+            id: offerIds[1],
+            status: "Cancelled",
+            title: "Cancelled paint job",
+          }),
         ]);
       if (url.pathname === "/api/jobs/" + projectId) return reply(project());
       if (url.pathname === `/api/jobs/${projectId}/status` && m === "PATCH") {
@@ -282,12 +345,32 @@ export async function jobsFlow(browser, site, origin, jobId) {
     await signIn(worker, "/job/" + jobId);
     await page.getByRole("button", { name: "Apply for this job" }).click();
     await page.getByRole("button", { name: "Send application" }).click();
-    await page.getByText("Enter your price from $0 to $1,000,000.").waitFor();
-    await page.getByLabel("Your price (USD)").fill("800");
+    await page.getByText("Enter an amount.").waitFor();
+    // J5: ambiguous or malformed amounts are refused before transport, never reinterpreted.
+    const price = page.getByLabel("Your price (USD)");
+    for (const [typed, why] of [
+      ["12,50", "Use a dot for cents, like 12.50."],
+      ["10 20", "Remove the spaces inside the amount."],
+      ["$12.5x", "Enter digits only, like 1250 or 1,250.50."],
+      ["1000000.01", "Enter an amount from $0.00 to $1,000,000.00."],
+    ]) {
+      await price.fill(typed);
+      await page
+        .getByRole("button", { name: "Send application", exact: true })
+        .click();
+      await page.getByText(why).waitFor();
+    }
+    assert.ok(!calls.some((c) => c.path.endsWith("/apply")));
+    await price.fill("1,250.5");
+    await page.getByText("Your bid: $1,250.50").waitFor();
+    await price.fill("800");
     await page
       .getByLabel("Message to the hirer (optional)")
       .fill("I can start Monday.");
-    await page.getByRole("button", { name: "Send application" }).click();
+    // The commit button names exactly the amount that is serialized.
+    await page
+      .getByRole("button", { name: "Send application for $800.00" })
+      .click();
     await page.getByText("You applied for this job.").waitFor();
     assert.deepEqual(calls.find((c) => c.path.endsWith("/apply")).body, {
       jobPostingId: jobId,
@@ -309,41 +392,95 @@ export async function jobsFlow(browser, site, origin, jobId) {
       "PASS C09 worker apply with validation; C10 refuses non-owner without fetching applicants",
     );
 
-    // C19 received offer accept, sent tab via query, reload keeps tab, withdraw.
+    // C19 (J9): bare /offers is Sent; both folders load and count independently.
     await page.goto(site + "/offers");
-    await page.getByRole("button", { name: "Accept offer" }).click();
-    await page
-      .getByText("Offer accepted. Your project is in My jobs.")
-      .waitFor();
-    assert.deepEqual(
-      calls.find(
-        (c) => c.path.endsWith("/status") && c.path.includes("/offers/"),
-      ).body,
-      { status: "accepted" },
+    await page.getByRole("heading", { name: "Paint a hallway" }).waitFor();
+    const folderTab = (name) =>
+      page
+        .getByRole("navigation", { name: "Offer folders" })
+        .getByRole("link", {
+          name,
+        });
+    assert.equal(
+      await folderTab("Sent (1)").getAttribute("aria-current"),
+      "page",
     );
+    // Received failed first while Sent answered late: neither overwrote the other.
+    await folderTab("Received").click();
+    await page.waitForURL(site + "/offers?tab=received");
+    await page.getByText("Received offers could not load.").waitFor();
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("heading", { name: "Fit a sliding door" }).waitFor();
+    await folderTab("Received (1)").waitFor();
+    await folderTab("Sent (1)").waitFor();
+    const receivedReads = () =>
+      calls.filter((c) => c.path === "/api/jobs/offers/received").length;
+    const before = receivedReads();
+    await page.getByRole("button", { name: "Accept offer" }).dblclick();
+    // The dedicated accept endpoint returns the project; open exactly that one.
+    await page.waitForURL(site + "/my-jobs/" + projectId);
+    assert.ok(receivedReads() > before, "Revalidated before accepting");
+    assert.equal(
+      calls.filter((c) => c.path.endsWith(`/offers/${offerIds[0]}/accept`))
+        .length,
+      1,
+      "One accept for a double click",
+    );
+    assert.ok(
+      !calls.some(
+        (c) => c.path.endsWith("/status") && c.path.includes("/offers/"),
+      ),
+    );
+    await page.goto(site + "/offers?tab=received");
     await page.getByRole("link", { name: "Open my jobs" }).first().waitFor();
-    await page.getByRole("link", { name: "Sent" }).click();
-    await page.waitForURL(site + "/offers?tab=sent");
+    await page.goto(site + "/offers?tab=sent");
     await page.reload();
     await page.getByRole("heading", { name: "Paint a hallway" }).waitFor();
     await audit(page);
     await page.getByRole("button", { name: "Withdraw offer" }).click();
     await page.getByText("You haven’t sent any offers.").waitFor();
     console.log(
-      "PASS C19 accept received offer, query tabs across reload and withdraw sent offer",
+      "PASS C19 bare /offers opens Sent, independent folder counts, retry, accept opens the returned project and withdraw",
     );
 
-    // C20 lists and C21 worker lifecycle step.
+    // C20 lists (J27: distinct folders with counts) and C21 worker lifecycle step.
     await page.goto(site + "/my-jobs");
     await page
       .getByRole("heading", { name: "Build oak bookshelves" })
       .waitFor();
-    await page.getByRole("link", { name: "Completed" }).click();
+    await page.getByText("Payment: Not paid · Started Dec 1, 2026").waitFor();
+    await page.getByRole("link", { name: "Active (1)" }).waitFor();
+    await page.getByRole("link", { name: "Completed (1)" }).click();
     await page.getByRole("heading", { name: "Old table repair" }).waitFor();
-    await page.getByRole("link", { name: "Active" }).click();
+    await page
+      .getByText("Payment: Paid · Started Dec 1, 2026 · Ended Dec 10, 2026")
+      .waitFor();
+    assert.equal(
+      await page.getByRole("heading", { name: "Declined fit-out" }).count(),
+      0,
+      "Declined work is not completed work",
+    );
+    await page.getByRole("link", { name: "Declined or cancelled (2)" }).click();
+    await page.getByRole("heading", { name: "Declined fit-out" }).waitFor();
+    await page.getByRole("heading", { name: "Cancelled paint job" }).waitFor();
+    await page.getByRole("link", { name: "Active (1)" }).click();
     await audit(page);
     await page.getByRole("link", { name: "Open project" }).click();
     await page.waitForURL(site + "/my-jobs/" + projectId);
+    // Detail: the API's payment flag, description, start date and counterpart.
+    await page.getByText("Payment · Not paid").waitFor();
+    await page.getByText("Started · Dec 1, 2026").waitFor();
+    await page.getByText(content).first().waitFor();
+    assert.equal(
+      await page
+        .getByRole("link", { name: "Nour Hassan" })
+        .getAttribute("href"),
+      "/profile/" + hirer,
+    );
+    assert.equal(
+      await page.getByText("Only the platform can verify payment.").count(),
+      0,
+    );
     await page.getByRole("button", { name: "Start job" }).click();
     await page.getByRole("button", { name: "Submit for approval" }).click();
     await page
@@ -358,39 +495,87 @@ export async function jobsFlow(browser, site, origin, jobId) {
     await page.getByRole("button", { name: "Approve completed work" }).click();
     await page.getByText("Completed").first().waitFor();
     assert.equal(state.projectStatus, "Completed");
+    await page.getByText("Worker · Amr Salem").waitFor();
     await page.goto(site + "/job/" + jobId);
     await page.getByRole("link", { name: "View applicants" }).click();
     await page.waitForURL(site + `/job/${jobId}/applications`);
     await page.getByText("I can start Monday.").waitFor();
     await audit(page);
-    await page.getByRole("button", { name: "Hire Amr" }).click();
-    await page.getByText("You hired Amr Salem.").waitFor();
+    // J8 comparison: bid order, budget difference, profile link, unreadable status.
+    const names = () => page.locator("article b[id^=app-]").allInnerTexts();
+    assert.deepEqual(await names(), ["Amr Salem", "Laila Adel", "Omar Nabil"]);
+    await page.getByRole("button", { name: "Highest bid" }).click();
+    assert.equal((await names())[0], "Omar Nabil");
+    await page.getByText("$100.00 (12%) over budget").waitFor();
+    await page.getByText("$50.00 (6%) under budget").first().waitFor();
+    assert.equal(
+      await page.getByRole("link", { name: "Amr Salem" }).getAttribute("href"),
+      "/profile/" + worker,
+    );
+    const laila = page.getByRole("article", { name: "Laila Adel" });
+    await laila.getByText("Status unavailable").waitFor();
+    assert.equal(await laila.getByRole("button").count(), 0);
+    const decisions = () =>
+      calls.filter(
+        (c) => c.m === "PATCH" && c.path.startsWith("/api/jobs/applications/"),
+      );
+    // Rejection needs confirmation; keeping the application sends nothing.
+    const omar = page.getByRole("article", { name: "Omar Nabil" });
+    await omar.getByRole("button", { name: "Reject application" }).click();
+    await omar.getByRole("button", { name: "Keep application" }).click();
+    assert.equal(decisions().length, 0);
+    // Stale row: the server rejected Omar elsewhere; the confirmed click revalidates and stops.
+    state.omarRejected = true;
+    await omar.getByRole("button", { name: "Reject application" }).click();
+    await omar.getByRole("button", { name: "Reject", exact: true }).click();
+    await page
+      .getByText(
+        "This application changed since the list loaded. Its latest status is shown.",
+      )
+      .waitFor();
+    await omar.getByText("Rejected").waitFor();
+    assert.equal(decisions().length, 0, "No decision on a stale row");
+    // Hire once for a double click, then open the project the API returned.
+    const reads = calls.filter((c) => c.path.endsWith("/applications")).length;
+    await page.getByRole("button", { name: "Hire Amr" }).dblclick();
+    await page.waitForURL(site + "/my-jobs/" + projectId);
+    assert.equal(decisions().length, 1, "One hire for a double click");
+    assert.ok(
+      calls.filter((c) => c.path.endsWith("/applications")).length > reads,
+      "Revalidated before hiring",
+    );
+    await page.goto(site + `/job/${jobId}/applications`);
     await page.getByRole("link", { name: "Open project" }).waitFor();
-    console.log("PASS C21 hirer approval; C10 owner review and hire");
+    console.log(
+      "PASS C21 hirer approval; C10 owner comparison, confirmed reject, stale-row guard and single hire into the returned project",
+    );
     await page.goto(site + "/jobs");
     await page
       .getByRole("link", { name: "Build oak bookshelves", exact: true })
       .waitFor();
+    // J33: the editor starts from the exact 450-character location and an
+    // unrelated budget edit sends only the budget.
+    state.longArea = true;
     await page.goto(site + `/job-postings/${jobId}/edit`);
     await page.getByLabel("Budget (USD)").fill("0");
     await page.getByRole("button", { name: "Save changes" }).click();
-    await page.getByText("Enter a budget from $1 to $1,000,000.").waitFor();
+    await page
+      .getByText("Enter an amount from $1.00 to $1,000,000.00.")
+      .waitFor();
+    assert.equal(await page.getByLabel("Location").inputValue(), longArea);
+    await page.getByLabel("Budget (USD)").fill("12,50");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.getByText("Use a dot for cents, like 12.50.").waitFor();
     await page.getByLabel("Budget (USD)").fill("900");
+    await page.getByText("Budget: $900.00").waitFor();
     await page.getByRole("button", { name: "Save changes" }).click();
     await page.waitForURL(site + "/job/" + jobId);
-    assert.deepEqual(
-      calls
-        .filter(
-          (c) => c.m === "PATCH" && c.path === "/api/jobpostings/" + jobId,
-        )
-        .pop().body,
-      {
-        title: "Build oak bookshelves",
-        content,
-        budget: 900,
-        area: "Maadi, Cairo",
-      },
+    const patches = calls.filter(
+      (c) => c.m === "PATCH" && c.path === "/api/jobpostings/" + jobId,
     );
+    assert.equal(patches.length, 1, "Refused budgets were never sent");
+    assert.deepEqual(patches[0].body, { budget: 900 });
+    state.longArea = false;
     await page.goto(site + `/job-postings/${jobId}/edit`);
     await page.getByRole("button", { name: "Delete job" }).click();
     await audit(page);

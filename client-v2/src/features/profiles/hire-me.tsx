@@ -4,9 +4,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { withReturn } from "@/contracts/return-to";
-import { isAsciiDecimal } from "@/contracts/decimal";
+import {
+  AREA_MAX,
+  OFFER_DESCRIPTION_MAX,
+  OFFER_TITLE_MAX,
+  validateOffer,
+  type OfferErrors,
+} from "@/contracts/job";
+import { amountHint, moneyBounds, readMoney } from "@/contracts/money";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
+
+// CreateJobOfferRequest requires a location ID no API exposes (#467); the typed location is
+// sent unchanged and never replaced with an invented ID, so the API may refuse the offer.
+const offerRejected =
+  "ExpertBridge did not accept this offer. Direct offers are currently refused for typed locations; your details are still here.";
 
 /** Viewer layer for C14: own-profile redirect and the "Hire me" offer form. */
 export function HireMe({
@@ -29,10 +41,12 @@ export function HireMe({
     area: "",
     budget: "",
   });
+  const [errors, setErrors] = useState<OfferErrors>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [sent, setSent] = useState(false);
   const descId = useId();
+  const budget = readMoney(form.budget, moneyBounds.offer);
   if (access.kind === "checking" || own) return null;
   if (access.kind !== "ready")
     return (
@@ -72,28 +86,25 @@ export function HireMe({
       onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
         setMessage("");
-        if (
-          !form.title.trim() ||
-          !form.description.trim() ||
-          !form.area.trim() ||
-          !isAsciiDecimal(form.budget.trim(), 7)
-        ) {
-          setMessage(
-            "Fill in every field. The budget is a number from $0 to $1,000,000.",
-          );
+        const next = validateOffer(form);
+        setErrors(next);
+        if (Object.keys(next).length) {
+          setMessage("Check the highlighted fields.");
           return;
         }
         setBusy(true);
         try {
-          const p = await import("@/browser/profiles");
-          await p.sendOffer(access.session, access.origin, profileId, form);
+          const jobs = await import("@/browser/jobs");
+          await jobs.sendOffer(access.session, access.origin, profileId, form);
           setSent(true);
         } catch (error) {
           const { failureCopy, ApiFailure } = await import("@/browser/api");
           setMessage(
-            error instanceof ApiFailure
-              ? failureCopy[error.kind]
-              : failureCopy.unavailable,
+            !(error instanceof ApiFailure)
+              ? failureCopy.unavailable
+              : error.kind === "invalid"
+                ? offerRejected
+                : failureCopy[error.kind],
           );
         } finally {
           setBusy(false);
@@ -102,8 +113,9 @@ export function HireMe({
     >
       <FormField
         label="Offer title"
-        maxLength={256}
+        maxLength={OFFER_TITLE_MAX}
         value={form.title}
+        error={errors.title}
         onChange={(e) => {
           setForm({ ...form, title: e.target.value });
         }}
@@ -112,19 +124,27 @@ export function HireMe({
         <label htmlFor={descId}>Describe the work</label>
         <textarea
           id={descId}
-          maxLength={5000}
+          maxLength={OFFER_DESCRIPTION_MAX}
           dir="auto"
           value={form.description}
+          aria-invalid={errors.description ? true : undefined}
+          aria-describedby={errors.description ? descId + "-err" : undefined}
           onChange={(e) => {
             setForm({ ...form, description: e.target.value });
           }}
         />
+        {errors.description && (
+          <span className="field-error" id={descId + "-err"}>
+            {errors.description}
+          </span>
+        )}
       </div>
       <div className="split">
         <FormField
           label="Location"
-          maxLength={120}
+          maxLength={AREA_MAX}
           value={form.area}
+          error={errors.area}
           onChange={(e) => {
             setForm({ ...form, area: e.target.value });
           }}
@@ -132,7 +152,9 @@ export function HireMe({
         <FormField
           label="Budget (USD)"
           inputMode="decimal"
+          hint={amountHint(form.budget, moneyBounds.offer, "Offer")}
           value={form.budget}
+          error={errors.budget}
           onChange={(e) => {
             setForm({ ...form, budget: e.target.value });
           }}
@@ -155,6 +177,7 @@ export function HireMe({
           aria-busy={busy || undefined}
         >
           {busy ? "Sending…" : "Send offer"}
+          {budget.ok && !busy && ` for ${budget.display}`}
         </button>
       </div>
       <p role="alert" className={message ? "alert" : undefined}>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { validateApply, type JobPosting } from "@/contracts/job";
+import { amountHint, moneyBounds, readMoney } from "@/contracts/money";
 import { applyVote } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess } from "../access";
@@ -95,6 +96,8 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         </button>
       </div>
     );
+  // The button names the exact amount that will be serialized.
+  const bid = readMoney(form.offeredCost, moneyBounds.bid);
   return (
     <form
       className="stack"
@@ -127,6 +130,7 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         label="Your price (USD)"
         name="offeredCost"
         inputMode="decimal"
+        hint={amountHint(form.offeredCost, moneyBounds.bid, "Your bid")}
         value={form.offeredCost}
         error={errors.offeredCost}
         onChange={(e) => {
@@ -166,6 +170,7 @@ export function JobActions({ id, self }: { id: string; self: string }) {
           aria-busy={busy || undefined}
         >
           {busy ? "Sending…" : "Send application"}
+          {bid.ok && !busy && ` for ${bid.display}`}
         </button>
       </div>
       <p role="alert" className={message ? "alert" : undefined}>

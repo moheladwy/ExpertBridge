@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isAsciiDecimal } from "../src/contracts/decimal";
 import { entityId } from "../src/contracts/entity";
-import { parseMoney } from "../src/contracts/job";
+import { readMoney } from "../src/contracts/money";
 import { readJobFilters } from "../src/contracts/profile";
 import { safeReturn } from "../src/contracts/return-to";
 
@@ -21,12 +21,28 @@ test("entity IDs require exactly the five ASCII hex groups", () => {
   }
 });
 
-test("money preserves separator cleanup, ASCII digits and fractional limits", () => {
-  assert.equal(parseMoney(" $0,1\uFEFF2.3 4 "), 12.34);
-  assert.equal(parseMoney("0"), 0);
-  assert.equal(parseMoney("9".repeat(400)), Infinity);
-  for (const invalid of ["", ".5", "5.", "5.000", "1..2", "1e2", "+1", "１"]) {
-    assert.equal(parseMoney(invalid), null);
+test("money accepts only ASCII digits, standard grouping and two cent digits", () => {
+  const bounds = { min: 0, max: 1_000_000 };
+  const value = (s: string) => {
+    const r = readMoney(s, bounds);
+    return r.ok ? r.value : null;
+  };
+  assert.equal(value(" $1,234.5 "), 1234.5);
+  assert.equal(value("0"), 0);
+  for (const invalid of [
+    " $0,1\uFEFF2.3 4 ",
+    "9".repeat(400),
+    "",
+    ".5",
+    "5.",
+    "5.000",
+    "1..2",
+    "1e2",
+    "+1",
+    "１",
+    "١٢",
+  ]) {
+    assert.equal(value(invalid), null, JSON.stringify(invalid));
   }
 });
 
