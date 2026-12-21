@@ -7,8 +7,12 @@
  *   record or a malformed one is removed on read and never returned.
  * - Keys are `eb2:draft:v<version>:<owner>:<name>`: v1 keys (for example `draft`) are never read,
  *   written or removed, and one owner never sees another's draft.
- * - Logout keeps persisted records for their owner until they expire; switching accounts clears
- *   the in-memory store (see AccessProvider).
+ * - Logout keeps persisted records for their owner until they expire. The in-memory store
+ *   belongs to one login, the UID and its sign-in time: logout, another account or a fresh
+ *   sign-in at the same UID clears it, and while identity is unresolved no editor can read it.
+ *   Sensitive work (offers, applications, messages, profile edits) and held objects such as
+ *   attachments use a second memory store that lives for one session generation only, so an
+ *   ambiguous resume never restores them (see AccessProvider).
  * - Every save reports where the draft went so the UI never claims a save that failed.
  */
 export const draftVersion = 1;
@@ -25,25 +29,76 @@ export type DraftBackend = {
 /** saved: in the chosen backend; memory: only in this tab; failed: nowhere. */
 export type SaveResult = "saved" | "memory" | "failed";
 
+/**
+ * Values that cannot be serialized (selected files and their upload state), held beside a
+ * memory backend and cleared with it. `epoch` counts clears, so a holder created before a
+ * clear (an editor of the previous owner unmounting afterwards) can no longer write.
+ */
+type Objects = { map: Map<string, unknown>; epoch: number };
+const objectsOf = new WeakMap<DraftBackend, Objects>();
+
 export function memoryBackend(): DraftBackend & { clear(): void } {
   const map = new Map<string, string>();
-  return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => {
+  const objects: Objects = { map: new Map(), epoch: 0 };
+  const backend = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
       map.set(key, value);
     },
-    removeItem: (key) => {
+    removeItem: (key: string) => {
       map.delete(key);
     },
-    key: (index) => [...map.keys()][index] ?? null,
+    key: (index: number) => [...map.keys()][index] ?? null,
     get length() {
       return map.size;
     },
     clear: () => {
       map.clear();
+      objects.map.clear();
+      objects.epoch++;
+    },
+  };
+  objectsOf.set(backend, objects);
+  return backend;
+}
+
+/**
+ * Unsent objects of one editor (for example the attachments of a composer) for one owner, in
+ * the per-tree memory only: never persisted, cleared with that memory when the owner or login
+ * changes. A composer that unmounts (a route retry, a BFCache restore of the same login)
+ * `keep`s them and the remounted composer `take`s them back.
+ */
+export function heldStore<T>({
+  owner,
+  name,
+  memory,
+}: {
+  owner: string;
+  name: string;
+  memory: DraftBackend;
+}) {
+  const key = draftKey(owner, name);
+  const objects = objectsOf.get(memory);
+  const epoch = objects?.epoch;
+  const live = () => objects !== undefined && objects.epoch === epoch;
+  return {
+    key,
+    take(): T | null {
+      if (!live()) return null;
+      const value = objects!.map.get(key);
+      objects!.map.delete(key);
+      return value === undefined ? null : (value as T);
+    },
+    /** Hold `value` (null or an empty list holds nothing); a stale holder writes nothing. */
+    keep(value: T | null) {
+      if (!live()) return;
+      if (value === null || (Array.isArray(value) && !value.length))
+        objects!.map.delete(key);
+      else objects!.map.set(key, value);
     },
   };
 }
+export type Held<T> = ReturnType<typeof heldStore<T>>;
 
 /** localStorage when the browser allows it (private modes and policies may throw). */
 export function localBackend(): DraftBackend | null {

@@ -15,6 +15,12 @@ import { MemberGate, type Member } from "../member-gate";
 import { FormField } from "../account/field";
 import { ProfileHeader, Reputation } from "./profile-card";
 import { ProfileHistory } from "./history";
+import {
+  ConfirmDiscard,
+  useDraft,
+  useLeaveWarning,
+  type Draft,
+} from "../use-draft";
 
 /** Skills are a list of whole names; commas inside a name are kept. */
 function SkillsEditor({
@@ -109,20 +115,76 @@ function SkillsEditor({
   );
 }
 
+const profileFields = [
+  "firstName",
+  "lastName",
+  "username",
+  "jobTitle",
+  "bio",
+  "skills",
+] as const;
+const isProfileForm = (value: unknown): value is ProfileForm => {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return profileFields.every((field) =>
+    field === "skills"
+      ? Array.isArray(v.skills) &&
+        v.skills.every((s: unknown) => typeof s === "string")
+      : typeof v[field] === "string",
+  );
+};
+/** An unsent profile edit and the saved values it started from. */
+type ProfileDraft = { base: ProfileForm; form: ProfileForm };
+const isProfileDraft = (value: unknown): value is ProfileDraft =>
+  Boolean(value) &&
+  typeof value === "object" &&
+  isProfileForm((value as ProfileDraft).base) &&
+  isProfileForm((value as ProfileDraft).form);
+const sameField = (a: ProfileForm, b: ProfileForm, k: keyof ProfileForm) =>
+  JSON.stringify(a[k]) === JSON.stringify(b[k]);
+const sameForm = (a: ProfileForm, b: ProfileForm) =>
+  profileFields.every((k) => sameField(a, b, k));
+/** Only the fields the owner changed come back over the current saved values. */
+function restoreDraft(draft: ProfileDraft, current: ProfileForm) {
+  const form = { ...current };
+  for (const k of profileFields)
+    if (!sameField(draft.form, draft.base, k))
+      Object.assign(form, { [k]: draft.form[k] });
+  return form;
+}
+const profileDraft = "profile-edit";
+
 function Editor({
   member,
   profile,
+  draft,
+  restored,
   done,
 }: {
   member: Member;
   profile: OwnProfile;
+  /** Unsent edits are private: kept in this session's memory only (J16, L4). */
+  draft: Draft<ProfileDraft>;
+  /** The unsent edit to continue, if this editor reopens one. */
+  restored: ProfileDraft | null;
   done: (p: OwnProfile | null, unsaved?: string[]) => void;
 }) {
-  const [form, setForm] = useState<ProfileForm>(() => toProfileForm(profile));
+  const [base] = useState(() => toProfileForm(profile));
+  const [form, setForm] = useState<ProfileForm>(() =>
+    restored ? restoreDraft(restored, base) : base,
+  );
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const bioId = useId();
+  const dirty = !sameForm(form, base);
+  useLeaveWarning(dirty, draft.status);
+  function update(next: ProfileForm) {
+    setForm(next);
+    if (sameForm(next, base)) draft.discard();
+    else draft.save({ base, form: next });
+  }
   // From the username lookup until the write settles, every field and chip is frozen: the
   // values on screen are exactly the values being checked and sent, so no edit is lost to,
   // or overwritten by, a submission that started earlier.
@@ -130,8 +192,7 @@ function Editor({
     (k: Exclude<keyof ProfileForm, "skills">) =>
     (e: { target: { value: string } }) => {
       if (busy) return;
-      const value = e.target.value;
-      setForm((now) => ({ ...now, [k]: value }));
+      update({ ...form, [k]: e.target.value });
     };
   return (
     <form
@@ -172,6 +233,7 @@ function Editor({
             member.origin,
             sent,
           );
+          draft.discard();
           done(saved, unsavedFields(sent, saved));
         } catch (error) {
           const { failureCopy, ApiFailure } = await import("@/browser/api");
@@ -245,29 +307,45 @@ function Editor({
         frozen={busy}
         onChange={(skills) => {
           if (busy) return;
-          setForm((now) => ({ ...now, skills }));
+          update({ ...form, skills });
         }}
       />
-      <div className="between divide">
-        <button
-          type="button"
-          className="tool"
-          disabled={busy}
-          onClick={() => {
+      {confirm ? (
+        <ConfirmDiscard
+          busy={busy}
+          onKeep={() => {
+            setConfirm(false);
+          }}
+          onDiscard={() => {
+            if (busy) return;
+            draft.discard();
             done(null);
           }}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="btn"
-          disabled={busy}
-          aria-busy={busy || undefined}
-        >
-          {busy ? "Saving…" : "Save profile"}
-        </button>
-      </div>
+        />
+      ) : (
+        <div className="between divide">
+          <button
+            type="button"
+            className="tool"
+            disabled={busy}
+            onClick={() => {
+              if (busy) return;
+              if (dirty) setConfirm(true);
+              else done(null);
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="btn"
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            {busy ? "Saving…" : "Save profile"}
+          </button>
+        </div>
+      )}
       <p role="alert" className={message ? "alert" : undefined}>
         {message}
       </p>
@@ -278,7 +356,14 @@ function Editor({
 function Mine({ member }: { member: Member }) {
   const [profile, setProfile] = useState<OwnProfile | null>(null);
   const [failed, setFailed] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const draft = useDraft<ProfileDraft>({
+    name: profileDraft,
+    validate: isProfileDraft,
+    sensitive: true,
+  });
+  // An unsent edit (kept across a route retry) reopens the editor, once.
+  const [pending, setPending] = useState(draft.restored);
+  const [editing, setEditing] = useState(() => draft.restored !== null);
   const [saved, setSaved] = useState<string[] | null>(null);
   const load = useCallback(async () => {
     try {
@@ -342,7 +427,10 @@ function Mine({ member }: { member: Member }) {
           <Editor
             member={member}
             profile={profile}
+            draft={draft}
+            restored={pending}
             done={(p, unsaved) => {
+              setPending(null);
               if (p) {
                 setProfile(p);
                 setSaved(unsaved ?? []);

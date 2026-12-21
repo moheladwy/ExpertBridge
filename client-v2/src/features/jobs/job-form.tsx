@@ -1,8 +1,7 @@
 "use client";
-import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AREA_MAX,
   validateJob,
@@ -17,11 +16,13 @@ import { MemberGate, type Member } from "../member-gate";
 import { useEntityStore } from "../entities";
 import { FormField } from "../account/field";
 import { useAttachments } from "../attachments";
+import type { KeptAttachment } from "../attachments-batch";
 import {
   ConfirmDiscard,
   draftNote,
   hasAttachments,
   useDraft,
+  useHeld,
   useLeaveWarning,
 } from "../use-draft";
 
@@ -91,26 +92,41 @@ function Editor({
   const [errors, setErrors] = useState<JobErrors>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // While a save or delete is in flight the fields, files, cancel, discard and the other
+  // action are frozen: its outcome can never clear or overwrite newer work (L5).
+  const sending = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const [confirm, setConfirm] = useState<"cancel" | "discard" | null>(null);
   const bodyId = useId();
-  const files = useAttachments(member);
+  const files = useAttachments(member, {
+    held: useHeld<KeptAttachment[]>(draftName(id) + ":media"),
+    frozen: busy,
+  });
   // The cache of the viewer who opened this editor, never whoever is current later.
   const store = useEntityStore();
   const dirty = !same(form, base) || (!id && hasAttachments(files));
   const cancelHref = id ? "/job/" + id : "/jobs";
-  useLeaveWarning(dirty, draft.status);
+  useLeaveWarning(dirty, draft.status, !id && files.unsent > 0);
   const update = (next: Form) => {
+    if (sending.current) return;
     setForm(next);
     if (same(next, base)) draft.discard();
     else draft.save(id ? { base, form: next } : next);
   };
   function discard() {
+    if (sending.current) return;
     draft.discard();
     files.reset();
     setForm(base);
     setRestored("");
     setConfirm(null);
+  }
+  /** Start one save or delete; false when another is already in flight. */
+  function begin() {
+    if (sending.current) return false;
+    sending.current = true;
+    setBusy(true);
+    return true;
   }
   async function fail(session: Session, error: unknown) {
     if (!isCurrent(session)) return;
@@ -120,7 +136,54 @@ function Editor({
       ? failures.describeFailure(error)
       : "We could not reach ExpertBridge. Try again.";
     setMessage([why, draftNote(draft.status, true)].join(" ").trim());
+    sending.current = false;
     setBusy(false);
+  }
+  async function save() {
+    if (sending.current) return;
+    const next = validateJob(form);
+    setErrors(next);
+    setMessage("");
+    if (Object.keys(next).length) return;
+    if (!id && files.blocked) {
+      setMessage(files.blocked);
+      return;
+    }
+    const session = member.session;
+    if (!begin()) return;
+    try {
+      // Every step settles only for the session that started it: a late import or
+      // body after logout, another account or a fresh login changes nothing here.
+      const jobs = await owned(session, import("@/browser/jobs"));
+      const saved = await owned(
+        session,
+        id
+          ? jobs.editJob(session, member.origin, id, base, form)
+          : jobs.createJob(session, member.origin, form, files.media()),
+      );
+      draft.discard();
+      // Sent with the job: nothing is held for the next composer.
+      files.reset();
+      // The warm job list starts over after a create or an edit.
+      store?.reset("job");
+      // Nothing changed: no PATCH was sent, so return to the unchanged job.
+      router.push("/job/" + (saved?.id ?? id));
+    } catch (error) {
+      await fail(session, error);
+    }
+  }
+  async function remove(jobId: string) {
+    const session = member.session;
+    if (!begin()) return;
+    try {
+      const jobs = await owned(session, import("@/browser/jobs"));
+      await owned(session, jobs.deleteJob(session, member.origin, jobId));
+      draft.discard();
+      store?.remove("job", jobId);
+      router.push("/jobs");
+    } catch (error) {
+      await fail(session, error);
+    }
   }
   const note = draftNote(draft.status, true);
   return (
@@ -131,6 +194,7 @@ function Editor({
           <button
             type="button"
             className="action"
+            disabled={busy}
             onClick={() => {
               setConfirm("discard");
             }}
@@ -142,37 +206,10 @@ function Editor({
       <form
         className="stack"
         noValidate
-        onSubmit={asyncEvent(async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          const next = validateJob(form);
-          setErrors(next);
-          setMessage("");
-          if (Object.keys(next).length) return;
-          if (!id && files.blocked) {
-            setMessage(files.blocked);
-            return;
-          }
-          const session = member.session;
-          setBusy(true);
-          try {
-            // Every step settles only for the session that started it: a late import or
-            // body after logout, another account or a fresh login changes nothing here.
-            const jobs = await owned(session, import("@/browser/jobs"));
-            const saved = await owned(
-              session,
-              id
-                ? jobs.editJob(session, member.origin, id, base, form)
-                : jobs.createJob(session, member.origin, form, files.media()),
-            );
-            draft.discard();
-            // The warm job list starts over after a create or an edit.
-            store?.reset("job");
-            // Nothing changed: no PATCH was sent, so return to the unchanged job.
-            router.push("/job/" + (saved?.id ?? id));
-          } catch (error) {
-            await fail(session, error);
-          }
-        })}
+          save().catch(reportError);
+        }}
       >
         <FormField
           label="Job title"
@@ -182,6 +219,7 @@ function Editor({
           dir="auto"
           value={form.title}
           error={errors.title}
+          readOnly={busy}
           onChange={(e) => {
             update({ ...form, title: e.target.value });
           }}
@@ -194,6 +232,7 @@ function Editor({
             hint={amountHint(form.budget, moneyBounds.budget, "Budget")}
             value={form.budget}
             error={errors.budget}
+            readOnly={busy}
             onChange={(e) => {
               update({ ...form, budget: e.target.value });
             }}
@@ -206,6 +245,7 @@ function Editor({
             dir="auto"
             value={form.area}
             error={errors.area}
+            readOnly={busy}
             onChange={(e) => {
               update({ ...form, area: e.target.value });
             }}
@@ -217,6 +257,7 @@ function Editor({
             id={bodyId}
             maxLength={5000}
             dir="auto"
+            readOnly={busy}
             value={form.content}
             aria-invalid={errors.content ? true : undefined}
             aria-describedby={
@@ -238,10 +279,12 @@ function Editor({
         {!id && files.ui}
         {confirm ? (
           <ConfirmDiscard
+            busy={busy}
             onKeep={() => {
               setConfirm(null);
             }}
             onDiscard={() => {
+              if (sending.current) return;
               const leaving = confirm === "cancel";
               discard();
               if (leaving) router.push(cancelHref);
@@ -249,10 +292,11 @@ function Editor({
           />
         ) : (
           <div className="between divide">
-            {dirty ? (
+            {dirty || busy ? (
               <button
                 type="button"
                 className="tool"
+                disabled={busy}
                 onClick={() => {
                   setConfirm("cancel");
                 }}
@@ -292,6 +336,7 @@ function Editor({
             <button
               type="button"
               className="btn outline eb-danger"
+              disabled={busy}
               onClick={() => {
                 setConfirming(true);
               }}
@@ -309,31 +354,16 @@ function Editor({
                   type="button"
                   className="btn eb-danger"
                   disabled={busy}
-                  onClick={asyncEvent(async () => {
-                    const session = member.session;
-                    setBusy(true);
-                    try {
-                      const jobs = await owned(
-                        session,
-                        import("@/browser/jobs"),
-                      );
-                      await owned(
-                        session,
-                        jobs.deleteJob(session, member.origin, id),
-                      );
-                      draft.discard();
-                      store?.remove("job", id);
-                      router.push("/jobs");
-                    } catch (error) {
-                      await fail(session, error);
-                    }
-                  })}
+                  onClick={() => {
+                    remove(id).catch(reportError);
+                  }}
                 >
                   Delete permanently
                 </button>
                 <button
                   type="button"
                   className="btn outline"
+                  disabled={busy}
                   onClick={() => {
                     setConfirming(false);
                   }}

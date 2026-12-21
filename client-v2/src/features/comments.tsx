@@ -37,8 +37,10 @@ import {
   draftNote,
   useDraft,
   useDraftNames,
+  useHeld,
   useLeaveWarning,
 } from "./use-draft";
+import type { KeptAttachment } from "./attachments-batch";
 
 // Unsent comment text stays in this tab's memory for its owner (see use-draft).
 const isTextDraft = editDraftOf<{ text: string }>(["text"]);
@@ -73,12 +75,25 @@ export function useThreadScope() {
   return useContext(ScopeContext);
 }
 
-/** Local writes and deletions that no read started after them has answered yet. */
+/** Local writes, deletions and votes that no read started after them has answered yet. */
 type Local = {
   key: string;
   writes: Map<string, { written: Written; at: number }>;
   drops: Map<string, number>;
+  votes: Map<string, { fields: Partial<MemberComment>; at: number }>;
 };
+const fresh = (key: string): Local => ({
+  key,
+  writes: new Map(),
+  drops: new Map(),
+  votes: new Map(),
+});
+/**
+ * A write's answer for a comment this viewer already has: only what the write is about (its
+ * text and media) is taken, so a vote confirmed meanwhile is kept; a new comment is taken whole.
+ */
+const merged = (known: MemberComment | undefined, w: MemberComment) =>
+  known ? { ...known, content: w.content, media: w.media } : w;
 const prune = (rows: ThreadRow[], id: string) =>
   rows
     .filter((r) => r.id !== id)
@@ -119,10 +134,9 @@ export function CommentScope({
   });
   // Request order of reads, writes and deletions in this scope.
   const order = useRef(0);
-  const local = useRef<Local>({ key: "", writes: new Map(), drops: new Map() });
+  const local = useRef<Local>(fresh(""));
   const pending = useCallback(() => {
-    if (local.current.key !== key)
-      local.current = { key, writes: new Map(), drops: new Map() };
+    if (local.current.key !== key) local.current = fresh(key);
     return local.current;
   }, [key]);
   useEffect(() => {
@@ -146,8 +160,14 @@ export function CommentScope({
           if (at < started) mine.writes.delete(id);
           else {
             shown = placeComment(shown, written.row, written.parentId);
-            members.set(id, written.member);
+            members.set(id, merged(members.get(id), written.member));
           }
+        // A vote made or confirmed after this read was requested is newer than its answer.
+        for (const [id, { fields, at }] of mine.votes) {
+          const known = members.get(id);
+          if (at < started) mine.votes.delete(id);
+          else if (known) members.set(id, { ...known, ...fields });
+        }
         setView({
           key,
           status: "ready",
@@ -180,6 +200,12 @@ export function CommentScope({
   const current = view?.key === key ? view : null;
   const patch = useCallback(
     (id: string, fields: Partial<MemberComment>) => {
+      // Remembered with its request order, so an older re-read cannot undo it (L3).
+      const mine = pending();
+      mine.votes.set(id, {
+        fields: { ...mine.votes.get(id)?.fields, ...fields },
+        at: ++order.current,
+      });
       setView((now) => {
         const known = now?.key === key ? now.member.get(id) : undefined;
         return now && known
@@ -190,7 +216,7 @@ export function CommentScope({
           : now;
       });
     },
-    [key],
+    [key, pending],
   );
   // The rows a local change applies to: this viewer's, else the server-rendered ones.
   const shownRows = useCallback(
@@ -221,7 +247,10 @@ export function CommentScope({
         return {
           ...now,
           rows: placeComment(shownRows(now) ?? [], w.row, w.parentId),
-          member: new Map(now.member).set(w.member.id, w.member),
+          member: new Map(now.member).set(
+            w.member.id,
+            merged(now.member.get(w.member.id), w.member),
+          ),
         };
       });
     },
@@ -287,6 +316,7 @@ function Editor({
   submit,
   cancel,
   action,
+  onBusy,
 }: {
   label: string;
   initial: string;
@@ -295,6 +325,8 @@ function Editor({
   submit: (text: string) => Promise<void>;
   cancel: () => void;
   action: string;
+  /** Told when a submit starts and when a failed one ends, to freeze conflicting actions. */
+  onBusy: (busy: boolean) => void;
 }) {
   const id = useId();
   const draft = useDraft({ name: draftName, validate: isTextDraft });
@@ -304,32 +336,43 @@ function Editor({
       : initial,
   );
   const [busy, setBusy] = useState(false);
+  // While a save is in flight the text and cancel are frozen: what is shown is what is being
+  // sent, so its success never discards newer text (L5).
+  const sending = useRef(false);
   const [message, setMessage] = useState("");
   const [confirm, setConfirm] = useState(false);
   const dirty = text !== initial;
   useLeaveWarning(dirty, draft.status);
+  async function save() {
+    if (sending.current) return;
+    const problem = commentError(text);
+    if (problem) {
+      setMessage(problem);
+      return;
+    }
+    sending.current = true;
+    setBusy(true);
+    onBusy(true);
+    setMessage("");
+    try {
+      await submit(text);
+      draft.discard();
+    } catch (error) {
+      const { describeFailure } = await import("@/browser/failures");
+      setMessage(describeFailure(error));
+      sending.current = false;
+      setBusy(false);
+      onBusy(false);
+    }
+  }
   return (
     <form
       className="stack snug"
       noValidate
-      onSubmit={asyncEvent(async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        const problem = commentError(text);
-        if (problem) {
-          setMessage(problem);
-          return;
-        }
-        setBusy(true);
-        setMessage("");
-        try {
-          await submit(text);
-          draft.discard();
-        } catch (error) {
-          const { describeFailure } = await import("@/browser/failures");
-          setMessage(describeFailure(error));
-          setBusy(false);
-        }
-      })}
+        save().catch(reportError);
+      }}
     >
       <div className="field">
         <label htmlFor={id}>{label}</label>
@@ -338,8 +381,10 @@ function Editor({
           maxLength={5000}
           dir="auto"
           value={text}
+          readOnly={busy}
           aria-invalid={message ? true : undefined}
           onChange={(e) => {
+            if (sending.current) return;
             const next = e.target.value;
             setText(next);
             if (next === initial) draft.discard();
@@ -349,10 +394,12 @@ function Editor({
       </div>
       {confirm ? (
         <ConfirmDiscard
+          busy={busy}
           onKeep={() => {
             setConfirm(false);
           }}
           onDiscard={() => {
+            if (sending.current) return;
             draft.discard();
             cancel();
           }}
@@ -370,7 +417,9 @@ function Editor({
           <button
             type="button"
             className="btn outline"
+            disabled={busy}
             onClick={() => {
+              if (sending.current) return;
               if (dirty) setConfirm(true);
               else cancel();
             }}
@@ -416,6 +465,9 @@ export function CommentTools({
         : "idle",
   );
   const [busy, setBusy] = useState(false);
+  // A reply or edit is being saved: switching to another action would unmount its editor
+  // mid-flight, so the other actions wait for it (L5).
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const mine = scope?.member.get(id) ?? null;
   const member = access.kind === "ready" ? access : null;
@@ -424,8 +476,10 @@ export function CommentTools({
     <MediaGallery media={mine.media} />
   ) : null;
   const net = mine ? mine.upvotes - mine.downvotes : votes;
+  const switching = saving || (mode === "delete" && busy);
   // The reply already reconciled the thread; the re-read and server render only catch up.
   const settled = () => {
+    setSaving(false);
     setMode("idle");
     scope.reload();
     router.refresh();
@@ -515,8 +569,9 @@ export function CommentTools({
           <button
             type="button"
             className="tool"
+            disabled={switching}
             onClick={() => {
-              setMode("reply");
+              if (!switching) setMode("reply");
             }}
           >
             <Icon name="message-square" />
@@ -528,8 +583,9 @@ export function CommentTools({
             <button
               type="button"
               className="tool"
+              disabled={switching}
               onClick={() => {
-                setMode("edit");
+                if (!switching) setMode("edit");
               }}
             >
               <Icon name="pencil" />
@@ -538,8 +594,9 @@ export function CommentTools({
             <button
               type="button"
               className="tool eb-danger"
+              disabled={switching}
               onClick={() => {
-                setMode("delete");
+                if (!switching) setMode("delete");
               }}
             >
               <Icon name="trash-2" />
@@ -554,6 +611,7 @@ export function CommentTools({
           action="Post reply"
           initial=""
           draftName={replyDraft(id)}
+          onBusy={setSaving}
           cancel={() => {
             setMode("idle");
           }}
@@ -576,6 +634,7 @@ export function CommentTools({
           action="Save comment"
           initial={mine.content}
           draftName={editDraft(id)}
+          onBusy={setSaving}
           cancel={() => {
             setMode("idle");
           }}
@@ -619,6 +678,7 @@ export function CommentTools({
             <button
               type="button"
               className="btn outline"
+              disabled={busy}
               onClick={() => {
                 setMode("idle");
               }}
@@ -693,67 +753,77 @@ function MemberCommentForm({
   const router = useRouter();
   const scope = useContext(ScopeContext);
   const field = useId();
-  const files = useAttachments(member);
-  const draft = useDraft({
-    name: `comment:${parent.kind}:${parent.id}`,
-    validate: isTextDraft,
-  });
+  const name = `comment:${parent.kind}:${parent.id}`;
+  const draft = useDraft({ name, validate: isTextDraft });
   const [text, setText] = useState(() => draft.restored?.form.text ?? "");
   const [busy, setBusy] = useState(false);
+  // While a comment is being sent its text and files are frozen, so its success (which
+  // clears the composer) never discards anything typed or attached after it was sent (L5).
+  const sending = useRef(false);
+  const files = useAttachments(member, {
+    held: useHeld<KeptAttachment[]>(name + ":media"),
+    frozen: busy,
+  });
   const [message, setMessage] = useState("");
-  useLeaveWarning(Boolean(text.trim()), draft.status);
+  useLeaveWarning(Boolean(text.trim()), draft.status, files.unsent > 0);
+  async function send() {
+    if (sending.current) return;
+    if (!text.trim()) {
+      setMessage(copy.empty);
+      return;
+    }
+    const problem = commentError(text);
+    if (problem) {
+      setMessage(problem);
+      return;
+    }
+    if (files.blocked) {
+      setMessage(files.blocked);
+      return;
+    }
+    const session = member.session;
+    sending.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      // Each step settles only for the session that sent it (K1).
+      const c = await owned(session, import("@/browser/comments"));
+      const saved = await owned(
+        session,
+        c.addComment(
+          session,
+          member.origin,
+          parent,
+          text,
+          null,
+          undefined,
+          files.media(),
+        ),
+      );
+      // Shown from the reply at once; a failed re-read cannot hide a comment that exists.
+      scope?.write(saved);
+      setText("");
+      draft.discard();
+      files.reset();
+      scope?.reload();
+      router.refresh();
+    } catch (error) {
+      if (!isCurrent(session)) return;
+      const { describeFailure } = await import("@/browser/failures");
+      setMessage(describeFailure(error));
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
   return (
     <form
       className="stack"
       noValidate
-      onSubmit={asyncEvent(async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        if (!text.trim()) {
-          setMessage(copy.empty);
-          return;
-        }
-        const problem = commentError(text);
-        if (problem) {
-          setMessage(problem);
-          return;
-        }
-        if (files.blocked) {
-          setMessage(files.blocked);
-          return;
-        }
-        const session = member.session;
-        setBusy(true);
-        setMessage("");
-        try {
-          // Each step settles only for the session that sent it (K1).
-          const c = await owned(session, import("@/browser/comments"));
-          const saved = await owned(
-            session,
-            c.addComment(
-              session,
-              member.origin,
-              parent,
-              text,
-              null,
-              undefined,
-              files.media(),
-            ),
-          );
-          // Shown from the reply at once; a failed re-read cannot hide a comment that exists.
-          scope?.write(saved);
-          setText("");
-          draft.discard();
-          files.reset();
-          scope?.reload();
-          router.refresh();
-        } catch (error) {
-          if (!isCurrent(session)) return;
-          const { describeFailure } = await import("@/browser/failures");
-          setMessage(describeFailure(error));
-        } finally {
-          setBusy(false);
-        }
-      })}
+        send().catch(reportError);
+      }}
     >
       <div className="field">
         <label htmlFor={field}>{copy.label}</label>
@@ -763,7 +833,9 @@ function MemberCommentForm({
           maxLength={5000}
           dir="auto"
           value={text}
+          readOnly={busy}
           onChange={(e) => {
+            if (sending.current) return;
             const next = e.target.value;
             setText(next);
             if (!next) draft.discard();

@@ -32,7 +32,11 @@ type Value = {
   access: AccessState;
   actions: () => Actions | null;
   retry: () => void;
-  drafts: { owner: string | null; memory: DraftBackend };
+  drafts: {
+    owner: string | null;
+    memory: DraftBackend;
+    sensitive: DraftBackend;
+  };
 };
 const Context = createContext<Value | null>(null);
 
@@ -69,6 +73,23 @@ function ownerOf(state: AccessState, previous: string | null) {
   if (state.kind === "checking") return previous;
   return null;
 }
+/**
+ * The login that private in-memory work belongs to: the UID with its sign-in time, so a fresh
+ * sign-in at the same UID is a different login (never the UID alone). Unresolved states keep
+ * the memory suspended: no editor can read it (the owner is null) and nothing is cleared until
+ * the next identity is known, which restores it only for the same login.
+ */
+function loginOf(state: AccessState, previous: string | null) {
+  if (state.kind === "ready" || state.kind === "onboarding") {
+    // Every Session from SessionOwner carries its login; a structural stand-in without one
+    // is scoped to its UID.
+    const { session } = state;
+    return (session as { login?: string }).login ?? session.uid;
+  }
+  if (state.kind === "guest") return "guest";
+  if (state.kind === "checking") return previous;
+  return null;
+}
 
 /** The single owner of Firebase in the page. It loads only after hydration. */
 export function AccessProvider({
@@ -82,28 +103,46 @@ export function AccessProvider({
     access: AccessState;
     scope: Scope;
     owner: string | null;
-  }>({
+    sensitive: DraftBackend;
+  }>(() => ({
     access: { kind: "checking" },
     scope: { key: 0, principal: null },
     owner: null,
-  });
+    sensitive: memoryBackend(),
+  }));
   const [attempt, setAttempt] = useState(0);
   const actions = useRef<Actions | null>(null);
   const boots = useRef(0);
   const scope = useRef<Scope>({ key: 0, principal: null });
   const owner = useRef<string | null>(null);
-  const lastOwner = useRef<string | null>(null);
+  const login = useRef<string | null>(null);
+  const lastLogin = useRef<string | null>(null);
   const [memory] = useState(memoryBackend);
+  // Sensitive unsent work (offers, applications, messages, profile edits, attachments) lives
+  // in memory of one session generation: a route retry keeps it, while any new generation
+  // (a BFCache restore or lock resume, a fresh sign-in, another account) or logout starts
+  // empty, so an ambiguous resume never brings it back.
+  const sensitive = useRef<DraftBackend>(view.sensitive);
   const show = useCallback(
     (state: AccessState, boot: number) => {
+      const before = scope.current.principal;
       scope.current = scopeOf(state, scope.current, boot);
+      if (scope.current.principal !== before)
+        sensitive.current = memoryBackend();
       owner.current = ownerOf(state, owner.current);
-      // In-memory drafts never cross to another account, or to a guest after logout.
-      if (owner.current !== null && owner.current !== lastOwner.current) {
-        if (lastOwner.current !== null) memory.clear();
-        lastOwner.current = owner.current;
+      login.current = loginOf(state, login.current);
+      // In-memory drafts and attachments never cross to another account, to a guest after
+      // logout, or to a fresh sign-in at the same UID.
+      if (login.current !== null && login.current !== lastLogin.current) {
+        if (lastLogin.current !== null) memory.clear();
+        lastLogin.current = login.current;
       }
-      setView({ access: state, scope: scope.current, owner: owner.current });
+      setView({
+        access: state,
+        scope: scope.current,
+        owner: owner.current,
+        sensitive: sensitive.current,
+      });
     },
     [memory],
   );
@@ -169,7 +208,7 @@ export function AccessProvider({
       access: view.access,
       actions: get,
       retry,
-      drafts: { owner: view.owner, memory },
+      drafts: { owner: view.owner, memory, sensitive: view.sensitive },
     }),
     [view, get, retry, memory],
   );
@@ -196,8 +235,9 @@ export function useAccessRetry() {
 }
 
 /**
- * The per-tree in-memory draft backend and the current draft owner, for `draftStore` from
- * `@/browser/drafts`. The backend is cleared whenever the owner changes.
+ * The per-tree in-memory draft backends and the current draft owner, for `draftStore` from
+ * `@/browser/drafts`. `memory` belongs to one login (cleared when the owner or the login
+ * changes); `sensitive` belongs to one session generation (replaced whenever it ends).
  */
 export function useDraftScope() {
   return useValue().drafts;

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   validatePost,
   validatePostEdit,
@@ -11,6 +11,7 @@ import {
 import { editDraftOf, rebase, type EditDraft } from "@/browser/drafts";
 import { isCurrent, owned } from "@/browser/session";
 import { useAttachments } from "../attachments";
+import type { KeptAttachment } from "../attachments-batch";
 import { useEntityStore } from "../entities";
 import type { Member } from "../member-gate";
 import { FormField } from "../account/field";
@@ -19,6 +20,7 @@ import {
   draftNote,
   hasAttachments,
   useDraft,
+  useHeld,
   useLeaveWarning,
 } from "../use-draft";
 
@@ -79,22 +81,30 @@ export function PostForm({
   const [errors, setErrors] = useState<PostErrors>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // While a save is in flight the fields, files, cancel and discard are frozen: what is on
+  // screen is exactly what is being sent, so its success can never clear newer work (L5).
+  const sending = useRef(false);
   const [confirm, setConfirm] = useState<"cancel" | "discard" | null>(null);
   const pickerId = useId();
-  const files = useAttachments(member);
+  const files = useAttachments(member, {
+    held: useHeld<KeptAttachment[]>(draftName(postId) + ":media"),
+    frozen: busy,
+  });
   // The cache of the viewer who opened this editor, never whoever is current later.
   const store = useEntityStore();
   const attached = !editing && hasAttachments(files);
   const dirty = !same(form, base) || attached;
   const cancelHref = postId ? "/posts/" + postId : "/home";
-  useLeaveWarning(dirty, draft.status);
+  useLeaveWarning(dirty, draft.status, !editing && files.unsent > 0);
 
   function update(next: Form) {
+    if (sending.current) return;
     setForm(next);
     if (same(next, base)) draft.discard();
     else draft.save(editing ? { base, form: next } : next);
   }
   function discard() {
+    if (sending.current) return;
     draft.discard();
     files.reset();
     setForm(base);
@@ -103,6 +113,7 @@ export function PostForm({
   }
 
   async function submit() {
+    if (sending.current) return;
     // Publishing asks for a full question; an edit only needs the API's bounded, nonempty text.
     const next = editing ? validatePostEdit(form) : validatePost(form);
     setErrors(next);
@@ -113,6 +124,7 @@ export function PostForm({
       return;
     }
     const session = member.session;
+    sending.current = true;
     setBusy(true);
     try {
       // Every step settles only for the session that started it: a late import or body
@@ -126,6 +138,8 @@ export function PostForm({
           : posts.createPost(session, member.origin, form, media),
       );
       draft.discard();
+      // Sent with the question: nothing is held for the next composer.
+      files.reset();
       // An edit updates the retained lists in place; a new question restarts the feed.
       if (postId) store?.put("post", saved);
       else store?.reset("post");
@@ -141,6 +155,7 @@ export function PostForm({
         ? failures.describeFailure(error)
         : "We could not reach ExpertBridge. Try again.";
       setMessage([why, draftNote(draft.status, true)].join(" ").trim());
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -154,6 +169,7 @@ export function PostForm({
           <button
             type="button"
             className="action"
+            disabled={busy}
             onClick={() => {
               setConfirm("discard");
             }}
@@ -178,6 +194,7 @@ export function PostForm({
           value={form.title}
           error={errors.title}
           dir="auto"
+          readOnly={busy}
           onChange={(e) => {
             update({ ...form, title: e.target.value });
           }}
@@ -189,6 +206,7 @@ export function PostForm({
             name="body"
             maxLength={5000}
             dir="auto"
+            readOnly={busy}
             value={form.content}
             aria-invalid={errors.content ? true : undefined}
             aria-describedby={
@@ -213,10 +231,12 @@ export function PostForm({
         {!editing && files.ui}
         {confirm ? (
           <ConfirmDiscard
+            busy={busy}
             onKeep={() => {
               setConfirm(null);
             }}
             onDiscard={() => {
+              if (sending.current) return;
               const leaving = confirm === "cancel";
               discard();
               if (leaving) router.push(cancelHref);
@@ -224,10 +244,11 @@ export function PostForm({
           />
         ) : (
           <div className="between divide">
-            {dirty ? (
+            {dirty || busy ? (
               <button
                 type="button"
                 className="tool"
+                disabled={busy}
                 onClick={() => {
                   setConfirm("cancel");
                 }}

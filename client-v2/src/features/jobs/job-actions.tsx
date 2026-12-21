@@ -1,8 +1,7 @@
 "use client";
-import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { validateApply, type JobPosting } from "@/contracts/job";
 import { amountHint, moneyBounds, readMoney } from "@/contracts/money";
@@ -16,6 +15,20 @@ import { MediaGallery } from "../posts/post-card";
 import { useEntity, useViewer } from "../entities";
 import { OwnerTools } from "../posts/owner-tools";
 import { removeJobPosting, voteJobPosting } from "../posts/mutations";
+import {
+  ConfirmDiscard,
+  draftNote,
+  useDraft,
+  useLeaveWarning,
+} from "../use-draft";
+
+type ApplyDraft = { offeredCost: string; coverLetter: string };
+const blankApply: ApplyDraft = { offeredCost: "", coverLetter: "" };
+const isApply = (value: unknown): value is ApplyDraft =>
+  Boolean(value) &&
+  typeof value === "object" &&
+  typeof (value as ApplyDraft).offeredCost === "string" &&
+  typeof (value as ApplyDraft).coverLetter === "string";
 
 /** Viewer-specific layer: owner tools, application state and the apply form exist only in the browser. */
 export function JobActions({ id, self }: { id: string; self: string }) {
@@ -73,12 +86,42 @@ function ApplyPanel({
   store: EntityStore | null;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ offeredCost: "", coverLetter: "" });
+  // An application is private: unsent text is kept only in this tab's memory for this session
+  // (J16, L4), so a route retry brings it back; an ambiguous resume, a new sign-in or another
+  // account never sees it.
+  const draft = useDraft<ApplyDraft>({
+    name: "apply:" + id,
+    validate: isApply,
+    sensitive: true,
+  });
+  const [open, setOpen] = useState(() => draft.restored !== null);
+  const [form, setForm] = useState<ApplyDraft>(
+    () => draft.restored ?? blankApply,
+  );
   const [errors, setErrors] = useState<ReturnType<typeof validateApply>>({});
   const [busy, setBusy] = useState(false);
+  // While it is being sent the fields and Cancel are frozen (L5).
+  const sending = useRef(false);
+  const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const coverId = useId();
+  const dirty = Boolean(form.offeredCost || form.coverLetter);
+  useLeaveWarning(dirty && !job.applied, draft.status);
+  function update(next: ApplyDraft) {
+    if (sending.current) return;
+    setForm(next);
+    if (!next.offeredCost && !next.coverLetter) draft.discard();
+    else draft.save(next);
+  }
+  function close() {
+    if (sending.current) return;
+    draft.discard();
+    setForm(blankApply);
+    setErrors({});
+    setMessage("");
+    setConfirm(false);
+    setOpen(false);
+  }
   if (job.author.profileId === member.profileId)
     return (
       <div className="actions">
@@ -121,35 +164,42 @@ function ApplyPanel({
     );
   // The button names the exact amount that will be serialized.
   const bid = readMoney(form.offeredCost, moneyBounds.bid);
+  async function send() {
+    if (sending.current) return;
+    const next = validateApply(form);
+    setErrors(next);
+    if (Object.keys(next).length) return;
+    sending.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const jobs = await import("@/browser/jobs");
+      await jobs.apply(member.session, member.origin, id, form);
+      draft.discard();
+      // The feed shows the application on Back without a re-read. Only the applied flag
+      // changes: a vote or count that changed meanwhile is kept.
+      store?.adjust("job", id, { type: "applied" });
+    } catch (error) {
+      const { failureCopy, ApiFailure } = await import("@/browser/api");
+      setMessage(
+        error instanceof ApiFailure
+          ? failureCopy[error.kind]
+          : failureCopy.unavailable,
+      );
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
   return (
     <form
       className="stack"
       noValidate
       aria-label="Apply for this job"
-      onSubmit={asyncEvent(async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        const next = validateApply(form);
-        setErrors(next);
-        if (Object.keys(next).length) return;
-        setBusy(true);
-        setMessage("");
-        try {
-          const jobs = await import("@/browser/jobs");
-          await jobs.apply(member.session, member.origin, id, form);
-          // The feed shows the application on Back without a re-read. Only the applied flag
-          // changes: a vote or count that changed meanwhile is kept.
-          store?.adjust("job", id, { type: "applied" });
-        } catch (error) {
-          const { failureCopy, ApiFailure } = await import("@/browser/api");
-          setMessage(
-            error instanceof ApiFailure
-              ? failureCopy[error.kind]
-              : failureCopy.unavailable,
-          );
-        } finally {
-          setBusy(false);
-        }
-      })}
+        send().catch(reportError);
+      }}
     >
       <FormField
         label="Your price (USD)"
@@ -158,8 +208,9 @@ function ApplyPanel({
         hint={amountHint(form.offeredCost, moneyBounds.bid, "Your bid")}
         value={form.offeredCost}
         error={errors.offeredCost}
+        readOnly={busy}
         onChange={(e) => {
-          setForm({ ...form, offeredCost: e.target.value });
+          update({ ...form, offeredCost: e.target.value });
         }}
       />
       <div className="field">
@@ -169,35 +220,54 @@ function ApplyPanel({
           maxLength={1000}
           dir="auto"
           value={form.coverLetter}
+          readOnly={busy}
           aria-invalid={errors.coverLetter ? true : undefined}
           onChange={(e) => {
-            setForm({ ...form, coverLetter: e.target.value });
+            update({ ...form, coverLetter: e.target.value });
           }}
         />
         {errors.coverLetter && (
           <span className="field-error">{errors.coverLetter}</span>
         )}
       </div>
-      <div className="between divide">
-        <button
-          type="button"
-          className="tool"
-          onClick={() => {
-            setOpen(false);
+      {confirm ? (
+        <ConfirmDiscard
+          busy={busy}
+          onKeep={() => {
+            setConfirm(false);
           }}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="btn"
-          disabled={busy}
-          aria-busy={busy || undefined}
-        >
-          {busy ? "Sending…" : "Send application"}
-          {bid.ok && !busy && ` for ${bid.display}`}
-        </button>
-      </div>
+          onDiscard={close}
+        />
+      ) : (
+        <div className="between divide">
+          <button
+            type="button"
+            className="tool"
+            disabled={busy}
+            onClick={() => {
+              if (sending.current) return;
+              if (dirty) setConfirm(true);
+              else close();
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="btn"
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            {busy ? "Sending…" : "Send application"}
+            {bid.ok && !busy && ` for ${bid.display}`}
+          </button>
+        </div>
+      )}
+      {draft.status === "failed" && !message && (
+        <p className="alert" role="status">
+          {draftNote(draft.status, false)}
+        </p>
+      )}
       <p role="alert" className={message ? "alert" : undefined}>
         {message}
       </p>

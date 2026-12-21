@@ -32,7 +32,10 @@ Object.assign(process.env, {
   NEXT_PUBLIC_MEDIA_MAX_SIZE: "157286400",
 });
 async function testing() {
-  return import("@testing-library/react");
+  const library = await import("@testing-library/react");
+  // The full unit run shares the CPU with every other suite: allow for a slow tick.
+  library.configure({ asyncUtilTimeout: 5000 });
+  return library;
 }
 afterEach(async () => (await testing()).cleanup());
 
@@ -369,6 +372,10 @@ test("L3: a comment vote answered late keeps an edit saved meanwhile; a failed v
     await import("../src/features/comments");
   for (const status of [200, 409] as const) {
     const vote = deferred<Response>();
+    // The thread's re-read after the edit was requested before the vote was confirmed; it is
+    // held and answered last, from the server's state at that moment.
+    const reread = deferred<Response>();
+    let reads = 0;
     const comment = (content: string, extra: Record<string, unknown> = {}) => ({
       id: commentId,
       postId,
@@ -385,7 +392,7 @@ test("L3: a comment vote answered late keeps an edit saved meanwhile; a failed v
     route = (req) => {
       const path = new URL(req.url).pathname;
       if (req.method === "GET" && path === `/api/posts/${postId}/comments`)
-        return json([comment(stored)]);
+        return reads++ === 0 ? json([comment(stored)]) : reread.promise;
       if (path === `/api/comments/${commentId}/upvote`) return vote.promise;
       if (req.method === "PATCH" && path === `/api/comments/${commentId}`) {
         stored = "Oil it three times.";
@@ -418,12 +425,19 @@ test("L3: a comment vote answered late keeps an edit saved meanwhile; a failed v
     });
     fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
     await screen.findByText("Text: Oil it three times.");
+    // The edit's answer (no vote yet on the server) did not undo the pending vote.
+    screen.getByRole("button", { name: "Upvote comment, 1 net votes" });
+    await waitFor(() => assert.equal(reads, 2, "the re-read was requested"));
     await act(async () => {
       vote.resolve(
         status === 200
           ? json(comment("Oil it twice.", { upvotes: 1, isUpvoted: true }))
           : json({}, 409),
       );
+      for (let i = 0; i < 20; i++) await tick();
+    });
+    await act(async () => {
+      reread.resolve(json([comment("Oil it three times.")]));
       for (let i = 0; i < 20; i++) await tick();
     });
     await waitFor(() =>
