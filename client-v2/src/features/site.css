@@ -575,6 +575,11 @@
   padding-top: 38px;
   padding-bottom: 72px;
 }
+/* Primary columns load lists in the browser; reserving a viewport keeps the side column and footer
+   below the fold until they settle, so data arrival never shifts visible content (CLS). */
+.eb-site .layout > :first-child {
+  min-block-size: 100dvh;
+}
 .eb-site .layout {
   display: grid;
   grid-template-columns: minmax(0px, 1fr) 334px;
