@@ -931,14 +931,22 @@ export async function discussionFlow(browser, site, origin, id) {
       (target) => document.activeElement?.id === "comment-" + target,
       child,
     );
-    // J13: a thread 404 hides only the stale thread; a 404 for the post hides the post.
+    // J13 with #413 L2: the thread read is the API's public-visibility read, so its 404 is a
+    // newer definitive absence: it withholds the post's body and title, not only the thread.
+    // A 404 for the post itself does too.
     state.thread = 404;
     await page.goto(site + "/posts/" + id);
-    await page.getByText("This discussion is no longer available.").waitFor();
+    await page.getByText("This post no longer exists.").first().waitFor();
+    await page.waitForFunction(
+      () => document.title === "Post unavailable · ExpertBridge",
+    );
     assert.equal(await page.getByText("Test a water-based finish").count(), 0);
-    await page
-      .getByRole("heading", { name: /What finish brings out/ })
-      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("heading", { name: /What finish brings out/ })
+        .count(),
+      0,
+    );
     state.postRead = 404;
     await page.goto(site + "/posts/" + id);
     await page.getByRole("heading", { name: "Post unavailable" }).waitFor();

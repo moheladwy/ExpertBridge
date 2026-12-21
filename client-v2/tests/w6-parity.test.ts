@@ -108,7 +108,7 @@ test("related lists keep internal links only and drop contact data", () => {
     projectRelated("suggested-jobs", [
       { jobPostingId: id, title: "Shelves", area: "Maadi", budget: 850 },
     ])[0].meta,
-    "Maadi · $850",
+    "Maadi · $850.00",
   );
 });
 

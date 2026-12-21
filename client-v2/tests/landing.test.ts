@@ -69,7 +69,32 @@ test("open jobs: at most two, valid budgets, formatted", () => {
     jobPostings: [job(-1), job("9"), job(1500), job(200), job(300)],
   });
   assert.deepEqual(out, [
-    { id, title: "Fit shelves", area: "Maadi", budget: "$1,500" },
-    { id, title: "Fit shelves", area: "Maadi", budget: "$200" },
+    { id, title: "Fit shelves", area: "Maadi", budget: "$1,500.00" },
+    { id, title: "Fit shelves", area: "Maadi", budget: "$200.00" },
   ]);
+});
+
+// #413 L8 (judge mutation.log:1): the same 12.50 read $12.50 on the job document but $13 on
+// the landing showcase and suggested jobs. Every surface uses contracts/job formatMoney.
+test("L8: one budget display on detail, cards, landing, side column and discovery", async () => {
+  const { formatMoney } = await import("../src/contracts/job");
+  const { projectRelated } = await import("../src/contracts/related");
+  for (const [budget, shown] of [
+    [12.5, "$12.50"],
+    [12.05, "$12.05"],
+    [0.5, "$0.50"],
+    [1250.75, "$1,250.75"],
+    [850, "$850.00"],
+  ] as const) {
+    assert.equal(formatMoney(budget), shown);
+    const job = { id, title: "Fit shelves", area: "Maadi", budget };
+    // Landing "Open work" and the community side column.
+    assert.equal(projectJobs({ jobPostings: [job] })[0].budget, shown);
+    // Suggested and similar jobs.
+    for (const kind of ["suggested-jobs", "similar-jobs"] as const)
+      assert.equal(
+        projectRelated(kind, [{ ...job, jobPostingId: id }])[0].meta,
+        "Maadi · " + shown,
+      );
+  }
 });

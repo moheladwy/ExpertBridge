@@ -1,9 +1,10 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { Icon } from "@/design-system/identity";
-import { showcase } from "@/server/public-content/landing";
+import { openWork } from "@/server/public-content/landing";
 import type { RelatedKind } from "@/contracts/related";
 import { Related } from "../related";
+import { OpenWork } from "../showcase";
 
 /**
  * C02/C06 side column. The static parts render with the document; the open-work list streams in
@@ -30,35 +31,17 @@ export function CommunityAside({
         </Link>
       </section>
       <Suspense fallback={null}>
-        <OpenWork />
+        <ProvenOpenWork />
       </Suspense>
     </aside>
   );
 }
 
-/** Public open work from the anonymous job feed, proven visible; hidden on failure or when empty. */
-async function OpenWork() {
-  const { jobs } = await showcase();
-  if (jobs.length === 0) return null;
-  return (
-    <section className="stack card">
-      <div className="between">
-        <h2 className="eb-h3">Open work</h2>
-        <Icon name="briefcase-business" />
-      </div>
-      {jobs.map((job) => (
-        <div className="stack snug divide" key={job.id}>
-          <Link className="topic" href={"/job/" + job.id}>
-            {job.title}
-          </Link>
-          <small>
-            {job.area} · {job.budget}
-          </small>
-        </div>
-      ))}
-      <Link className="btn outline" href="/jobs">
-        See all jobs
-      </Link>
-    </section>
-  );
+/**
+ * Public open work from the anonymous job feed (the post feed is not read here), proven at this
+ * render; a restored render proves each row again (#413 L1). Hidden on failure or when empty.
+ */
+async function ProvenOpenWork() {
+  const jobs = await openWork();
+  return jobs.rows.length > 0 ? <OpenWork jobs={jobs} /> : null;
 }

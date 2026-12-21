@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import {
   formatMoney,
@@ -18,7 +18,10 @@ import { Byline } from "../posts/post-card";
 import { OwnerTools } from "../posts/owner-tools";
 import { useCardActions } from "../posts/mutations";
 import { ShareTool } from "../share";
-import { ProofNotice, useProven } from "../visibility";
+import { ProofNotice, proofPage, useProven } from "../visibility";
+
+/** Rows revealed per viewer store, so a list restored on Back shows as many as before. */
+const revealed = new WeakMap<EntityStore, number>();
 
 /**
  * Forget a job everywhere this viewer has it (#461), or start the warm list over after a
@@ -167,16 +170,33 @@ function JobsList({ store }: { store: EntityStore }) {
   const state = useStoreState(store);
   const feed = state.feeds.job;
   const cards = useCardActions(store);
-  // The job feed is broader than public visibility (#413 K5): show only proven jobs.
-  const proven = useProven("job", feed.ids);
-  const more = () =>
+  // Rows revealed so far: a page at a time, and as many as before when the list is restored.
+  const [shown, setShown] = useState(() =>
+    Math.max(proofPage, revealed.get(store) ?? 0),
+  );
+  useEffect(() => {
+    revealed.set(store, shown);
+  }, [store, shown]);
+  // The job feed is broader than public visibility (#413 K5): show only jobs proven for this
+  // mount, in feed order; only the revealed rows and a short lookahead are checked (§4).
+  const proven = useProven("job", feed.ids, { show: shown });
+  const load = () =>
     void store.loadMore("job", async (cursor) => {
       const { loadJobs } = await import("@/browser/jobs");
       const { firstCursor } = await import("@/browser/posts");
       const page = await loadJobs(session, api, cursor ?? firstCursor);
       return { rows: page.jobs, cursor: page.cursor };
     });
-  const first = useRef(more);
+  const loaded = feed.ids.length;
+  const more = () => {
+    const next = Math.min(
+      shown + proofPage,
+      loaded + (feed.cursor ? proofPage : 0),
+    );
+    setShown(Math.max(shown, next));
+    if (next > loaded && feed.cursor) load();
+  };
+  const first = useRef(load);
   useEffect(() => store.acquire("job"), [store]);
   useEffect(() => {
     // The first page is requested once per store; later pages follow the reader.
@@ -189,8 +209,11 @@ function JobsList({ store }: { store: EntityStore }) {
     },
     !proven.pending,
   );
-  const jobs = present(state, "job", feed.ids).filter((j) => proven.has(j.id));
+  const jobs = present(state, "job", proven.visible);
   const order = feed.order as JobOrder;
+  const hidden = shown < loaded;
+  // "Every open job" only when every loaded row was revealed and answered (§4).
+  const settled = feed.status === "done" && !hidden && !proven.pending;
   const post =
     access.kind === "ready"
       ? "/job-postings/create"
@@ -234,13 +257,15 @@ function JobsList({ store }: { store: EntityStore }) {
           remove={cards.remove(job)}
         />
       ))}
-      {feed.cursor && (feed.status === "idle" || feed.status === "loading") && (
-        // Stays in place while a page loads (automatic or manual); a second press joins the
-        // same request instead of starting another.
+      {(hidden ||
+        (feed.cursor &&
+          (feed.status === "idle" || feed.status === "loading"))) && (
+        // Stays in place while a page loads or is checked (automatic or manual); a second press
+        // joins the same request instead of starting another.
         <button
           type="button"
           className="btn outline"
-          aria-busy={feed.status === "loading" || undefined}
+          aria-busy={feed.status === "loading" || proven.pending || undefined}
           onClick={more}
         >
           Show more jobs
@@ -252,21 +277,25 @@ function JobsList({ store }: { store: EntityStore }) {
         ) : feed.status === "error" ? (
           <div className="stack card">
             <p>Jobs could not load.</p>
-            <button type="button" className="btn outline" onClick={more}>
+            <button type="button" className="btn outline" onClick={load}>
               Try again
             </button>
           </div>
-        ) : feed.status === "done" && jobs.length === 0 ? (
+        ) : !settled || proven.unknown > 0 ? null : jobs.length === 0 ? (
           <div className="stack card">
             <p>No open jobs yet.</p>
           </div>
-        ) : feed.status === "done" ? (
+        ) : (
           <p className="small muted">You’ve seen every open job.</p>
-        ) : null}
+        )}
       </div>
       <ProofNotice proven={proven} one="job" many="jobs" />
       <AutoPage
-        enabled={feed.status === "idle" && jobs.length > 0}
+        enabled={
+          !proven.pending &&
+          jobs.length > 0 &&
+          (hidden || (feed.status === "idle" && !!feed.cursor))
+        }
         onVisible={more}
       />
     </div>

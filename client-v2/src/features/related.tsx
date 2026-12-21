@@ -6,7 +6,7 @@ import type { RelatedItem, RelatedKind } from "@/contracts/related";
 import { useAccess } from "./access";
 import { When } from "./posts/post-card";
 import { visibilityMark, vouch } from "@/browser/visibility";
-import { ProofNotice, useProven } from "./visibility";
+import { asidePriority, ProofNotice, useProven } from "./visibility";
 
 // Job discovery reads are broader than public visibility; post ones apply it (#413 K5).
 const gated = (kind: RelatedKind) =>
@@ -35,7 +35,8 @@ const empties = new Map(
 
 type State =
   | { kind: "loading" }
-  | { kind: "ready"; items: RelatedItem[] }
+  // `since`: when this attempt's read started; only proofs requested for it count (#413 L1).
+  | { kind: "ready"; items: RelatedItem[]; since?: number }
   | { kind: "failed" };
 
 function Item({ item }: { item: RelatedItem }) {
@@ -101,7 +102,7 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
             items.map((i) => i.id),
             since,
           );
-        if (live) setResult({ key, state: { kind: "ready", items } });
+        if (live) setResult({ key, state: { kind: "ready", items, since } });
       })
       .catch(() => {
         if (live) setResult({ key, state: { kind: "failed" } });
@@ -112,15 +113,23 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
   }, [key, kind, id, ready, session]);
   const loaded: State =
     result?.key === key ? result.state : { kind: "loading" };
+  // Side panels are checked after the page's main list (features/visibility asidePriority).
   const proven = useProven(
     gated(kind) ?? "job",
     gated(kind) && loaded.kind === "ready" ? loaded.items.map((i) => i.id) : [],
+    {
+      since: loaded.kind === "ready" ? loaded.since : undefined,
+      priority: asidePriority,
+    },
   );
   const state: State =
     loaded.kind === "ready" && gated(kind)
       ? proven.pending
         ? { kind: "loading" }
-        : { kind: "ready", items: loaded.items.filter((i) => proven.has(i.id)) }
+        : {
+            kind: "ready",
+            items: loaded.items.filter((i) => proven.visible.includes(i.id)),
+          }
       : loaded;
   const title = titles.get(kind);
   return (

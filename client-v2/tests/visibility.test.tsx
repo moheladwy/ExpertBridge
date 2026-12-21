@@ -16,10 +16,13 @@ const job = "11111111-2222-4333-8444-555555555555";
 const other = "11111111-2222-4333-8444-555555555556";
 const post = "424dc474-4537-4064-95d8-798dc2c80575";
 
-type Answer = { status: number; body?: string } | "drop";
+type Answer =
+  { status: number; body?: string; headers?: Record<string, string> } | "drop";
 let answers = new Map<string, Answer | Promise<Answer>>();
 let calls: { url: string; auth: string | null }[] = [];
 const realFetch = globalThis.fetch;
+// "Retry now": these cases test the verdicts, not the queue's Retry-After pause (tested below).
+const now = { "Retry-After": "0" };
 beforeEach(async () => {
   answers = new Map();
   calls = [];
@@ -29,7 +32,10 @@ beforeEach(async () => {
     calls.push({ url: url.pathname, auth: req.headers.get("authorization") });
     const answer = await (answers.get(url.pathname) ?? { status: 404 });
     if (answer === "drop") throw new TypeError("network");
-    return new Response(answer.body ?? "[]", { status: answer.status });
+    return new Response(answer.body ?? "[]", {
+      status: answer.status,
+      headers: answer.headers,
+    });
   }) as typeof fetch;
   (await import("../src/browser/visibility")).resetVisibility();
 });
@@ -157,7 +163,7 @@ test("lists withhold every job until proven and drop denied, missing and unconfi
   // The cached rows are in hand, but nothing is shown before the proof.
   assert.equal(screen.queryByText(/^Job /), null);
   await act(async () => {
-    held.resolve({ status: 503 });
+    held.resolve({ status: 503, headers: now });
     await held.promise;
   });
   await screen.findByText("settled");
@@ -231,7 +237,7 @@ for (const kind of ["job", "post"] as const) {
     await screen.findByText(`This ${kind} no longer exists.`);
     assert.ok(!leaked(kind));
     cleanup();
-    answers.set(comments(kind, id), { status: 429 });
+    answers.set(comments(kind, id), { status: 429, headers: now });
     render(await documentFor(kind, id, token));
     await screen.findByText(
       `We couldn’t confirm this ${kind} is still public.`,

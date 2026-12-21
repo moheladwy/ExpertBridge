@@ -64,9 +64,11 @@ function FeedList({ store }: { store: EntityStore }) {
     !proven.pending,
   );
 
-  const posts = present(state, "post", feed.ids).filter((p) =>
-    proven.has(p.id),
-  );
+  // Rows the feed read itself vouched for show at once; rows restored from an earlier visit are
+  // proven again, in feed order (a late answer never inserts a row above the reader).
+  const posts = present(state, "post", proven.visible);
+  // Never "all caught up" while some rows could not be checked (§4).
+  const caughtUp = feed.status === "done" && proven.unknown === 0;
   const order = feed.order as FeedOrder;
   const shown = orderPosts(posts, order);
   const ask =
@@ -139,13 +141,13 @@ function FeedList({ store }: { store: EntityStore }) {
               Try again
             </button>
           </div>
-        ) : feed.status === "done" && posts.length === 0 ? (
+        ) : !caughtUp ? null : posts.length === 0 ? (
           <div className="stack card">
             <p>No questions yet. Be the first to ask.</p>
           </div>
-        ) : feed.status === "done" ? (
+        ) : (
           <p className="small muted">You’re all caught up.</p>
-        ) : null}
+        )}
       </div>
       <ProofNotice proven={proven} one="question" many="questions" />
       <AutoPage

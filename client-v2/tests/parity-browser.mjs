@@ -446,7 +446,8 @@ export async function parityFlow(browser, site, origin, id) {
     // Author, area, budget, relevance and date context survive (legacy SimilarJobs).
     assert.match(
       await similar.locator("small").first().innerText(),
-      /^by Nour Hassan · Zamalek · \$120 · 75% match · 2d ago/,
+      // One budget display on every surface (#413 L8).
+      /^by Nour Hassan · Zamalek · \$120\.00 · 75% match · 2d ago/,
     );
     // An empty list is stated, not hidden.
     await page.goto(site + "/jobs");

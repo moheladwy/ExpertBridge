@@ -70,15 +70,46 @@ empty shell and fetches afterwards. Fixes made during this review: reserved layo
 browser-loaded lists, `next/font` with metric-matched fallbacks, and one shared showcase read per
 process.
 
-These runs predate J23 and K5: `/` and `/home` were incremental static pages then and now render
-per request (the anonymous showcase reads use runtime settings, and regeneration had failed with a
-static-to-dynamic error). The showcase no longer keeps a five-minute result, and each showcased job
-costs one visibility read, so a revoked job leaves the page on the next request. In the browser,
-every job card in the feed, search and discovery waits for its own anonymous visibility read (four
-at a time), and a router-cache restoration of a post or job re-proves it before showing it. Public
-documents are read by the proxy first (429/503 statuses) and the render reuses that read. Re-measure
-`/`, `/home`, `/jobs` and job search on the chosen host before cutover; on Netlify the first two run
-in the server function instead of being served from the CDN.
+The runs above predate J23, K5 and L1: `/` and `/home` were incremental static pages then and now
+render per request (the anonymous showcase reads use runtime settings, and regeneration had failed
+with a static-to-dynamic error). Every showcased job costs one visibility read per render, and the
+showcase streams in after the document, so neither page waits for those reads; `/home`'s side
+column reads only the job feed. In the browser, a list shows a page of about one viewport (10
+rows) and proves only those plus a lookahead of 5, in order, through one queue: at most four
+checks at once, main lists before side panels, a finished or superseded attempt cancels its
+queued checks, and a 429 or 503 pauses every check for its `Retry-After` (60 s, the API's own
+value, when the browser cannot read the header). "Show more" (or reaching the end) reveals the
+next page up to the API's 100. A router-cache restoration of a document or showcase row, and every
+new search, filter or retry, is proven again; unconfirmed rows stay hidden with a retry, and no
+list claims to be complete while a check failed.
+
+Paired cold/warm measurements of that path (local production fixture build, fixture API with
+40 ms latency per read and the API's anonymous budget of 30 reads per 30 s per client, then 429 +
+`Retry-After: 60` readable by the browser; desktop Chromium, no throttling; warm = the same
+browser context loading the route again with its HTTP cache; mean of two runs; the harness is a
+scratch script named in the stream V report, not committed). First card = navigation start to the
+first useful card; API reads and checks are the browser's reads; KB is everything the page
+transferred.
+
+| Route | Visit | Headers | First card | Cards | API reads | Checks | 429s | Server reads | KB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/` | cold / warm | 121 / 102 ms | 783 / 501 ms | 2 / 2 | 0 / 0 | 0 / 0 | 0 / 0 | 8 / 8 | 395 / 394 |
+| `/home` | cold / warm | 47 / 49 ms | 1043 / 570 ms | 10 / 10 | 4 / 4 | 0 / 0 | 0 / 0 | 19 / 19 | 396 / 393 |
+| `/jobs` | cold / warm | 49 / 27 ms | 1070 / 965 ms | 10 / 10 | 14 / 14 | 10 / 10 | 0 / 0 | 10 / 10 | 419 / 421 |
+| `/search/jobs?query=full` (100 jobs) | cold / warm | 25 / 37 ms | 975 / 1791 ms | 10 / 10 | 16 / 16 | 15 / 13 | 0 / 2 | 10 / 10 | 429 / 429 |
+
+Server reads are every anonymous API read the Next server made during the visit, including the
+renders of routes the page prefetched. The warm search visit is the same client's second search
+inside one 30-second window: its 31st and 32nd reads were throttled, the queue paused, and the 10
+shown rows still came from the checks already answered. For comparison, the judge's run of the
+same 100-result search at `875e9bc2` sent 100 browser checks at once and ended with 28 cards and
+72 hidden (`judge3-scratch/budget.log`); the fix sends 15 and shows the first 10, then pages on demand, and
+the browser regression `tests/visibility-browser.mjs` reaches all 100, in order, under the same
+budget scaled to a 3-second window without a check inside any `Retry-After`. With a 600 ms
+visibility read on the server, `/` sent its headers after 686 ms at `875e9bc2` and after 49 ms
+now (judge `surfaces.cjs` rerun). Re-measure `/`, `/home`, `/jobs` and job search on the chosen host
+before cutover; on Netlify the first two run in the server function instead of being served from
+the CDN. Batch visibility or filtered lists in the API (#471) would remove the per-row checks.
 
 ## 4. Open items before P4
 

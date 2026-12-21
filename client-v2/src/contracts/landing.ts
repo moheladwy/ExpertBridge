@@ -1,7 +1,8 @@
 import { entityId } from "./entity";
+import { formatMoney } from "./job";
 
 /** Landing showcase projections: only public fields leave the anonymous feed responses. */
-type Featured = {
+export type Featured = {
   id: string;
   title: string;
   excerpt: string;
@@ -11,7 +12,12 @@ type Featured = {
   votes: number;
   replies: number;
 };
-type OpenJob = { id: string; title: string; area: string; budget: string };
+export type OpenJob = {
+  id: string;
+  title: string;
+  area: string;
+  budget: string;
+};
 
 function obj(v: unknown): Record<string, unknown> {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw Error("Invalid");
@@ -41,12 +47,6 @@ function author(v: unknown) {
       .join(" ") || "Community member"
   );
 }
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
-
 export function projectFeatured(value: unknown): Featured | null {
   const posts = obj(value).posts;
   if (!Array.isArray(posts)) throw Error("Invalid feed");
@@ -106,7 +106,8 @@ export function projectJobs(value: unknown): OpenJob[] {
         id,
         title: str(j.title, 120),
         area: str(j.area, 80),
-        budget: money.format(j.budget),
+        // The one budget display of every job surface (#413 L8): 12.5 reads $12.50 everywhere.
+        budget: formatMoney(j.budget),
       });
     } catch {
       continue;

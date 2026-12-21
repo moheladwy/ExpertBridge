@@ -21,7 +21,8 @@ import { present, useEntityStore, useStoreState } from "../entities";
 import { PostCard } from "../posts/post-card";
 import { useCardActions } from "../posts/mutations";
 import { JobCard } from "../jobs/jobs-feed";
-import { useProven, ProofNotice } from "../visibility";
+import { useProven, ProofNotice, proofPage } from "../visibility";
+import { AutoPage } from "../paging";
 import { Avatar } from "../profiles/avatar";
 
 export type Kind = "p" | "u" | "jobs";
@@ -52,9 +53,16 @@ export function Search({ kind }: { kind: Kind }) {
   const [draft, setDraft] = useState({ sig: signature, filters });
   if (draft.sig !== signature) setDraft({ sig: signature, filters });
   const [attempt, setAttempt] = useState(0);
+  // `since` marks when the attempt's request started: only proofs requested for this attempt
+  // count, so a new query, filter, resubmission or retry never reuses an older answer (#413 L1).
   const [result, setResult] = useState<
-    { key: string; data: Results } | { key: string; error: true } | null
+    | { key: string; data: Results; since: number }
+    | { key: string; error: true }
+    | null
   >(null);
+  // Results show a page at a time (about one viewport); only those plus a short lookahead are
+  // proven, and "Show more" or reaching the end reveals the next page, up to the API's 100.
+  const [reveal, setReveal] = useState({ key: "", count: proofPage });
   const inputId = useId();
   const ready = access.kind !== "checking";
   const key = JSON.stringify([
@@ -94,7 +102,7 @@ export function Search({ kind }: { kind: Kind }) {
       .then((data) => {
         // Post search applies public visibility; job search does not (#413 K5).
         if (data.kind === "p") vouch("post", data.ids, since);
-        if (live) setResult({ key, data });
+        if (live) setResult({ key, data, since });
       })
       .catch(() => {
         if (live) setResult({ key, error: true });
@@ -106,19 +114,24 @@ export function Search({ kind }: { kind: Kind }) {
   const current = result && result.key === key ? result : null;
   const failed = !!current && "error" in current;
   const data = current && "data" in current ? current.data : null;
-  // Only posts and jobs proven public after this mount are shown (#413 K5).
+  const shown = reveal.key === key ? reveal.count : proofPage;
+  // Only posts and jobs proven public for this attempt are shown, in order (#413 K5, L1).
   const proven = useProven(
     kind === "p" ? "post" : "job",
     data && data.kind !== "u" ? data.ids : [],
+    {
+      since: current && "since" in current ? current.since : undefined,
+      show: shown,
+    },
   );
   const posts =
-    data?.kind === "p"
-      ? present(state, "post", data.ids).filter((r) => proven.has(r.id))
-      : [];
+    data?.kind === "p" ? present(state, "post", proven.visible) : [];
   const jobs =
-    data?.kind === "jobs"
-      ? present(state, "job", data.ids).filter((r) => proven.has(r.id))
-      : [];
+    data?.kind === "jobs" ? present(state, "job", proven.visible) : [];
+  const gated = !!data && data.kind !== "u";
+  const showMore = () => {
+    setReveal({ key, count: shown + proofPage });
+  };
   const people = data?.kind === "u" ? data.rows : [];
   const go = (f: JobFilters) => {
     const q = searchQuery(f.query);
@@ -208,15 +221,21 @@ export function Search({ kind }: { kind: Kind }) {
             <p className="alert">
               Type at least {searchMin} characters to search.
             </p>
-          ) : !current || proven.pending ? (
+          ) : !current || (proven.pending && count === 0) ? (
             <p className="muted">Searching…</p>
           ) : failed ? (
             <p className="alert">Search is unavailable. Try again.</p>
+          ) : gated && (proven.pending || proven.more) ? (
+            // Counts only what is shown: unchecked matches are not claimed as results.
+            <p>
+              Showing {count} {count === 1 ? "result" : "results"} for “
+              <bdi>{query}</bdi>”
+            </p>
           ) : (
             <p>
               {count} {count === 1 ? "result" : "results"} for “
               <bdi>{query}</bdi>”
-              {returned >= searchLimit
+              {returned >= searchLimit && !proven.unknown
                 ? ` (the ${searchLimit} closest matches)`
                 : ""}
             </p>
@@ -295,7 +314,22 @@ export function Search({ kind }: { kind: Kind }) {
             remove={cards.remove(job)}
           />
         ))}
+        {gated && proven.more && (
+          // Stays in place while the shown page is checked; reaching it loads the next page too.
+          <button
+            type="button"
+            className="btn outline"
+            aria-busy={proven.pending || undefined}
+            onClick={showMore}
+          >
+            Show more results
+          </button>
+        )}
         <ProofNotice proven={proven} one="result" many="results" />
+        <AutoPage
+          enabled={gated && proven.more && !proven.pending}
+          onVisible={showMore}
+        />
       </div>
       <aside className="stack airy">
         {kind === "jobs" ? (
