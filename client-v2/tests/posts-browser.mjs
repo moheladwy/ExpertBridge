@@ -250,7 +250,7 @@ export async function postsFlow(browser, site, origin, postId) {
     assert.ok(
       await page.evaluate(() =>
         Object.keys(localStorage).some(
-          (k) => k === "eb.draft.post-new.w3-user",
+          (k) => k === "eb2:draft:v1:w3-user:post-new",
         ),
       ),
     );
@@ -267,7 +267,7 @@ export async function postsFlow(browser, site, origin, postId) {
     assert.equal(created.auth, "Bearer synthetic-local-session");
     assert.ok(
       !(await page.evaluate(() =>
-        localStorage.getItem("eb.draft.post-new.w3-user"),
+        localStorage.getItem("eb2:draft:v1:w3-user:post-new"),
       )),
       "Draft cleared after publish",
     );

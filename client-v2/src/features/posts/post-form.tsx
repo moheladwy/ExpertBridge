@@ -1,39 +1,42 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
   validatePost,
   validatePostEdit,
   type PostErrors,
   type PostForm as Form,
 } from "@/contracts/post";
+import { editDraftOf, rebase, type EditDraft } from "@/browser/drafts";
+import { isCurrent, owned } from "@/browser/session";
 import { useAttachments } from "../attachments";
+import { useEntityStore } from "../entities";
 import type { Member } from "../member-gate";
 import { FormField } from "../account/field";
+import {
+  ConfirmDiscard,
+  draftNote,
+  hasAttachments,
+  useDraft,
+  useLeaveWarning,
+} from "../use-draft";
 
-/** Drafts are scoped to the signed-in identity and the post, so accounts never see each other's text. */
-export function draftKey(uid: string, postId?: string) {
-  return postId
-    ? `eb.draft.post-edit.${uid}.${postId}`
-    : `eb.draft.post-new.${uid}`;
-}
-function readDraft(key: string): Form | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) ?? "null");
-    return v && typeof v.title === "string" && typeof v.content === "string"
-      ? { title: v.title, content: v.content }
-      : null;
-  } catch {
-    return null;
-  }
-}
-function writeDraft(key: string, form: Form | null) {
-  try {
-    if (form && (form.title.trim() || form.content.trim()))
-      localStorage.setItem(key, JSON.stringify(form));
-    else localStorage.removeItem(key);
-  } catch {}
+const blank: Form = { title: "", content: "" };
+const fields = ["title", "content"] as const;
+const isForm = (value: unknown): value is Form =>
+  Boolean(value) &&
+  typeof value === "object" &&
+  fields.every(
+    (field) => typeof (value as Record<string, unknown>)[field] === "string",
+  );
+const isEdit = editDraftOf<Form>(fields);
+const same = (a: Form, b: Form) =>
+  fields.every((field) => a[field] === b[field]);
+
+/** The draft name; the owner (Firebase UID) is part of every key, so accounts never share text. */
+export function draftName(postId?: string) {
+  return postId ? "post-edit:" + postId : "post-new";
 }
 
 export function PostForm({
@@ -46,34 +49,57 @@ export function PostForm({
   initial?: Form;
 }) {
   const router = useRouter();
-  const key = draftKey(member.session.uid, postId);
-  const [form, setForm] = useState<Form>(
-    () => initial ?? { title: "", content: "" },
-  );
-  const [restored, setRestored] = useState(false);
+  const editing = Boolean(postId);
+  const base = initial ?? blank;
+  // Questions are public once published and the legacy client kept them for 24 hours on
+  // this device, so they persist; edits remember the saved values they started from.
+  const draft = useDraft<Form | EditDraft<Form>>({
+    name: draftName(postId),
+    validate: editing ? isEdit : isForm,
+    persist: true,
+  });
+  const [start] = useState(() => {
+    const saved = draft.restored;
+    if (!saved) return { form: base, note: "" };
+    if (!("base" in saved))
+      return same(saved, base)
+        ? { form: base, note: "" }
+        : { form: saved, note: "We restored your unsaved draft." };
+    const { form, changed, conflicts } = rebase(saved, base);
+    if (!changed) return { form: base, note: "" };
+    return {
+      form,
+      note: conflicts.length
+        ? `We restored your unsaved draft. The saved ${conflicts.join(" and ")} changed since; check before saving.`
+        : "We restored your unsaved draft.",
+    };
+  });
+  const [form, setForm] = useState<Form>(start.form);
+  const [restored, setRestored] = useState(start.note);
   const [errors, setErrors] = useState<PostErrors>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<"cancel" | "discard" | null>(null);
   const pickerId = useId();
   const files = useAttachments(member);
-  const editing = Boolean(postId);
-
-  useEffect(() => {
-    const saved = readDraft(key);
-    const base = initial ?? { title: "", content: "" };
-    if (
-      saved &&
-      (saved.title !== base.title || saved.content !== base.content)
-    ) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only readable after hydration
-      setForm(saved);
-      setRestored(true);
-    }
-  }, [key, initial]);
+  // The cache of the viewer who opened this editor, never whoever is current later.
+  const store = useEntityStore();
+  const attached = !editing && hasAttachments(files);
+  const dirty = !same(form, base) || attached;
+  const cancelHref = postId ? "/posts/" + postId : "/home";
+  useLeaveWarning(dirty, draft.status);
 
   function update(next: Form) {
     setForm(next);
-    writeDraft(key, next);
+    if (same(next, base)) draft.discard();
+    else draft.save(editing ? { base, form: next } : next);
+  }
+  function discard() {
+    draft.discard();
+    files.reset();
+    setForm(base);
+    setRestored("");
+    setConfirm(null);
   }
 
   async function submit() {
@@ -86,46 +112,50 @@ export function PostForm({
       setMessage(files.blocked);
       return;
     }
+    const session = member.session;
     setBusy(true);
     try {
-      const posts = await import("@/browser/posts");
+      // Every step settles only for the session that started it: a late import or body
+      // after logout, another account or a fresh login touches no cache, draft or route.
+      const posts = await owned(session, import("@/browser/posts"));
       const media = files.media();
-      const saved = postId
-        ? await posts.editPost(member.session, member.origin, postId, form)
-        : await posts.createPost(member.session, member.origin, form, media);
-      writeDraft(key, null);
+      const saved = await owned(
+        session,
+        postId
+          ? posts.editPost(session, member.origin, postId, form)
+          : posts.createPost(session, member.origin, form, media),
+      );
+      draft.discard();
       // An edit updates the retained lists in place; a new question restarts the feed.
-      const { currentEntityStore } = await import("@/browser/entity-store");
-      const store = currentEntityStore();
       if (postId) store?.put("post", saved);
       else store?.reset("post");
       router.push("/posts/" + saved.id);
     } catch (error) {
-      const { describeFailure, FieldFailure } =
-        await import("@/browser/failures");
+      if (!isCurrent(session)) return;
+      const failures = await import("@/browser/failures").catch(() => null);
+      if (!isCurrent(session)) return;
       // The API's field errors land on the matching inputs.
-      if (error instanceof FieldFailure)
+      if (failures && error instanceof failures.FieldFailure)
         setErrors({ title: error.fields.title, content: error.fields.content });
-      // The draft stays in this browser, so nothing typed is lost on failure.
-      setMessage(
-        describeFailure(error) + " Your draft is saved on this device.",
-      );
+      const why = failures
+        ? failures.describeFailure(error)
+        : "We could not reach ExpertBridge. Try again.";
+      setMessage([why, draftNote(draft.status, true)].join(" ").trim());
       setBusy(false);
     }
   }
 
+  const note = draftNote(draft.status, true);
   return (
     <section className="stack card">
       {restored && (
         <p className="note" role="status">
-          We restored your unsaved draft.{" "}
+          {restored}{" "}
           <button
             type="button"
             className="action"
             onClick={() => {
-              writeDraft(key, null);
-              setForm(initial ?? { title: "", content: "" });
-              setRestored(false);
+              setConfirm("discard");
             }}
           >
             Discard draft
@@ -181,19 +211,52 @@ export function PostForm({
           )}
         </div>
         {!editing && files.ui}
-        <div className="between divide">
-          <Link className="tool" href={postId ? "/posts/" + postId : "/home"}>
-            Cancel
-          </Link>
-          <button
-            className="btn"
-            type="submit"
-            disabled={busy}
-            aria-busy={busy || undefined}
+        {confirm ? (
+          <ConfirmDiscard
+            onKeep={() => {
+              setConfirm(null);
+            }}
+            onDiscard={() => {
+              const leaving = confirm === "cancel";
+              discard();
+              if (leaving) router.push(cancelHref);
+            }}
+          />
+        ) : (
+          <div className="between divide">
+            {dirty ? (
+              <button
+                type="button"
+                className="tool"
+                onClick={() => {
+                  setConfirm("cancel");
+                }}
+              >
+                Cancel
+              </button>
+            ) : (
+              <Link className="tool" href={cancelHref}>
+                Cancel
+              </Link>
+            )}
+            <button
+              className="btn"
+              type="submit"
+              disabled={busy}
+              aria-busy={busy || undefined}
+            >
+              {busy ? "Saving…" : editing ? "Save changes" : "Publish question"}
+            </button>
+          </div>
+        )}
+        {note && draft.status !== "saved" && !message && (
+          <p
+            className={draft.status === "failed" ? "alert" : "small muted"}
+            role="status"
           >
-            {busy ? "Saving…" : editing ? "Save changes" : "Publish question"}
-          </button>
-        </div>
+            {note}
+          </p>
+        )}
         <p role="alert" className={message ? "alert" : undefined}>
           {message}
         </p>

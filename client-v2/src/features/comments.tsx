@@ -30,6 +30,20 @@ import { useAttachments } from "./attachments";
 import { MediaGallery } from "./posts/post-card";
 import { useEntityStore, useViewer } from "./entities";
 import { countReplies } from "./posts/mutations";
+import { editDraftOf, rebase } from "@/browser/drafts";
+import { isCurrent, owned } from "@/browser/session";
+import {
+  ConfirmDiscard,
+  draftNote,
+  useDraft,
+  useDraftNames,
+  useLeaveWarning,
+} from "./use-draft";
+
+// Unsent comment text stays in this tab's memory for its owner (see use-draft).
+const isTextDraft = editDraftOf<{ text: string }>(["text"]);
+const replyDraft = (id: string) => "reply:" + id;
+const editDraft = (id: string) => "comment-edit:" + id;
 
 export type ThreadStatus =
   "loading" | "ready" | "failed" | "missing" | "denied";
@@ -200,20 +214,31 @@ export function CommentScope({
 function Editor({
   label,
   initial,
+  draftName,
   submit,
   cancel,
   action,
 }: {
   label: string;
   initial: string;
+  /** Unsent text is kept in this tab's memory for the owner (J16). */
+  draftName: string;
   submit: (text: string) => Promise<void>;
   cancel: () => void;
   action: string;
 }) {
   const id = useId();
-  const [text, setText] = useState(initial);
+  const draft = useDraft({ name: draftName, validate: isTextDraft });
+  const [text, setText] = useState(() =>
+    draft.restored
+      ? rebase(draft.restored, { text: initial }).form.text
+      : initial,
+  );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const dirty = text !== initial;
+  useLeaveWarning(dirty, draft.status);
   return (
     <form
       className="stack snug"
@@ -229,6 +254,7 @@ function Editor({
         setMessage("");
         try {
           await submit(text);
+          draft.discard();
         } catch (error) {
           const { describeFailure } = await import("@/browser/failures");
           setMessage(describeFailure(error));
@@ -245,23 +271,50 @@ function Editor({
           value={text}
           aria-invalid={message ? true : undefined}
           onChange={(e) => {
-            setText(e.target.value);
+            const next = e.target.value;
+            setText(next);
+            if (next === initial) draft.discard();
+            else draft.save({ base: { text: initial }, form: { text: next } });
           }}
         />
       </div>
-      <div className="actions">
-        <button
-          type="submit"
-          className="btn"
-          disabled={busy}
-          aria-busy={busy || undefined}
-        >
-          {busy ? "Saving…" : action}
-        </button>
-        <button type="button" className="btn outline" onClick={cancel}>
-          Cancel
-        </button>
-      </div>
+      {confirm ? (
+        <ConfirmDiscard
+          onKeep={() => {
+            setConfirm(false);
+          }}
+          onDiscard={() => {
+            draft.discard();
+            cancel();
+          }}
+        />
+      ) : (
+        <div className="actions">
+          <button
+            type="submit"
+            className="btn"
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            {busy ? "Saving…" : action}
+          </button>
+          <button
+            type="button"
+            className="btn outline"
+            onClick={() => {
+              if (dirty) setConfirm(true);
+              else cancel();
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      {draft.status === "failed" && !message && (
+        <p className="alert" role="status">
+          {draftNote(draft.status, false)}
+        </p>
+      )}
       <p role="alert" className={message ? "alert" : undefined}>
         {message}
       </p>
@@ -282,8 +335,16 @@ export function CommentTools({
   const scope = useContext(ScopeContext);
   const access = useAccess();
   const router = useRouter();
-  const [mode, setMode] = useState<"idle" | "reply" | "edit" | "delete">(
-    "idle",
+  const pendingDraft = useDraftNames(
+    [replyDraft(id), editDraft(id)],
+    isTextDraft,
+  );
+  const [mode, setMode] = useState<"idle" | "reply" | "edit" | "delete">(() =>
+    pendingDraft === replyDraft(id)
+      ? "reply"
+      : pendingDraft === editDraft(id)
+        ? "edit"
+        : "idle",
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -413,18 +474,17 @@ export function CommentTools({
           label="Your reply"
           action="Post reply"
           initial=""
+          draftName={replyDraft(id)}
           cancel={() => {
             setMode("idle");
           }}
           submit={async (text) => {
-            const c = await import("@/browser/comments");
+            const session = member.session;
+            const c = await owned(session, import("@/browser/comments"));
             scope.write(
-              await c.addComment(
-                member.session,
-                member.origin,
-                scope.parent,
-                text,
-                id,
+              await owned(
+                session,
+                c.addComment(session, member.origin, scope.parent, text, id),
               ),
             );
             settled();
@@ -436,13 +496,18 @@ export function CommentTools({
           label="Edit comment"
           action="Save comment"
           initial={mine.content}
+          draftName={editDraft(id)}
           cancel={() => {
             setMode("idle");
           }}
           submit={async (text) => {
-            const c = await import("@/browser/comments");
+            const session = member.session;
+            const c = await owned(session, import("@/browser/comments"));
             scope.write(
-              await c.editComment(member.session, member.origin, id, text),
+              await owned(
+                session,
+                c.editComment(session, member.origin, id, text),
+              ),
             );
             settled();
           }}
@@ -550,9 +615,14 @@ function MemberCommentForm({
   const scope = useContext(ScopeContext);
   const field = useId();
   const files = useAttachments(member);
-  const [text, setText] = useState("");
+  const draft = useDraft({
+    name: `comment:${parent.kind}:${parent.id}`,
+    validate: isTextDraft,
+  });
+  const [text, setText] = useState(() => draft.restored?.form.text ?? "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  useLeaveWarning(Boolean(text.trim()), draft.status);
   return (
     <form
       className="stack"
@@ -572,26 +642,33 @@ function MemberCommentForm({
           setMessage(files.blocked);
           return;
         }
+        const session = member.session;
         setBusy(true);
         setMessage("");
         try {
-          const c = await import("@/browser/comments");
-          const saved = await c.addComment(
-            member.session,
-            member.origin,
-            parent,
-            text,
-            null,
-            undefined,
-            files.media(),
+          // Each step settles only for the session that sent it (K1).
+          const c = await owned(session, import("@/browser/comments"));
+          const saved = await owned(
+            session,
+            c.addComment(
+              session,
+              member.origin,
+              parent,
+              text,
+              null,
+              undefined,
+              files.media(),
+            ),
           );
           // Shown from the reply at once; a failed re-read cannot hide a comment that exists.
           scope?.write(saved);
           setText("");
+          draft.discard();
           files.reset();
           scope?.reload();
           router.refresh();
         } catch (error) {
+          if (!isCurrent(session)) return;
           const { describeFailure } = await import("@/browser/failures");
           setMessage(describeFailure(error));
         } finally {
@@ -608,7 +685,10 @@ function MemberCommentForm({
           dir="auto"
           value={text}
           onChange={(e) => {
-            setText(e.target.value);
+            const next = e.target.value;
+            setText(next);
+            if (!next) draft.discard();
+            else draft.save({ base: { text: "" }, form: { text: next } });
           }}
         />
       </div>

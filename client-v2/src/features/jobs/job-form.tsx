@@ -11,37 +11,45 @@ import {
   type JobPosting,
 } from "@/contracts/job";
 import { amountHint, moneyBounds } from "@/contracts/money";
+import { editDraftOf, rebase, type EditDraft } from "@/browser/drafts";
+import { isCurrent, owned, type Session } from "@/browser/session";
 import { MemberGate, type Member } from "../member-gate";
+import { useEntityStore } from "../entities";
 import { FormField } from "../account/field";
-import { forgetJobs } from "./jobs-feed";
 import { useAttachments } from "../attachments";
+import {
+  ConfirmDiscard,
+  draftNote,
+  hasAttachments,
+  useDraft,
+  useLeaveWarning,
+} from "../use-draft";
 
 const empty: Form = { title: "", budget: "", area: "", content: "" };
-function draftKey(uid: string, id?: string) {
-  return id ? `eb.draft.job-edit.${uid}.${id}` : `eb.draft.job-new.${uid}`;
+const fields = ["title", "budget", "area", "content"] as const;
+const isForm = (value: unknown): value is Form =>
+  Boolean(value) &&
+  typeof value === "object" &&
+  fields.every(
+    (field) => typeof (value as Record<string, unknown>)[field] === "string",
+  );
+const isEdit = editDraftOf<Form>(fields);
+const same = (a: Form, b: Form) =>
+  fields.every((field) => a[field] === b[field]);
+/**
+ * Versioned draft names (see `@/browser/drafts`). Unversioned `eb.draft.job-*` values from
+ * earlier previews are never read: one could hold a location shortened to 120 characters and
+ * silently overwrite the saved one on an unrelated edit.
+ */
+export function draftName(id?: string) {
+  return id ? "job-edit:" + id : "job-new";
 }
-function readDraft(key: string): Form | null {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (!value || typeof value !== "object") return null;
-    const { title, budget, area, content } = value as Record<string, unknown>;
-    return typeof title === "string" &&
-      typeof budget === "string" &&
-      typeof area === "string" &&
-      typeof content === "string"
-      ? { title, budget, area, content }
-      : null;
-  } catch {
-    return null;
-  }
-}
-function writeDraft(key: string, f: Form | null) {
-  try {
-    if (f && Object.values(f).some((x) => x.trim()))
-      localStorage.setItem(key, JSON.stringify(f));
-    else localStorage.removeItem(key);
-  } catch {}
-}
+const fieldNames: Record<keyof Form, string> = {
+  title: "title",
+  budget: "budget",
+  area: "location",
+  content: "description",
+};
 
 function Editor({
   member,
@@ -53,49 +61,78 @@ function Editor({
   initial?: Form;
 }) {
   const router = useRouter();
-  const key = draftKey(member.session.uid, id);
-  const [form, setForm] = useState<Form>(initial ?? empty);
-  const [restored, setRestored] = useState(false);
+  const base = initial ?? empty;
+  // Job text is published to everyone and the legacy client kept it for 24 hours on this
+  // device, so it persists; an edit draft remembers the saved values it started from and
+  // only the fields the owner changed are restored.
+  const draft = useDraft<Form | EditDraft<Form>>({
+    name: draftName(id),
+    validate: id ? isEdit : isForm,
+    persist: true,
+  });
+  const [start] = useState(() => {
+    const saved = draft.restored;
+    if (!saved) return { form: base, note: "" };
+    if (!("base" in saved))
+      return same(saved, base)
+        ? { form: base, note: "" }
+        : { form: saved, note: "We restored your unsaved draft." };
+    const { form, changed, conflicts } = rebase(saved, base);
+    if (!changed) return { form: base, note: "" };
+    return {
+      form,
+      note: conflicts.length
+        ? `We restored your unsaved draft. The saved ${conflicts.map((f) => fieldNames[f]).join(" and ")} changed since; check before saving.`
+        : "We restored your unsaved draft.",
+    };
+  });
+  const [form, setForm] = useState<Form>(start.form);
+  const [restored, setRestored] = useState(start.note);
   const [errors, setErrors] = useState<JobErrors>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [confirm, setConfirm] = useState<"cancel" | "discard" | null>(null);
   const bodyId = useId();
   const files = useAttachments(member);
-  useEffect(() => {
-    const saved = readDraft(key);
-    const base = initial ?? empty;
-    if (saved && JSON.stringify(saved) !== JSON.stringify(base)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only readable after hydration
-      setForm(saved);
-      setRestored(true);
-    }
-  }, [key, initial]);
+  // The cache of the viewer who opened this editor, never whoever is current later.
+  const store = useEntityStore();
+  const dirty = !same(form, base) || (!id && hasAttachments(files));
+  const cancelHref = id ? "/job/" + id : "/jobs";
+  useLeaveWarning(dirty, draft.status);
   const update = (next: Form) => {
     setForm(next);
-    writeDraft(key, next);
+    if (same(next, base)) draft.discard();
+    else draft.save(id ? { base, form: next } : next);
   };
-  async function fail(error: unknown) {
-    const { failureCopy, ApiFailure } = await import("@/browser/api");
-    setMessage(
-      (error instanceof ApiFailure
-        ? failureCopy[error.kind]
-        : failureCopy.unavailable) + " Your draft is saved on this device.",
-    );
+  function discard() {
+    draft.discard();
+    files.reset();
+    setForm(base);
+    setRestored("");
+    setConfirm(null);
+  }
+  async function fail(session: Session, error: unknown) {
+    if (!isCurrent(session)) return;
+    const failures = await import("@/browser/failures").catch(() => null);
+    if (!isCurrent(session)) return;
+    const why = failures
+      ? failures.describeFailure(error)
+      : "We could not reach ExpertBridge. Try again.";
+    setMessage([why, draftNote(draft.status, true)].join(" ").trim());
     setBusy(false);
   }
+  const note = draftNote(draft.status, true);
   return (
     <section className="stack card">
       {restored && (
         <p className="note" role="status">
-          We restored your unsaved draft.{" "}
+          {restored}{" "}
           <button
             type="button"
             className="action"
             onClick={() => {
-              writeDraft(key, null);
-              setForm(initial ?? empty);
-              setRestored(false);
+              setConfirm("discard");
             }}
           >
             Discard draft
@@ -115,29 +152,25 @@ function Editor({
             setMessage(files.blocked);
             return;
           }
+          const session = member.session;
           setBusy(true);
           try {
-            const jobs = await import("@/browser/jobs");
-            const saved = id
-              ? await jobs.editJob(
-                  member.session,
-                  member.origin,
-                  id,
-                  initial ?? empty,
-                  form,
-                )
-              : await jobs.createJob(
-                  member.session,
-                  member.origin,
-                  form,
-                  files.media(),
-                );
-            writeDraft(key, null);
-            forgetJobs();
+            // Every step settles only for the session that started it: a late import or
+            // body after logout, another account or a fresh login changes nothing here.
+            const jobs = await owned(session, import("@/browser/jobs"));
+            const saved = await owned(
+              session,
+              id
+                ? jobs.editJob(session, member.origin, id, base, form)
+                : jobs.createJob(session, member.origin, form, files.media()),
+            );
+            draft.discard();
+            // The warm job list starts over after a create or an edit.
+            store?.reset("job");
             // Nothing changed: no PATCH was sent, so return to the unchanged job.
             router.push("/job/" + (saved?.id ?? id));
           } catch (error) {
-            await fail(error);
+            await fail(session, error);
           }
         })}
       >
@@ -203,19 +236,52 @@ function Editor({
           )}
         </div>
         {!id && files.ui}
-        <div className="between divide">
-          <Link className="tool" href={id ? "/job/" + id : "/jobs"}>
-            Cancel
-          </Link>
-          <button
-            className="btn"
-            type="submit"
-            disabled={busy}
-            aria-busy={busy || undefined}
+        {confirm ? (
+          <ConfirmDiscard
+            onKeep={() => {
+              setConfirm(null);
+            }}
+            onDiscard={() => {
+              const leaving = confirm === "cancel";
+              discard();
+              if (leaving) router.push(cancelHref);
+            }}
+          />
+        ) : (
+          <div className="between divide">
+            {dirty ? (
+              <button
+                type="button"
+                className="tool"
+                onClick={() => {
+                  setConfirm("cancel");
+                }}
+              >
+                Cancel
+              </button>
+            ) : (
+              <Link className="tool" href={cancelHref}>
+                Cancel
+              </Link>
+            )}
+            <button
+              className="btn"
+              type="submit"
+              disabled={busy}
+              aria-busy={busy || undefined}
+            >
+              {busy ? "Saving…" : id ? "Save changes" : "Publish job"}
+            </button>
+          </div>
+        )}
+        {note && draft.status !== "saved" && !message && (
+          <p
+            className={draft.status === "failed" ? "alert" : "small muted"}
+            role="status"
           >
-            {busy ? "Saving…" : id ? "Save changes" : "Publish job"}
-          </button>
-        </div>
+            {note}
+          </p>
+        )}
         <p role="alert" className={message ? "alert" : undefined}>
           {message}
         </p>
@@ -244,15 +310,22 @@ function Editor({
                   className="btn eb-danger"
                   disabled={busy}
                   onClick={asyncEvent(async () => {
+                    const session = member.session;
                     setBusy(true);
                     try {
-                      const jobs = await import("@/browser/jobs");
-                      await jobs.deleteJob(member.session, member.origin, id);
-                      writeDraft(key, null);
-                      forgetJobs(id);
+                      const jobs = await owned(
+                        session,
+                        import("@/browser/jobs"),
+                      );
+                      await owned(
+                        session,
+                        jobs.deleteJob(session, member.origin, id),
+                      );
+                      draft.discard();
+                      store?.remove("job", id);
                       router.push("/jobs");
                     } catch (error) {
-                      await fail(error);
+                      await fail(session, error);
                     }
                   })}
                 >

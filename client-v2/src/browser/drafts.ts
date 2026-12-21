@@ -149,7 +149,57 @@ export function draftStore<T>({
   };
 }
 
-/** Remove expired, malformed and other-version v2 drafts for every owner; legacy keys are untouched. */
+/**
+ * An edit draft remembers the saved values it started from. Restoring it over the current
+ * saved values keeps only what the owner actually changed, so a draft never silently reverts
+ * (or shortens) a field the owner did not touch. `conflicts` lists fields that the owner changed
+ * and that also changed on the server since the draft began.
+ */
+export type EditDraft<F> = { base: F; form: F };
+export function rebase<F extends Record<string, string>>(
+  draft: EditDraft<F>,
+  current: F,
+): { form: F; changed: boolean; conflicts: (keyof F)[] } {
+  const form = { ...current };
+  const conflicts: (keyof F)[] = [];
+  let changed = false;
+  for (const key of Object.keys(current) as (keyof F)[]) {
+    if (draft.form[key] === draft.base[key]) continue;
+    form[key] = draft.form[key];
+    if (form[key] !== current[key]) changed = true;
+    if (current[key] !== draft.base[key] && current[key] !== draft.form[key])
+      conflicts.push(key);
+  }
+  return { form, changed, conflicts };
+}
+/** Validator for an edit draft whose values are all strings with the given field names. */
+export function editDraftOf<F extends Record<string, string>>(
+  fields: readonly (keyof F & string)[],
+) {
+  const formOf = (value: unknown): value is F =>
+    Boolean(value) &&
+    typeof value === "object" &&
+    fields.every(
+      (field) => typeof (value as Record<string, unknown>)[field] === "string",
+    );
+  return (value: unknown): value is EditDraft<F> =>
+    Boolean(value) &&
+    typeof value === "object" &&
+    formOf((value as EditDraft<F>).base) &&
+    formOf((value as EditDraft<F>).form);
+}
+
+/**
+ * Unversioned drafts from client-v2 previews (`eb.draft.*`). They have no version, expiry or
+ * base, so a value saved by an older build (for example a location shortened to 120
+ * characters) could overwrite a saved field. They are never read; sweeping removes them.
+ */
+export const previewDraftPrefix = "eb.draft.";
+
+/**
+ * Remove expired, malformed and other-version v2 drafts for every owner, and unversioned
+ * preview drafts; legacy (v1 client) keys are untouched.
+ */
 export function sweepDrafts(
   backend: DraftBackend | null,
   { now = Date.now, ttl = draftTtl } = {},
@@ -158,9 +208,15 @@ export function sweepDrafts(
   let removed = 0;
   try {
     const keys: string[] = [];
+    const previews: string[] = [];
     for (let i = 0; i < backend.length; i++) {
       const key = backend.key(i);
       if (key?.startsWith(prefix)) keys.push(key);
+      else if (key?.startsWith(previewDraftPrefix)) previews.push(key);
+    }
+    for (const key of previews) {
+      backend.removeItem(key);
+      removed++;
     }
     for (const key of keys) {
       const record = parse(backend.getItem(key));

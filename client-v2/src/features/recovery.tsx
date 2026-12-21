@@ -17,18 +17,41 @@ export function isStaleChunk(error: unknown) {
 }
 
 /**
+ * Retries spent per address in this page load. A reset re-renders the failed subtree, and when
+ * it throws again the boundary mounts this fallback afresh, so the count cannot live in
+ * component state: it would start over on every remount and a persistent failure could loop.
+ * A quiet minute starts a new count, so a later, unrelated failure gets its own retries.
+ */
+const spent = new Map<string, { tries: number; at: number }>();
+export const retryWindow = 60_000;
+function address() {
+  return typeof window === "undefined"
+    ? ""
+    : window.location.pathname + window.location.search;
+}
+function triesFor(key: string, now = Date.now()) {
+  const entry = spent.get(key);
+  return entry && now - entry.at < retryWindow ? entry.tries : 0;
+}
+
+/**
  * Route and root error fallback. Retry re-renders in place (the access provider and its
- * in-memory drafts above the boundary survive); it is bounded so a persistent failure cannot
- * loop. Reloading is only ever the visitor's choice, and the page says what it may cost.
+ * in-memory drafts above the boundary survive, and editors restore their drafts); it is
+ * bounded across remounts so a persistent failure cannot loop. Reloading is only ever the
+ * visitor's choice, and the page says what it may cost.
  */
 export function Recovery({
   error,
   reset,
+  boundary = "route",
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  /** The route boundary and the root (layout) boundary each have their own retries. */
+  boundary?: "route" | "root";
 }) {
-  const [tries, setTries] = useState(0);
+  const [key] = useState(() => boundary + " " + address());
+  const [tries, setTries] = useState(() => triesFor(key));
   const stale = isStaleChunk(error);
   const left = maxRetries - tries;
   return (
@@ -47,7 +70,9 @@ export function Recovery({
             type="button"
             className="btn"
             onClick={() => {
-              setTries((n) => n + 1);
+              const next = triesFor(key) + 1;
+              spent.set(key, { tries: next, at: Date.now() });
+              setTries(next);
               reset();
             }}
           >
@@ -69,7 +94,7 @@ export function Recovery({
       </div>
       <p className="muted">
         {left > 0
-          ? "Try again keeps what you have typed elsewhere on this page. "
+          ? "Try again keeps unsent questions, jobs and comments. "
           : "Trying again did not help. "}
         Reloading or leaving may discard text you have not sent.
       </p>

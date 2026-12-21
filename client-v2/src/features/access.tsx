@@ -12,7 +12,12 @@ import {
 } from "react";
 import type { Access } from "@/browser/coordinator";
 import type { watchAccess } from "@/browser/firebase";
-import { memoryBackend, type DraftBackend } from "@/browser/drafts";
+import {
+  localBackend,
+  memoryBackend,
+  sweepDrafts,
+  type DraftBackend,
+} from "@/browser/drafts";
 
 export type Actions = ReturnType<typeof watchAccess>;
 /** `missing`: build-time settings are absent. `load`: the sign-in code could not be fetched. */
@@ -102,6 +107,10 @@ export function AccessProvider({
     },
     [memory],
   );
+  // Expired, other-version and unversioned preview drafts never outlive a page load.
+  useEffect(() => {
+    sweepDrafts(localBackend());
+  }, []);
   useEffect(() => {
     let active = true;
     let handle: Actions | null = null;
