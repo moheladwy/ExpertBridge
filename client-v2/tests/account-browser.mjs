@@ -266,7 +266,10 @@ export async function accountFlow(browser, site, origin, projectId) {
         "/login?returnTo=" +
         encodeURIComponent("https://evil.example/home"),
     );
-    await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    // Controls stay disabled until the browser session restore settles (slower on CI runners).
+    await page
+      .getByRole("button", { name: "Sign in", exact: true, disabled: false })
+      .waitFor({ timeout: 30000 });
     await audit(page);
     await page.getByRole("button", { name: "Forgot password?" }).click();
     await page.getByText(/Enter your email address first/).waitFor();

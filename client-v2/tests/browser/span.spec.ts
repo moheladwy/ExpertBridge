@@ -376,8 +376,9 @@ test("navigation fits one row at normal zoom and keeps focus visible on Ink", as
     const select = page.getByLabel("Theme");
     await select.focus();
     await expect(select).toHaveCSS("outline-width", "3px");
-    expect
-      .soft(await select.evaluate((el) => getComputedStyle(el).outlineColor))
+    // Poll: the ring colour settles with the theme class on slower runners.
+    await expect
+      .poll(() => select.evaluate((el) => getComputedStyle(el).outlineColor))
       .toBe(mode === "dark" ? "rgb(159, 191, 255)" : "rgb(51, 91, 206)");
   }
 });
