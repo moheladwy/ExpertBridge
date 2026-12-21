@@ -1,6 +1,7 @@
 import {
   bootstrap,
   reconcile,
+  recordBinding,
   type Enrollment,
   type Ledger,
 } from "./bootstrap";
@@ -53,12 +54,19 @@ export function coordinator(
   let last: Identity | null | undefined;
   let marker = "";
   let shown: { uid: string; email: string } | undefined;
-  // While identity is re-checked, token requests wait; a replaced session then fails them.
-  let held: { promise: Promise<void>; open: () => void } | undefined;
-  function release() {
-    const gate = held;
-    held = undefined;
-    gate?.open();
+  // While identity is re-checked or changed, token requests wait; a replaced session then
+  // fails them. Every hold is separate: one released hold never releases another (a tab
+  // switch during a pending sign-out must not let a queued request through).
+  const holds = new Set<symbol>();
+  let waiters: (() => void)[] = [];
+  function wake() {
+    if (holds.size) return;
+    const ready = waiters;
+    waiters = [];
+    for (const go of ready) go();
+  }
+  async function idle() {
+    while (holds.size) await new Promise<void>((go) => waiters.push(go));
   }
   function clear() {
     last = undefined;
@@ -69,7 +77,7 @@ export function coordinator(
     return Object.freeze({
       ...base,
       async token(force = false) {
-        while (held) await held.promise;
+        await idle();
         return base.token(force);
       },
     });
@@ -105,8 +113,12 @@ export function coordinator(
     try {
       const account = await bootstrap(session, origin, { send });
       session.assertCurrent();
-      if (account.kind === "ready" || account.kind === "onboarding")
-        void reconcile(session, origin, send, ledger);
+      if (account.kind === "ready" || account.kind === "onboarding") {
+        // A 419 recovery already wrote the identity; an uncertain write is never replayed in
+        // the same session, and a confirmed one is not repeated.
+        if (account.bound) recordBinding(ledger, session.uid, account.bound);
+        else void reconcile(session, origin, send, ledger);
+      }
       if (account.kind === "ready")
         publish({
           kind: "ready",
@@ -139,30 +151,31 @@ export function coordinator(
       if (!disposed) {
         paused = true;
         clear();
-        release();
         publish({ kind: "checking" });
       }
     },
     resume(user: Identity | null) {
       paused = false;
       clear();
-      release();
       return observe(user);
     },
-    /** Hold private requests while identity is compared again; mounted work is kept. */
+    /**
+     * Hold private requests while identity is compared again or changed; mounted work is kept.
+     * Returns the release for this hold only; requests continue once no hold remains.
+     */
     hold() {
-      if (disposed || held) return;
-      let open!: () => void;
-      const promise = new Promise<void>((resolve) => {
-        open = resolve;
-      });
-      held = { promise, open };
+      if (disposed) return () => undefined;
+      const id = Symbol("hold");
+      holds.add(id);
+      return () => {
+        if (holds.delete(id)) wake();
+      };
     },
     /**
      * Keep the session only for the same User object with the same fingerprint. Otherwise the
-     * old generation is fenced before any held request may continue.
+     * old generation is fenced before this hold is released and any held request may continue.
      */
-    async confirm(user: Identity | null) {
+    async confirm(user: Identity | null, release: () => void) {
       const pending = observe(user);
       release();
       await pending;
@@ -180,7 +193,8 @@ export function coordinator(
     dispose() {
       disposed = true;
       clear();
-      release();
+      holds.clear();
+      wake();
     },
   };
 }
@@ -224,15 +238,20 @@ export function watchLifecycle(
     if (!closed && pass === revision && !doc.hidden)
       await runtime.resume(auth.currentUser);
   }
+  /** Compare identity under this caller's own hold; a suspension meanwhile owns the next step. */
+  async function settled(pass: number, release: () => void) {
+    if (!closed && pass === revision)
+      await runtime.confirm(auth.currentUser, release);
+    else release();
+  }
   async function recheck(wait: boolean) {
     const pass = revision;
-    runtime.hold();
+    const release = runtime.hold();
     try {
       await auth.authStateReady();
       if (wait) await settle();
     } finally {
-      // A suspension in the meantime has already released the hold and owns the next step.
-      if (!closed && pass === revision) await runtime.confirm(auth.currentUser);
+      await settled(pass, release);
     }
   }
   function visible() {
@@ -262,11 +281,11 @@ export function watchLifecycle(
    */
   async function guard<T>(work: () => Promise<T>): Promise<T> {
     const pass = revision;
-    runtime.hold();
+    const release = runtime.hold();
     try {
       return await work();
     } finally {
-      if (!closed && pass === revision) await runtime.confirm(auth.currentUser);
+      await settled(pass, release);
     }
   }
   return {

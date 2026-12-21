@@ -69,3 +69,34 @@ export class SessionOwner {
   }
 }
 export type Session = ReturnType<SessionOwner["begin"]>;
+
+type Owned = { assertCurrent(): void };
+/** Whether `session` still owns this tree; a check for after an await. */
+export function isCurrent(session: Owned) {
+  try {
+    session.assertCurrent();
+    return true;
+  } catch {
+    return false;
+  }
+}
+/**
+ * Settle one step of a session's work (a response body, a lazily loaded module, a write).
+ * Whether it resolves or rejects, its outcome is returned only while that session is still
+ * current; otherwise ExpiredSession, so no later side effect (a cache write, navigation or
+ * draft cleanup) runs for a viewer who has gone, including a fresh login at the same UID.
+ */
+export async function owned<T>(
+  session: Owned,
+  work: PromiseLike<T> | T,
+): Promise<T> {
+  let value: T;
+  try {
+    value = await work;
+  } catch (error) {
+    session.assertCurrent();
+    throw error;
+  }
+  session.assertCurrent();
+  return value;
+}

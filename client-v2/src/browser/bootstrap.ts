@@ -1,9 +1,25 @@
-import type { Principal, Session } from "./session";
+import { isCurrent, type Principal, type Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
 import { providerNames } from "../contracts/account-form";
 import { providerPhoto } from "./provider-photo";
+/**
+ * What an identity write (PUT /api/users) achieved: `done` only on a 2xx; `refused` for a final
+ * 4xx; `uncertain` for outages, throttling, an expired token or a lost reply.
+ */
+export type Binding = "done" | "refused" | "uncertain";
+export function bindingOutcome(status: number): Binding {
+  if (status >= 200 && status < 300) return "done";
+  return [401, 408, 429].includes(status) || status >= 500
+    ? "uncertain"
+    : "refused";
+}
 export type Account =
-  | { kind: "ready" | "onboarding"; profileId: string }
+  | {
+      kind: "ready" | "onboarding";
+      profileId: string;
+      /** Set when this bootstrap already wrote the identity (419 recovery). */
+      bound?: Binding;
+    }
   | { kind: "verify" | "conflict" | "unavailable" | "denied" | "reauth" };
 type Options = {
   send?: (req: Request) => Promise<Response>;
@@ -42,6 +58,7 @@ export async function bootstrap(
               email,
               providerId: uid,
               ...providerNames(session.displayName),
+              ...providerPhoto(session),
             })
           : undefined,
       }),
@@ -58,13 +75,18 @@ export async function bootstrap(
     }
     let result = await request(false);
     session.assertCurrent();
+    // The identity write made here, if any. It carries everything the later identity sync
+    // would send, so that sync never repeats it in this session.
+    let bound: Binding | undefined;
     if (result.status === 419) {
       // A write can succeed even when its reply is lost. Never replay it here.
+      bound = "uncertain";
       try {
         const binding = await request(true);
         session.assertCurrent();
         if (binding.status === 401) return { kind: "reauth" };
         if (binding.status === 403) return { kind: "denied" };
+        bound = bindingOutcome(binding.status);
       } catch {
         session.assertCurrent();
       }
@@ -90,6 +112,7 @@ export async function bootstrap(
     return {
       kind: data.isOnboarded ? "ready" : "onboarding",
       profileId: data.id,
+      ...(bound && { bound }),
     };
   } catch {
     session.assertCurrent();
@@ -248,18 +271,21 @@ export async function reconcile(
     );
     // Only a 2xx is success. Outages, throttling and an expired token are uncertain and left to
     // a later session; any other refusal is final for this tree and never retried.
-    if (response.ok) outcome = "done";
-    else if (
-      ![401, 408, 429].includes(response.status) &&
-      response.status < 500
-    )
-      outcome = "refused";
+    const binding = bindingOutcome(response.status);
+    if (binding !== "uncertain") outcome = binding;
   } catch {
     // Unknown outcome: a later session may try again.
   } finally {
+    // A reply that arrives after logout or a switch is not this tree's knowledge any more.
+    if (!isCurrent(session)) outcome = undefined;
     if (ledger.get(uid) === "pending") {
       if (outcome) ledger.set(uid, outcome);
       else ledger.delete(uid);
     }
   }
+}
+
+/** Record an identity write that bootstrap already made, so the sync does not repeat it. */
+export function recordBinding(ledger: Ledger, uid: string, binding: Binding) {
+  if (binding !== "uncertain") ledger.set(uid, binding);
 }
