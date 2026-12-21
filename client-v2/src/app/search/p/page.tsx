@@ -11,7 +11,13 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <Site>
-      <Suspense fallback={<p role="status">Loading…</p>}>
+      <Suspense
+        fallback={
+          <div className="layout">
+            <p role="status">Loading…</p>
+          </div>
+        }
+      >
         <Search kind="p" />
       </Suspense>
     </Site>
