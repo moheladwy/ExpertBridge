@@ -1,38 +1,88 @@
 /**
- * `returnTo` is untrusted input. Only normalized internal destinations that are
- * real member surfaces are accepted; auth routes are excluded to avoid loops.
+ * Route ledger shared by the proxy (legacy case-insensitive links) and `returnTo` validation.
+ * Literal segments match in any letter case and are canonicalized; `:id` segments keep their
+ * exact spelling, because IDs are data, not route names.
  */
-const exactRoutes = new Set([
-  "home",
-  "offers",
-  "notifications",
-  "onboarding",
-  "AboutUs",
-  "privacy-policy",
-]);
-const routeFamilies = new Set([
-  "posts",
-  "feed",
-  "jobs",
-  "job",
-  "job-postings",
-  "profile",
-  "search",
-  "my-jobs",
-]);
-function isAllowedPath(path: string) {
-  const [route, ...segments] = path.slice(1).split("/");
-  if (!routeFamilies.has(route))
-    return segments.length === 0 && exactRoutes.has(route);
-  return (
-    segments.length <= 2 &&
-    segments.every((segment) => /^[A-Za-z0-9_-]{1,80}$/.test(segment))
-  );
+const id = ":id";
+export const routeLedger: readonly (readonly string[])[] = [
+  ["AboutUs"],
+  ["privacy-policy"],
+  ["login"],
+  ["signup"],
+  ["verify-email"],
+  ["onboarding"],
+  ["home"],
+  ["jobs"],
+  ["jobs", id],
+  ["job", id],
+  ["job", id, "applications"],
+  ["job-postings", "create"],
+  ["job-postings", id, "edit"],
+  ["my-jobs"],
+  ["my-jobs", id],
+  ["notifications"],
+  ["offers"],
+  ["posts", "create"],
+  ["posts", id],
+  ["posts", id, "edit"],
+  ["feed", id],
+  ["profile"],
+  ["profile", id],
+  ["search", "jobs"],
+  ["search", "p"],
+  ["search", "u"],
+];
+// Auth steps carry `returnTo` themselves; returning to them would loop.
+const authRoutes = new Set(["login", "signup", "verify-email"]);
+
+/** Match a path against the ledger; literals win over IDs. Null when no route fits. */
+function match(path: string, param: (segment: string) => boolean) {
+  const segments = path.split("/").slice(1);
+  if (segments.some((segment) => !segment)) return null;
+  let best: { route: readonly string[]; literals: number } | null = null;
+  for (const route of routeLedger) {
+    if (route.length !== segments.length) continue;
+    let literals = 0;
+    const fits = route.every((part, i) => {
+      if (part === id) return param(segments[i]);
+      literals++;
+      return part.toLowerCase() === segments[i].toLowerCase();
+    });
+    if (fits && (!best || literals > best.literals)) best = { route, literals };
+  }
+  if (!best) return null;
+  const { route } = best;
+  return {
+    route,
+    path:
+      "/" +
+      route.map((part, i) => (part === id ? segments[i] : part)).join("/"),
+  };
 }
+
+/**
+ * The canonical spelling of a known route, or null when the path is unknown or already
+ * canonical. Used by the proxy: `/HOME` → `/home`, `/My-Jobs/AbC` → `/my-jobs/AbC`.
+ */
+export function canonicalPath(pathname: string) {
+  const path =
+    pathname.length > 1 && pathname.endsWith("/")
+      ? pathname.slice(0, -1)
+      : pathname;
+  const found = match(path, (segment) => segment.length > 0);
+  return found && found.path !== pathname ? found.path : null;
+}
+
 const base = "https://return-to.invalid";
+const routeId = /^[A-Za-z0-9_-]{1,80}$/;
 
 export const defaultReturn = "/home";
 
+/**
+ * `returnTo` is untrusted input. Only normalized internal destinations that are real member
+ * surfaces in the ledger are accepted (in canonical spelling, with their query and fragment);
+ * auth routes are excluded to avoid loops.
+ */
 export function safeReturn(
   value: string | null | undefined,
   fallback: string = defaultReturn,
@@ -54,8 +104,10 @@ export function safeReturn(
   if (url.origin !== base || url.username || url.password) return fallback;
   const path =
     url.pathname.length > 1 ? url.pathname.replace(/\/$/, "") : url.pathname;
-  if (!isAllowedPath(path)) return fallback;
-  return path + url.search + url.hash;
+  const found = match(path, (segment) => routeId.test(segment));
+  if (!found || (found.route.length === 1 && authRoutes.has(found.route[0])))
+    return fallback;
+  return found.path + url.search + url.hash;
 }
 
 /** Build an auth-route link that carries a validated destination. */

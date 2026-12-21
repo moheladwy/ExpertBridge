@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { withReturn } from "@/contracts/return-to";
 import { useAccess } from "./access";
 import { AccountProblem } from "./account/status";
@@ -17,6 +17,26 @@ export function gateTarget(kind: string, here: string) {
   return null;
 }
 
+function subscribe(notify: () => void) {
+  window.addEventListener("popstate", notify);
+  window.addEventListener("hashchange", notify);
+  return () => {
+    window.removeEventListener("popstate", notify);
+    window.removeEventListener("hashchange", notify);
+  };
+}
+const address = () =>
+  window.location.pathname + window.location.search + window.location.hash;
+
+/**
+ * The full current address (path, query and fragment) after hydration; the path alone while
+ * server rendering. `path` re-renders on client navigation so the snapshot is read again.
+ */
+export function useHere() {
+  const path = usePathname();
+  return useSyncExternalStore(subscribe, address, () => path);
+}
+
 /** Protected client surface: only a ready member reaches `children`. */
 export function MemberGate({
   title,
@@ -26,12 +46,9 @@ export function MemberGate({
   children: (member: Member) => ReactNode;
 }) {
   const access = useAccess();
-  const path = usePathname();
+  const here = useHere();
   const router = useRouter();
-  const target = gateTarget(
-    access.kind,
-    path + (typeof window === "undefined" ? "" : window.location.search),
-  );
+  const target = gateTarget(access.kind, here);
   useEffect(() => {
     if (target) router.replace(target);
   }, [router, target]);

@@ -49,13 +49,15 @@ test("search budgets preserve the original digits and bound the whole part", () 
 test("return targets enforce ASCII segments after URL normalization", () => {
   const segment = "a".repeat(80);
   assert.equal(
-    safeReturn(`/posts/${segment}/_a-Z09/?q=two%20words#here`),
-    `/posts/${segment}/_a-Z09?q=two%20words#here`,
+    safeReturn(`/job/${segment}/applications/?q=two%20words#here`),
+    `/job/${segment}/applications?q=two%20words#here`,
   );
+  assert.equal(safeReturn("/my-jobs/_a-Z09"), "/my-jobs/_a-Z09");
   assert.equal(safeReturn("/posts/discard/../keep"), "/posts/keep");
   assert.equal(safeReturn("/AboutUs/"), "/AboutUs");
   for (const invalid of [
     "/AboutUs/x",
+    `/posts/${segment}/_a-Z09`,
     "/posts/a/b/c",
     "/posts//x",
     `/posts/${segment}a`,
