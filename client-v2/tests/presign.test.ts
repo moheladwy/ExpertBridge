@@ -185,7 +185,8 @@ test("a release build without the media origin or exact signed values fails visi
     NEXT_PUBLIC_MEDIA_CACHE_CONTROL: deployed.cacheControl,
     NEXT_PUBLIC_MEDIA_MAX_SIZE: deployed.maxSize,
   };
-  assert.deepEqual(releaseProblems(complete), []);
+  // These reserved names are fixture values: only an explicit fixture build accepts them (J2).
+  assert.deepEqual(releaseProblems(complete, { fixture: true }), []);
   for (const name of [
     "NEXT_PUBLIC_MEDIA_ORIGIN",
     "NEXT_PUBLIC_MEDIA_CACHE_CONTROL",
@@ -197,7 +198,10 @@ test("a release build without the media origin or exact signed values fails visi
     );
   const saved = { ...process.env };
   try {
-    Object.assign(process.env, complete, { EB_RELEASE_BUILD: "1" });
+    Object.assign(process.env, complete, {
+      EB_RELEASE_BUILD: "1",
+      EB_FIXTURE_BUILD: "1",
+    });
     delete process.env.NEXT_PUBLIC_MEDIA_MAX_SIZE;
     const { default: nextConfig } = await import("../next.config");
     assert.throws(

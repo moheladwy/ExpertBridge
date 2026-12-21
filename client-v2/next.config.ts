@@ -36,7 +36,14 @@ export default function nextConfig(phase: string): NextConfig {
     phase === PHASE_PRODUCTION_BUILD &&
     process.env.EB_RELEASE_BUILD === "1"
   ) {
-    const problems = releaseProblems(process.env);
+    // EB_FIXTURE_BUILD=1 is set only by the offline rehearsals (tests/hosting): their loopback API
+    // and reserved storage names would never pass the release origin check.
+    const fixture = process.env.EB_FIXTURE_BUILD === "1";
+    if (fixture)
+      console.warn(
+        "EB_FIXTURE_BUILD=1: loopback and reserved origins allowed. Never deploy this artifact.",
+      );
+    const problems = releaseProblems(process.env, { fixture });
     if (problems.length)
       throw new Error(
         "Release build configuration is incomplete (docs/RELEASE.md §2):\n- " +

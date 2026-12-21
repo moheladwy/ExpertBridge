@@ -1,6 +1,15 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { forbidden, notFound } from "next/navigation";
 import { unavailableDigest, type Unavailable } from "@/contracts/public-status";
+
+/**
+ * One-time token for a document the server just proved visible. The browser shows the first
+ * mount of a token; a restored payload carrying a used token is re-proven (features/visibility).
+ */
+export function documentToken() {
+  return randomUUID();
+}
 
 /**
  * Settle a public document before anything streams, so the HTTP status matches the outcome:

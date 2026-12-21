@@ -10,6 +10,7 @@ import { present, useEntityStore, useStoreState, useViewer } from "../entities";
 import { AutoPage, useWarmScroll } from "../paging";
 import { PostCard } from "./post-card";
 import { useCardActions } from "./mutations";
+import { ProofNotice, useProven } from "../visibility";
 
 export function Feed() {
   const store = useEntityStore();
@@ -34,10 +35,19 @@ function FeedList({ store }: { store: EntityStore }) {
   const state = useStoreState(store);
   const feed = state.feeds.post;
   const cards = useCardActions(store);
+  const proven = useProven("post", feed.ids);
   const more = () =>
     void store.loadMore("post", async (cursor) => {
       const { loadFeed, firstCursor } = await import("@/browser/posts");
+      const { visibilityMark, vouch } = await import("@/browser/visibility");
+      const since = visibilityMark();
       const page = await loadFeed(session, api, cursor ?? firstCursor);
+      // The post feed applies public visibility; rows restored later are re-proven (K5).
+      vouch(
+        "post",
+        page.posts.map((p) => p.id),
+        since,
+      );
       return { rows: page.posts, cursor: page.cursor };
     });
   const first = useRef(more);
@@ -46,11 +56,17 @@ function FeedList({ store }: { store: EntityStore }) {
     // The first page is requested once per store; later pages follow the reader.
     if (!store.getState().feeds.post.started) first.current();
   }, [store]);
-  useWarmScroll(feed.started && feed.ids.length ? feed.scroll : null, (y) => {
-    store.setScroll("post", y);
-  });
+  useWarmScroll(
+    feed.started && feed.ids.length ? feed.scroll : null,
+    (y) => {
+      store.setScroll("post", y);
+    },
+    !proven.pending,
+  );
 
-  const posts = present(state, "post", feed.ids);
+  const posts = present(state, "post", feed.ids).filter((p) =>
+    proven.has(p.id),
+  );
   const order = feed.order as FeedOrder;
   const shown = orderPosts(posts, order);
   const ask =
@@ -114,7 +130,7 @@ function FeedList({ store }: { store: EntityStore }) {
         </button>
       )}
       <div role="status" aria-live="polite" className="stack">
-        {feed.status === "loading" ? (
+        {feed.status === "loading" || proven.pending ? (
           <p className="muted">Loading questions…</p>
         ) : feed.status === "error" ? (
           <div className="stack card">
@@ -131,6 +147,7 @@ function FeedList({ store }: { store: EntityStore }) {
           <p className="small muted">You’re all caught up.</p>
         ) : null}
       </div>
+      <ProofNotice proven={proven} one="question" many="questions" />
       <AutoPage
         enabled={feed.status === "idle" && posts.length > 0}
         onVisible={more}

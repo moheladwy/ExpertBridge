@@ -1,5 +1,6 @@
 import "server-only";
 import { projectFeatured, projectJobs } from "@/contracts/landing";
+import { projectComments } from "@/contracts/discussion";
 import { readResource } from "./upstream";
 
 /** Anonymous feed reads only; any failure hides the showcase section. */
@@ -12,22 +13,42 @@ type Showcase = {
   post: ReturnType<typeof projectFeatured> | null;
   jobs: ReturnType<typeof projectJobs>;
 };
-let memo: { at: number; ttl: number; value: Promise<Showcase> } | null = null;
 
 /**
- * Anonymous showcase shared by every visitor. POST feed reads bypass the fetch data cache, and the
- * side column appears on dynamic post and job documents, so this process keeps one result for five
- * minutes (thirty seconds after a failure) instead of two upstream reads per page view.
+ * The job feed is broader than public visibility (#413 J31, K5): a showcased job needs the same
+ * affirmative answer as its document, the anonymous question read. The post feed already applies
+ * visibility (PublicPosts).
  */
-export function showcase(now = Date.now()): Promise<Showcase> {
-  if (memo && now - memo.at < memo.ttl) return memo.value;
-  const value = Promise.all([
+async function visibleJobs(jobs: ReturnType<typeof projectJobs>) {
+  const checks = await Promise.all(
+    jobs.map((job) =>
+      readResource({ kind: "job-comments", id: job.id }, (data) =>
+        projectComments(job.id, data, "jobPostingId"),
+      ),
+    ),
+  );
+  return jobs.filter((_, i) => checks[i].kind === "ok");
+}
+
+let flight: Promise<Showcase> | null = null;
+
+/**
+ * Anonymous showcase shared by every visitor. No result outlives its reads, so a revoked post or
+ * job leaves the showcase on the next render (#413 K5); only overlapping renders share one set of
+ * reads.
+ */
+export function showcase(): Promise<Showcase> {
+  if (flight) return flight;
+  const value: Promise<Showcase> = Promise.all([
     feed("post-feed", projectFeatured),
-    feed("job-feed", projectJobs),
-  ]).then(([post, jobs]) => {
-    if (memo?.value === value) memo.ttl = post && jobs ? 300_000 : 30_000;
-    return { post, jobs: jobs ?? [] };
-  });
-  memo = { at: now, ttl: 300_000, value };
+    feed("job-feed", projectJobs).then((jobs) =>
+      jobs ? visibleJobs(jobs) : [],
+    ),
+  ])
+    .then(([post, jobs]) => ({ post, jobs }))
+    .finally(() => {
+      if (flight === value) flight = null;
+    });
+  flight = value;
   return value;
 }

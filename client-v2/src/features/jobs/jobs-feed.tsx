@@ -18,6 +18,7 @@ import { Byline } from "../posts/post-card";
 import { OwnerTools } from "../posts/owner-tools";
 import { useCardActions } from "../posts/mutations";
 import { ShareTool } from "../share";
+import { ProofNotice, useProven } from "../visibility";
 
 /**
  * Forget a job everywhere this viewer has it (#461), or start the warm list over after a
@@ -166,6 +167,8 @@ function JobsList({ store }: { store: EntityStore }) {
   const state = useStoreState(store);
   const feed = state.feeds.job;
   const cards = useCardActions(store);
+  // The job feed is broader than public visibility (#413 K5): show only proven jobs.
+  const proven = useProven("job", feed.ids);
   const more = () =>
     void store.loadMore("job", async (cursor) => {
       const { loadJobs } = await import("@/browser/jobs");
@@ -179,10 +182,14 @@ function JobsList({ store }: { store: EntityStore }) {
     // The first page is requested once per store; later pages follow the reader.
     if (!store.getState().feeds.job.started) first.current();
   }, [store]);
-  useWarmScroll(feed.started && feed.ids.length ? feed.scroll : null, (y) => {
-    store.setScroll("job", y);
-  });
-  const jobs = present(state, "job", feed.ids);
+  useWarmScroll(
+    feed.started && feed.ids.length ? feed.scroll : null,
+    (y) => {
+      store.setScroll("job", y);
+    },
+    !proven.pending,
+  );
+  const jobs = present(state, "job", feed.ids).filter((j) => proven.has(j.id));
   const order = feed.order as JobOrder;
   const post =
     access.kind === "ready"
@@ -240,7 +247,7 @@ function JobsList({ store }: { store: EntityStore }) {
         </button>
       )}
       <div role="status" aria-live="polite" className="stack">
-        {feed.status === "loading" ? (
+        {feed.status === "loading" || proven.pending ? (
           <p className="muted">Loading jobs…</p>
         ) : feed.status === "error" ? (
           <div className="stack card">
@@ -257,6 +264,7 @@ function JobsList({ store }: { store: EntityStore }) {
           <p className="small muted">You’ve seen every open job.</p>
         ) : null}
       </div>
+      <ProofNotice proven={proven} one="job" many="jobs" />
       <AutoPage
         enabled={feed.status === "idle" && jobs.length > 0}
         onVisible={more}

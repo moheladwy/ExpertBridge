@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Infinite paging like the legacy feeds: when the end of the list scrolls into view, load the
@@ -50,13 +50,18 @@ export function AutoPage({
 export function useWarmScroll(
   restore: number | null,
   save: (y: number) => void,
+  // False while restored rows are withheld (features/visibility): restore once they show.
+  ready = true,
 ) {
   const initial = useRef(restore);
+  const [settled, setSettled] = useState(ready);
+  if (ready && !settled) setSettled(true);
   const saver = useRef(save);
   useEffect(() => {
     saver.current = save;
   });
   useEffect(() => {
+    if (!settled) return;
     const target = initial.current;
     let restored = target === null;
     let frame = 0;
@@ -82,5 +87,5 @@ export function useWarmScroll(
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", record);
     };
-  }, []);
+  }, [settled]);
 }

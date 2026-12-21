@@ -37,9 +37,9 @@ contracts 2, browser groups 27 and loopback 3 on its branch; re-measure on the m
 | --- | --- |
 | Runnable Netlify configuration | `client-v2/netlify.toml` (base `client-v2`, `@netlify/plugin-nextjs` 5.16.13 pinned, Node 22.24.0, npm 10.9.4, `EB_RELEASE_BUILD=1`, immutable `/_next/static/*`, no SPA fallback). `tests/release-config.test.ts` keeps it, the `Dockerfile`, `.env.example` and `docs/RELEASE.md` aligned with every compiled setting. |
 | Offline `netlify build` of that file (netlify-cli 27.31.0, clean clone, demo settings) | Pass: "Using Next.js Runtime - v5.16.13"; server handler function and the proxy's node-middleware edge function packaged. Without `NEXT_PUBLIC_MEDIA_MAX_SIZE` the same build fails in `next.config.ts` with the missing setting named. |
-| Offline `netlify serve` of that build (`tests/hosting/netlify-rehearse.mjs`) | Runtime-only `SERVER_API_URL` reached the server function (landing showcase); `X-Robots-Tag` equals the robots meta on `/`, a post, `/login`, `/search/u`, `/AboutUs`; the function answered 404 missing, 403 denied visibility and 500 throttled (the local CLI then rewrites non-2xx function responses to its own 404 after probing static fallbacks: verify the deployed status on the draft); `/aboutus` → 307 `/AboutUs` through the edge function; hashed assets `immutable`; no SPA fallback. |
+| Offline `netlify serve` of that build (`tests/hosting/netlify-rehearse.mjs`) | Runtime-only `SERVER_API_URL` reached the server function (landing showcase); `X-Robots-Tag` equals the robots meta on `/`, a post, `/login`, `/search/u`, `/AboutUs`; exact client statuses 404 (missing), 429 with `Retry-After` (throttled) and 503 (unavailable) from the proxy; the function's 403 for denied visibility is asserted in the CLI log because netlify-cli 27.31.0 rewrites a function 403 or 404 to its own 404 after probing static fallbacks (`dist/utils/proxy.js`), so the client-visible 403 is an owner-required draft check (`docs/RELEASE.md`); `/aboutus` → 307 `/AboutUs` through the edge function; hashed assets `immutable`; no SPA fallback. Release builds now refuse loopback, private and reserved API/media origins; the rehearsals set `EB_FIXTURE_BUILD=1` explicitly. |
 | Media against the API's signer | `tests/loopback`: the server's `S3Service.cs` and AWSSDK.S3 4.0.24.1 presign; a SigV4 check accepts the exact deployed values and refuses the old `104857600` max-size and a different cache policy (403); image decodes and WebM advances. `tests/media-browser.mjs` drives the built picker for posts, replies, jobs and job questions. |
-| Not rehearsed | Any deploy, restore or log-in on the production site; real S3/CORS; the `*.netlify.app` hydration injection on a draft deploy. |
+| Not rehearsed | Any deploy, restore or log-in on the production site; real S3/CORS; the `*.netlify.app` hydration injection on a draft deploy. These are the owner-required steps in `docs/RELEASE.md`: host and domain approval, a draft deploy, and the deployed-artifact proof. |
 
 ## 3. Performance (legacy Vite → client-v2)
 
@@ -66,10 +66,15 @@ empty shell and fetches afterwards. Fixes made during this review: reserved layo
 browser-loaded lists, `next/font` with metric-matched fallbacks, and one shared showcase read per
 process.
 
-These runs predate J23: `/` and `/home` were incremental static pages then and now render per
-request (the anonymous showcase reads use runtime settings, and regeneration had failed with a
-static-to-dynamic error). Re-measure both routes on the chosen host before cutover; on Netlify they
-now run in the server function instead of being served from the CDN.
+These runs predate J23 and K5: `/` and `/home` were incremental static pages then and now render
+per request (the anonymous showcase reads use runtime settings, and regeneration had failed with a
+static-to-dynamic error). The showcase no longer keeps a five-minute result, and each showcased job
+costs one visibility read, so a revoked job leaves the page on the next request. In the browser,
+every job card in the feed, search and discovery waits for its own anonymous visibility read (four
+at a time), and a router-cache restoration of a post or job re-proves it before showing it. Public
+documents are read by the proxy first (429/503 statuses) and the render reuses that read. Re-measure
+`/`, `/home`, `/jobs` and job search on the chosen host before cutover; on Netlify the first two run
+in the server function instead of being served from the CDN.
 
 ## 4. Open items before P4
 
@@ -82,6 +87,8 @@ now run in the server function instead of being served from the CDN.
    build-time and two runtime settings of `docs/RELEASE.md` §2 on the site; the media values must
    equal the API's `AwsS3__CacheControl` and `AwsS3__MaxFileSize`.
 4. Owner confirms the host (`design/P1-hosting.md`). On Netlify: switch the site's base directory to
-   `client-v2`, and on the draft deploy confirm 403/500 statuses, robots headers and hydration
-   without React error #418.
+   `client-v2`, and on the draft deploy confirm 403/429/503 statuses, robots headers and hydration
+   without React error #418 (`docs/RELEASE.md`, owner-required steps).
+6. Backend: apply public visibility to job detail, feed, search and discovery reads. Until then
+   client v2 spends one anonymous comment read per job card to prove each job is public.
 5. Search indexing stays off (`noindex` on every route) until the owner approves it per route.

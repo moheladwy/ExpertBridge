@@ -96,7 +96,16 @@ async function harness(route: (req: Request) => Promise<Response> | Response) {
   const { AppRouterContext } =
     await import("next/dist/shared/lib/app-router-context.shared-runtime");
   const { AccessProvider } = await import("../src/features/access");
+  const { EntityScope, useEntityStore } =
+    await import("../src/features/entities");
   const { SessionOwner } = await import("../src/browser/session");
+  // The viewer cache is per tree (EntityScope, as in the root layout); the probe exposes the
+  // store the tree currently offers, so a test can check the next viewer's cache.
+  let offered: ReturnType<typeof useEntityStore> = null;
+  function Probe() {
+    offered = useEntityStore();
+    return null;
+  }
   const owner = new SessionOwner();
   let publish: ((state: unknown) => void) | undefined;
   const load = async () => ({
@@ -108,7 +117,12 @@ async function harness(route: (req: Request) => Promise<Response> | Response) {
   function Shell({ children }: { children: React.ReactNode }) {
     return (
       <AppRouterContext.Provider value={router as never}>
-        <AccessProvider load={load}>{children}</AccessProvider>
+        <AccessProvider load={load}>
+          <EntityScope>
+            <Probe />
+            {children}
+          </EntityScope>
+        </AccessProvider>
       </AppRouterContext.Provider>
     );
   }
@@ -118,6 +132,8 @@ async function harness(route: (req: Request) => Promise<Response> | Response) {
     moves,
     Shell,
     owner,
+    /** The viewer cache the tree offers now (null while access is checked). */
+    store: () => offered,
     /** Sign `uid` in as a new session generation (a fresh login or another account). */
     async signIn(uid: string) {
       for (let i = 0; !publish && i < 50; i++)
@@ -162,7 +178,6 @@ for (const next of ["b", "a"]) {
   test(`a post edit whose body arrives after ${next === "a" ? "a fresh same-UID login" : "A→B"} changes no cache, route or draft (K1)`, async () => {
     const { fireEvent, render, screen, act } = await testing();
     const { PostForm } = await import("../src/features/posts/post-form");
-    const { entityStore } = await import("../src/browser/entity-store");
     const late = lateBody();
     const h = await harness(() => late.response);
     const Host = await memberView(
@@ -188,8 +203,9 @@ for (const next of ["b", "a"]) {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     for (let i = 0; i < 50 && !h.sent.length; i++) await tick();
     assert.equal(h.sent.at(-1)?.method, "PATCH");
-    const b = await h.signIn(next);
-    const bStore = entityStore(b);
+    await h.signIn(next);
+    const bStore = h.store();
+    assert.ok(bStore, "the next viewer has a cache");
     await act(async () => {
       late.release(postJson("old post"));
       for (let i = 0; i < 20; i++) await tick();
@@ -204,7 +220,6 @@ for (const next of ["b", "a"]) {
 test("a new question whose import or body settles after A→B sends, resets and moves nothing (K1)", async () => {
   const { fireEvent, render, screen, act, cleanup } = await testing();
   const { PostForm } = await import("../src/features/posts/post-form");
-  const { entityStore } = await import("../src/browser/entity-store");
   for (const phase of ["import", "body"] as const) {
     const late = lateBody();
     const h = await harness(() => late.response);
@@ -225,8 +240,9 @@ test("a new question whose import or body settles after A→B sends, resets and 
     // "import": B arrives while the module is still loading; "body": after the POST.
     if (phase === "body")
       for (let i = 0; i < 50 && !h.sent.length; i++) await tick();
-    const b = await h.signIn("b");
-    const bStore = entityStore(b);
+    await h.signIn("b");
+    const bStore = h.store();
+    assert.ok(bStore, "the next viewer has a cache");
     const feed = bStore.getState().feeds.post;
     await act(async () => {
       late.release(postJson("A's question"));
@@ -275,7 +291,6 @@ async function editJob(
 
 test("a job edit whose body arrives after A→B resets no list and goes nowhere (K1)", async () => {
   const { fireEvent, screen, act } = await testing();
-  const { entityStore } = await import("../src/browser/entity-store");
   const late = lateBody();
   const { h } = await editJob((req) =>
     req.method === "GET" ? Response.json(job(area450)) : late.response,
@@ -286,8 +301,9 @@ test("a job edit whose body arrives after A→B resets no list and goes nowhere 
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   for (let i = 0; i < 50 && !h.sent.some((s) => s.method === "PATCH"); i++)
     await tick();
-  const b = await h.signIn("b");
-  const bStore = entityStore(b);
+  await h.signIn("b");
+  const bStore = h.store();
+  assert.ok(bStore, "the next viewer has a cache");
   bStore.put(
     "job",
     (await import("../src/contracts/job")).projectJobPosting(job("B's own")),

@@ -224,6 +224,10 @@ export async function continuityFlow(browser, site, origin, id) {
         return send(job(0));
       }
       if (c.path === `/api/jobPostings/${id}/comments`) return send([]);
+      // Every listed post and job is public: its anonymous comment read (the visibility proof
+      // that restored and job rows wait for, #413 K5) answers like the API's.
+      if (/^\/api\/(posts|jobPostings)\/[^/]+\/comments$/.test(c.path))
+        return send([]);
       return send({}, 404);
     },
     "w10-user",

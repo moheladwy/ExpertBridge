@@ -15,11 +15,13 @@ import {
   type PersonResult,
 } from "@/contracts/profile";
 import { pageStore, recentOwner, saveRecent } from "@/browser/recent-searches";
+import { visibilityMark, vouch } from "@/browser/visibility";
 import { useAccess } from "../access";
 import { present, useEntityStore, useStoreState } from "../entities";
 import { PostCard } from "../posts/post-card";
 import { useCardActions } from "../posts/mutations";
 import { JobCard } from "../jobs/jobs-feed";
+import { useProven, ProofNotice } from "../visibility";
 import { Avatar } from "../profiles/avatar";
 
 export type Kind = "p" | "u" | "jobs";
@@ -69,6 +71,7 @@ export function Search({ kind }: { kind: Kind }) {
     let live = true;
     const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
     const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+    const since = visibilityMark();
     import("@/browser/profiles")
       .then(async (p): Promise<Results> => {
         if (kind === "p") {
@@ -89,6 +92,8 @@ export function Search({ kind }: { kind: Kind }) {
         return { kind, ids: ids(rows) };
       })
       .then((data) => {
+        // Post search applies public visibility; job search does not (#413 K5).
+        if (data.kind === "p") vouch("post", data.ids, since);
         if (live) setResult({ key, data });
       })
       .catch(() => {
@@ -101,8 +106,19 @@ export function Search({ kind }: { kind: Kind }) {
   const current = result && result.key === key ? result : null;
   const failed = !!current && "error" in current;
   const data = current && "data" in current ? current.data : null;
-  const posts = data?.kind === "p" ? present(state, "post", data.ids) : [];
-  const jobs = data?.kind === "jobs" ? present(state, "job", data.ids) : [];
+  // Only posts and jobs proven public after this mount are shown (#413 K5).
+  const proven = useProven(
+    kind === "p" ? "post" : "job",
+    data && data.kind !== "u" ? data.ids : [],
+  );
+  const posts =
+    data?.kind === "p"
+      ? present(state, "post", data.ids).filter((r) => proven.has(r.id))
+      : [];
+  const jobs =
+    data?.kind === "jobs"
+      ? present(state, "job", data.ids).filter((r) => proven.has(r.id))
+      : [];
   const people = data?.kind === "u" ? data.rows : [];
   const go = (f: JobFilters) => {
     const q = searchQuery(f.query);
@@ -192,7 +208,7 @@ export function Search({ kind }: { kind: Kind }) {
             <p className="alert">
               Type at least {searchMin} characters to search.
             </p>
-          ) : !current ? (
+          ) : !current || proven.pending ? (
             <p className="muted">Searching…</p>
           ) : failed ? (
             <p className="alert">Search is unavailable. Try again.</p>
@@ -279,6 +295,7 @@ export function Search({ kind }: { kind: Kind }) {
             remove={cards.remove(job)}
           />
         ))}
+        <ProofNotice proven={proven} one="result" many="results" />
       </div>
       <aside className="stack airy">
         {kind === "jobs" ? (

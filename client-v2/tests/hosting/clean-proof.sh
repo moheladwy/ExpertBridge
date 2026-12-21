@@ -28,6 +28,7 @@ git -C "$repo" archive HEAD client | tar -xf - -C "$work"
   diff -qr client/dist restored/dist
 )
 docker build --iidfile "$work/next.iid" -t eb413-local:proof \
+  --build-arg EB_FIXTURE_BUILD=1 \
   --build-arg NEXT_PUBLIC_API_URL=http://127.0.0.1:3472 \
   --build-arg NEXT_PUBLIC_FIREBASE_API_KEY=demo-test-only \
   --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-expertbridge \
