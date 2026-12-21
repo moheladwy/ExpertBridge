@@ -13,21 +13,79 @@ export type Notice = {
   createdAt: string | null;
   href: string | null;
 };
-// The API's comment links, rooted (/posts/:id/#comment-:id) or relative (comment votes emit
-// posts/:id/#comment-:id). Job threads use /jobPostings/:id, which no client route serves.
-const commentLink = /^\/?(posts|jobPostings)\/([^/#?]+)\/?#comment-([^/#?]+)$/;
-// Raw action URLs never leave this boundary: only validated internal routes (with anchors) do.
+// Thread parents a comment fragment may point into, with the client route each one opens.
+// The API emits /posts/:id and /jobPostings/:id (no client route serves the latter); /job and
+// /jobs are the client's own job aliases. Only the API's two spellings may be relative
+// (comment votes emit posts/:id/#comment-:id, NotificationFacade.cs:128-129).
+const threadParents: Record<string, { route: string; relative: boolean }> = {
+  posts: { route: "/posts/", relative: true },
+  jobPostings: { route: "/job/", relative: true },
+  job: { route: "/job/", relative: false },
+  jobs: { route: "/jobs/", relative: false },
+  feed: { route: "/feed/", relative: false },
+};
+// Ledger routes whose second segment is an entity (GUID) rather than a literal like "create".
+const entityRoutes = new Set([
+  "posts",
+  "feed",
+  "job",
+  "jobs",
+  "my-jobs",
+  "job-postings",
+  "profile",
+]);
+const literalSegments = new Set(["create"]);
+
+/** A comment target: `#comment-` followed by a GUID, nothing else. */
+function commentTarget(fragment: string) {
+  const id = fragment.slice("comment-".length);
+  return fragment.startsWith("comment-") && entityId(id) ? id : null;
+}
+
+/**
+ * Raw action URLs never leave this boundary: only validated internal routes (with anchors) do.
+ * Every ID is validated before any fallback. A fragment that claims a comment must name a valid
+ * comment on a known thread parent with a valid ID, in one of the known forms (optional
+ * trailing slash, no query); otherwise the whole link is rejected rather than routed loosely.
+ */
 export function noticeHref(value: unknown) {
-  if (typeof value !== "string") return null;
-  const comment = commentLink.exec(value);
-  if (comment) {
-    const [, kind, parent, id] = comment;
-    if (!entityId(parent) || !entityId(id)) return null;
-    return `${kind === "posts" ? "/posts/" : "/job/"}${parent}#comment-${id}`;
+  if (typeof value !== "string" || value.length > 600) return null;
+  const hashAt = value.indexOf("#");
+  const fragment = hashAt < 0 ? null : value.slice(hashAt + 1);
+  const beforeHash = hashAt < 0 ? value : value.slice(0, hashAt);
+  if (fragment !== null && /^comment/i.test(fragment)) {
+    if (beforeHash.includes("?")) return null;
+    const rooted = beforeHash.startsWith("/");
+    const segments = (rooted ? beforeHash.slice(1) : beforeHash)
+      .replace(/\/$/, "")
+      .split("/");
+    const parent = Object.hasOwn(threadParents, segments[0])
+      ? threadParents[segments[0]]
+      : null;
+    const comment = commentTarget(fragment);
+    if (
+      !parent ||
+      (!rooted && !parent.relative) ||
+      segments.length !== 2 ||
+      !entityId(segments[1]) ||
+      !comment
+    )
+      return null;
+    return `${parent.route}${segments[1]}#comment-${comment}`;
   }
   // Every other target must already be rooted; relative paths would resolve against /notifications.
   if (!value.startsWith("/")) return null;
-  return safeReturn(value, "") || null;
+  const href = safeReturn(value, "");
+  if (!href) return null;
+  const [, first, second] = href.split(/[?#]/)[0].split("/");
+  if (
+    entityRoutes.has(first) &&
+    second !== undefined &&
+    !literalSegments.has(second) &&
+    !entityId(second)
+  )
+    return null;
+  return href;
 }
 
 /**
@@ -100,6 +158,11 @@ export function openInbox(
   const { signal } = controller;
   // AbortSignal may change across an await even where TS retains its earlier narrowing.
   const isStopped = () => signal.aborted;
+  // Set by any authorization failure (read, mark one, mark all). While set, nothing private is
+  // shown or accepted: rows and the badge stay empty, pushes are dropped and the hub stays
+  // down. Only a REST read started after the denial that succeeds proves authorization again.
+  let denied = false;
+  const blocked = () => isStopped() || denied;
   let revision = 0,
     syncing = 0;
   let rows = new Map<string, Notice>();
@@ -115,9 +178,11 @@ export function openInbox(
   };
   function publish(next: Partial<Omit<InboxView, "rows" | "unread">> = {}) {
     if (isStopped()) return;
-    const list = [...rows.values()]
-      .map((n) => (confirmed.has(n.id) ? { ...n, isRead: true } : n))
-      .sort(order);
+    const list = denied
+      ? []
+      : [...rows.values()]
+          .map((n) => (confirmed.has(n.id) ? { ...n, isRead: true } : n))
+          .sort(order);
     view = {
       ...view,
       ...next,
@@ -156,7 +221,7 @@ export function openInbox(
     return value;
   }
   function receive(value: unknown) {
-    if (isStopped()) return;
+    if (blocked()) return;
     const n = notice(value);
     if (!n) return;
     if (syncing) gap.set(n.id, n);
@@ -164,13 +229,21 @@ export function openInbox(
     rows.set(n.id, n);
     publish();
   }
+  /** Authorization was refused: purge, stop live delivery and discard every read in flight. */
   function deny() {
+    if (isStopped()) return;
+    denied = true;
+    revision++;
     rows.clear();
     gap.clear();
     confirmed.clear();
     publish({ history: "denied", live: "offline" });
-    close();
+    void hub?.stop().catch(() => {});
   }
+  // 401 and 403, and the API's unprovisioned-session 419, all mean authorization is not proven.
+  const refused = (error: unknown) =>
+    error instanceof ApiFailure &&
+    (error.kind === "reauth" || error.kind === "denied");
   /** Authoritative REST read; also the catch-up after joining or rejoining the group. */
   async function sync() {
     if (isStopped()) return;
@@ -188,12 +261,9 @@ export function openInbox(
         },
       );
       if (isStopped()) return;
-      if (reply.status === 401 || reply.status === 403) {
-        deny();
-        return;
-      }
       if (!reply.ok) throw new ApiFailure(failure(reply.status));
       const all: unknown = await reply.json();
+      // A read started before a denial (or before a newer read) proves nothing.
       if (isStopped() || attempt !== revision) return;
       if (!Array.isArray(all)) throw Error("Invalid inbox");
       const next = new Map<string, Notice>();
@@ -205,9 +275,14 @@ export function openInbox(
       for (const id of confirmed)
         if (next.get(id)?.isRead) confirmed.delete(id);
       rows = next;
+      const recovered = denied;
+      denied = false;
       publish({ history: "ready" });
-    } catch {
-      if (attempt === revision && !isStopped() && view.history !== "ready")
+      // Authorization is proven again: live delivery resumes.
+      if (recovered) void join();
+    } catch (error) {
+      if (refused(error)) deny();
+      else if (attempt === revision && !blocked() && view.history !== "ready")
         publish({ history: "failed" });
     } finally {
       syncing--;
@@ -216,38 +291,43 @@ export function openInbox(
   }
   let hub: NoticeHub | null = null;
   async function join() {
-    if (isStopped()) return;
+    if (blocked()) return;
     publish({ live: "connecting" });
+    const current = hub;
     try {
-      const current = hub;
       if (!current) return;
       await current.start();
       if (!(await current.joined())) throw Error("Unconfirmed group");
-      if (isStopped()) return;
+      if (blocked()) {
+        // Denied while connecting: this connection must not keep delivering.
+        if (!isStopped()) void current.stop().catch(() => {});
+        return;
+      }
       publish({ live: "live" });
       // Anything sent between the first read and joining the group is recovered by ID.
       await sync();
     } catch {
-      if (!isStopped()) publish({ live: "offline" });
+      if (!blocked()) publish({ live: "offline" });
     }
   }
   hub = connect({
     token,
     receive,
     reconnecting() {
-      if (!isStopped()) publish({ live: "connecting" });
+      if (!blocked()) publish({ live: "connecting" });
     },
     reconnected() {
-      if (isStopped()) return;
+      if (blocked()) return;
       void hub
         ?.joined()
         .then((ok) => {
           if (!ok) throw Error("Unconfirmed group");
+          if (blocked()) return;
           publish({ live: "live" });
           return sync();
         })
         .catch(() => {
-          if (!isStopped()) publish({ live: "offline" });
+          if (!blocked()) publish({ live: "offline" });
         });
     },
     closed() {
@@ -270,16 +350,24 @@ export function openInbox(
   void join();
   async function read(ids: string[] | "all") {
     if (isStopped()) throw new ApiFailure("reauth");
-    if (ids === "all") {
-      const before = [...rows.keys()];
-      await markAllRead(session, api, send);
-      for (const id of before) confirmed.add(id);
-    } else
-      for (const id of ids) {
-        await markRead(session, api, id, send);
-        confirmed.add(id);
-      }
-    if (!isStopped()) publish();
+    if (denied) throw new ApiFailure("denied");
+    try {
+      if (ids === "all") {
+        const before = [...rows.keys()];
+        await markAllRead(session, api, send);
+        // A denial while this was in flight already purged everything; keep it purged.
+        if (!blocked()) for (const id of before) confirmed.add(id);
+      } else
+        for (const id of ids) {
+          await markRead(session, api, id, send);
+          if (!blocked()) confirmed.add(id);
+        }
+    } catch (error) {
+      // Refusing a write to the inbox is the same loss of authorization as refusing the read.
+      if (refused(error)) deny();
+      throw error;
+    }
+    if (!blocked()) publish();
   }
   return {
     subscribe(listener: () => void) {
@@ -289,10 +377,11 @@ export function openInbox(
       };
     },
     getSnapshot: () => view,
+    /** Re-read over REST; after a denial, only this read's success proves authorization again. */
     retry: () => sync(),
     /** Rejoin the push channel after it closed; history is re-read once joined. */
     reconnect: async () => {
-      if (isStopped() || view.live !== "offline") return;
+      if (blocked() || view.live !== "offline") return;
       await hub?.stop().catch(() => {});
       await join();
     },

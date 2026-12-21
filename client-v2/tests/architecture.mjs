@@ -398,6 +398,10 @@ try {
     await flows.continuityFlow(browser, site, origin, id);
     await flows.discussionFlow(browser, site, origin, id);
   }
+  if (process.env.W1_FIXTURES === "1")
+    await (
+      await import("./fragments-browser.mjs")
+    ).fragmentsFlow(browser, site, origin, id);
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];

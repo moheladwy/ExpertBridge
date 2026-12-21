@@ -48,17 +48,22 @@ export function ProfileHistory({ profile }: { profile: PublicProfile }) {
   const [slot, setSlot] = useState<Slot | null>(null);
   const [loading, setLoading] = useState(false);
   const key = JSON.stringify([session?.key ?? "guest", profile.id, tab]);
-  // The key of the request in flight: one read at a time per key, late replies are dropped.
   const owner = useRef(key);
-  const inflight = useRef<string | null>(null);
+  // The one request that may still change this view, identified by the request itself as well
+  // as its key. Leaving a tab abandons its request, so returning to the same tab starts a new
+  // one: an older reply for that key (success, failure or finally) is then ignored.
+  const inflight = useRef<{ key: string } | null>(null);
   useLayoutEffect(() => {
     owner.current = key;
   }, [key]);
   const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
   const load = useCallback(
     async (page: number) => {
-      if (tab === "skills" || inflight.current === key) return;
-      inflight.current = key;
+      if (tab === "skills" || inflight.current?.key === key) return;
+      const request = { key };
+      inflight.current = request;
+      const current = () =>
+        inflight.current === request && owner.current === key;
       setLoading(true);
       try {
         const p = await import("@/browser/profiles");
@@ -72,7 +77,7 @@ export function ProfileHistory({ profile }: { profile: PublicProfile }) {
                 kind: "answers",
                 ...(await p.profileAnswers(session, api, profile.id, page)),
               } as const);
-        if (owner.current !== key) return;
+        if (!current()) return;
         setSlot((now) => {
           const prev = now && now.key === key ? now.rows.rows : [];
           const rows = mergePage(prev as never[], page, result.rows as never[]);
@@ -85,7 +90,7 @@ export function ProfileHistory({ profile }: { profile: PublicProfile }) {
           };
         });
       } catch {
-        if (owner.current !== key) return;
+        if (!current()) return;
         setSlot((now) =>
           now && now.key === key
             ? { ...now, failed: page }
@@ -98,7 +103,7 @@ export function ProfileHistory({ profile }: { profile: PublicProfile }) {
               },
         );
       } finally {
-        if (inflight.current === key) {
+        if (inflight.current === request) {
           inflight.current = null;
           if (owner.current === key) setLoading(false);
         }

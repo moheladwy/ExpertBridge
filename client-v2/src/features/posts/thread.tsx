@@ -181,11 +181,19 @@ export function Thread({
   const fragment = anchor.exec(useSyncExternalStore(onHash, hash, noHash));
   const target = fragment ? fragment[1] : null;
   // A fragment target inside collapsed replies is revealed until its thread is toggled again.
+  // Each visit to a fragment starts afresh: leaving it (another fragment, or none) forgets
+  // that it was collapsed and focused, so returning to it reveals and focuses it again.
   const [kept, setKept] = useState<string | null>(null);
+  const [visit, setVisit] = useState(target);
+  if (visit !== target) {
+    setVisit(target);
+    setKept(null);
+  }
   const reveal =
     target && rows && kept !== target ? rootOf(rows, target) : null;
   const focused = useRef<string | null>(null);
   useEffect(() => {
+    if (focused.current !== target) focused.current = null;
     if (!target || focused.current === target) return;
     const node = document.getElementById("comment-" + target);
     if (!node) return;
