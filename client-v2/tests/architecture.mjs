@@ -448,6 +448,10 @@ try {
     ).continuityFlow(browser, site, origin, id);
   if (process.env.W1_FIXTURES === "1")
     await (
+      await import("./return-here-browser.mjs")
+    ).returnHereFlow(browser, site, origin, id);
+  if (process.env.W1_FIXTURES === "1")
+    await (
       await import("./media-browser.mjs")
     ).mediaFlow(browser, site, origin, overrides);
   if (process.env.W1_FIXTURES === "1") {

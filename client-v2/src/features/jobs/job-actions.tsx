@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { validateApply, type JobPosting } from "@/contracts/job";
 import { amountHint, moneyBounds, readMoney } from "@/contracts/money";
-import { withReturn } from "@/contracts/return-to";
+import { SignInHere } from "../return-here";
 import type { EntityStore } from "@/browser/entity-store";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
@@ -27,9 +27,9 @@ export function JobActions({ id, self }: { id: string; self: string }) {
   if (!member)
     return (
       <div className="actions">
-        <Link className="btn" href={withReturn("/login", self)}>
+        <SignInHere className="btn" self={self}>
           Sign in to apply
-        </Link>
+        </SignInHere>
       </div>
     );
   // A failed read is always retryable, even while a copy this viewer loaded earlier is shown.
@@ -275,14 +275,14 @@ export function JobVotes({
             {net} net votes
           </span>
         ) : (
-          <Link
+          <SignInHere
             className="tool"
-            href={withReturn("/login", self)}
+            self={self}
             aria-label={`Sign in to vote, ${net} net votes`}
           >
             <Icon name="arrow-up" />
             {net} net votes
-          </Link>
+          </SignInHere>
         )}
       </div>
       <p role="alert" className={notice ? "alert" : undefined}>
