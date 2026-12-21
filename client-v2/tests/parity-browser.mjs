@@ -10,6 +10,7 @@ export async function parityFlow(browser, site, origin, id) {
   const reply = id.slice(0, -1) + "8";
   const other = id.slice(0, -2) + "99";
   const calls = [];
+  const panels = { topStatus: 500 };
   const thread = [
     {
       id: root,
@@ -93,8 +94,11 @@ export async function parityFlow(browser, site, origin, id) {
           {
             jobPostingId: other,
             title: "Refinish a pine desk",
+            authorName: "Nour Hassan",
+            createdAt: new Date(Date.now() - 2 * 86400_000).toISOString(),
             area: "Zamalek",
             budget: 120,
+            relevanceScore: 0.25,
           },
         ]);
       if (url.pathname === "/api/jobpostings/suggested")
@@ -115,10 +119,27 @@ export async function parityFlow(browser, site, origin, id) {
             lastName: "Nabil",
             email: "omar@private.example",
             jobTitle: "Carpenter",
+            reputation: 3,
+          },
+          { id: id.slice(0, -2) + "98", firstName: "Hidden", reputation: -2 },
+          {
+            id: id.slice(0, -2) + "97",
+            firstName: "Laila",
+            lastName: "Kamal",
+            reputation: 12,
           },
         ]);
       if (url.pathname === "/api/profiles/top-reputation")
-        return reply_({}, 500);
+        return panels.topStatus === 200
+          ? reply_([
+              {
+                id: id.slice(0, -2) + "96",
+                firstName: "Hoda",
+                lastName: "Samir",
+                reputation: 1200,
+              },
+            ])
+          : reply_({}, panels.topStatus);
       if (url.pathname === "/api/posts/feed")
         return reply_({ posts: [], pageInfo: { hasNextPage: false } });
       if (url.pathname === "/api/jobpostings/feed")
@@ -381,10 +402,23 @@ export async function parityFlow(browser, site, origin, id) {
       .waitFor();
     await page.getByRole("link", { name: "Omar Nabil" }).waitFor();
     assert.doesNotMatch(await page.content(), /omar@private\.example/);
+    // J26: experts are ordered by nonnegative reputation, with the score shown.
+    const experts = page.getByRole("region", { name: "Suggested experts" });
+    assert.deepEqual(await experts.getByRole("link").allInnerTexts(), [
+      "Laila Kamal",
+      "Omar Nabil",
+    ]);
+    await experts.getByText("Carpenter · 3 reputation").waitFor();
+    // J26: a failed panel says so and recovers on demand instead of vanishing.
+    const top = page.getByRole("region", { name: "Top experts" });
+    await top.getByText("This list could not load.").waitFor();
+    panels.topStatus = 200;
+    await top.getByRole("button", { name: "Try again" }).click();
+    await top.getByRole("link", { name: "Hoda Samir" }).waitFor();
+    await top.getByText("1,200 reputation").waitFor();
     assert.equal(
-      await page.getByRole("heading", { name: "Top experts" }).count(),
+      await top.getByRole("button", { name: "Try again" }).count(),
       0,
-      "Failing panels stay hidden",
     );
 
     // Job votes and similar jobs.
@@ -399,12 +433,21 @@ export async function parityFlow(browser, site, origin, id) {
         .getAttribute("aria-pressed"),
       "true",
     );
+    const similar = page.getByRole("region", { name: "Similar jobs" });
+    await similar.getByRole("link", { name: "Refinish a pine desk" }).waitFor();
+    // Author, area, budget, relevance and date context survive (legacy SimilarJobs).
+    assert.match(
+      await similar.locator("small").first().innerText(),
+      /^by Nour Hassan · Zamalek · \$120 · 75% match · 2d ago/,
+    );
+    // An empty list is stated, not hidden.
+    await page.goto(site + "/jobs");
     await page
-      .getByRole("link", { name: "Refinish a pine desk" })
-      .first()
+      .getByRole("region", { name: "Suggested questions" })
+      .getByText("No suggested questions yet.")
       .waitFor();
     console.log(
-      "PASS owner post delete, job votes, similar/suggested jobs and experts; failing panels hidden",
+      "PASS owner post delete, job votes, similar/suggested jobs and experts with context; empty and failed panels retry",
     );
     assert.deepEqual(errors, []);
   } finally {

@@ -11,7 +11,14 @@ export type RelatedItem = {
   id: string;
   href: string;
   title: string;
+  /** Author for posts and jobs; job title for experts. */
+  by: string;
+  createdAt: string | null;
+  /** Similarity as a whole percentage, from the API's cosine distance. */
+  match: number | null;
+  /** Area and budget for jobs; empty otherwise. */
   meta: string;
+  reputation: number | null;
 };
 
 const usd = new Intl.NumberFormat("en-US", {
@@ -21,6 +28,14 @@ const usd = new Intl.NumberFormat("en-US", {
 });
 const str = (v: unknown, max = 160) =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
+const date = (v: unknown) =>
+  typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : null;
+/** RelevanceScore is a cosine distance (0 = identical); legacy showed (1 - d) as "% match". */
+function match(v: unknown) {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 2)
+    return null;
+  return Math.max(0, Math.min(100, Math.round((1 - v) * 100)));
+}
 
 export function relatedPath(kind: RelatedKind, id?: string) {
   const limit = "?limit=5";
@@ -52,6 +67,7 @@ export function projectRelated(
   exclude?: string,
 ): RelatedItem[] {
   if (!Array.isArray(value)) throw Error("Invalid list");
+  const similar = kind === "similar-posts" || kind === "similar-jobs";
   const out: RelatedItem[] = [];
   for (const v of value) {
     if (!v || typeof v !== "object") continue;
@@ -63,7 +79,11 @@ export function projectRelated(
         id,
         href: "/posts/" + id,
         title: str(r.title, 200),
-        meta: str(r.authorName, 80),
+        by: str(r.authorName, 80),
+        createdAt: date(r.createdAt),
+        match: similar ? match(r.relevanceScore) : null,
+        meta: "",
+        reputation: null,
       });
     } else if (kind === "similar-jobs" || kind === "suggested-jobs") {
       const id = str(r.jobPostingId);
@@ -76,25 +96,38 @@ export function projectRelated(
         id,
         href: "/job/" + id,
         title: str(r.title, 200),
+        by: str(r.authorName, 80),
+        createdAt: date(r.createdAt),
+        match: similar ? match(r.relevanceScore) : null,
         meta: [str(r.area, 80), budget].filter(Boolean).join(" · "),
+        reputation: null,
       });
     } else {
       const id = str(r.id);
       if (!entityId(id) || id === exclude) continue;
-      const name =
-        [str(r.firstName, 80), str(r.lastName, 80)].filter(Boolean).join(" ") ||
-        "Community member";
-      const rep =
-        typeof r.reputation === "number" && Number.isSafeInteger(r.reputation)
-          ? `${r.reputation} reputation`
-          : "";
+      // Legacy treated a missing score as zero and hid negative reputation.
+      const reputation =
+        typeof r.reputation === "number" && Number.isFinite(r.reputation)
+          ? Math.trunc(r.reputation)
+          : 0;
+      if (reputation < 0) continue;
       out.push({
         id,
         href: "/profile/" + id,
-        title: name,
-        meta: [str(r.jobTitle, 80), rep].filter(Boolean).join(" · "),
+        title:
+          [str(r.firstName, 80), str(r.lastName, 80)]
+            .filter(Boolean)
+            .join(" ") || "Community member",
+        by: str(r.jobTitle, 80),
+        createdAt: null,
+        match: null,
+        meta: "",
+        reputation,
       });
     }
   }
+  if (kind === "suggested-experts" || kind === "top-experts")
+    // Highest reputation first; ties keep the API's order.
+    out.sort((a, b) => (b.reputation ?? 0) - (a.reputation ?? 0));
   return out.slice(0, 5);
 }

@@ -21,6 +21,23 @@ export function ago(iso: string | null, now = Date.now()) {
   });
 }
 
+/** Exact, accessible time behind a relative label. Relative text can differ after hydration. */
+export function When({ iso, now }: { iso: string; now?: number }) {
+  const exact = new Date(iso).toLocaleString("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <time dateTime={iso} title={exact} suppressHydrationWarning>
+      {ago(iso, now)}
+      <span className="eb-visually-hidden" suppressHydrationWarning>
+        {" "}
+        ({exact})
+      </span>
+    </time>
+  );
+}
+
 export function Byline({ post, now }: { post: FeedPost; now?: number }) {
   const meta = [post.author.jobTitle, ago(post.createdAt, now)]
     .filter(Boolean)

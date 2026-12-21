@@ -2,13 +2,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { trustedOrigin } from "@/contracts/origin";
-import {
-  projectRelated,
-  relatedPath,
-  type RelatedItem,
-  type RelatedKind,
-} from "@/contracts/related";
+import type { RelatedItem, RelatedKind } from "@/contracts/related";
 import { useAccess } from "./access";
+import { When } from "./posts/post-card";
 
 const titles = new Map(
   Object.entries({
@@ -20,60 +16,120 @@ const titles = new Map(
     "top-experts": "Top experts",
   } satisfies Record<RelatedKind, string>),
 );
+const empties = new Map(
+  Object.entries({
+    "similar-posts": "No similar questions yet.",
+    "similar-jobs": "No similar jobs yet.",
+    "suggested-posts": "No suggested questions yet.",
+    "suggested-jobs": "No suggested jobs yet.",
+    "suggested-experts": "No suggested experts yet.",
+    "top-experts": "No experts to show yet.",
+  } satisfies Record<RelatedKind, string>),
+);
 
-/** Optional discovery panel; personalised for members, anonymous for guests, hidden when empty or failing. */
+type State =
+  | { kind: "loading" }
+  | { kind: "ready"; items: RelatedItem[] }
+  | { kind: "failed" };
+
+function Item({ item }: { item: RelatedItem }) {
+  const facts = [
+    item.by && (item.reputation === null ? "by " + item.by : item.by),
+    item.meta,
+    item.reputation !== null &&
+      `${item.reputation.toLocaleString("en")} reputation`,
+    item.match !== null && `${item.match}% match`,
+  ].filter(Boolean);
+  return (
+    <div className="stack snug divide">
+      <Link className="topic" href={item.href} dir="auto">
+        {item.title}
+      </Link>
+      {(facts.length > 0 || item.createdAt) && (
+        <small dir="auto">
+          <bdi>{facts.join(" · ")}</bdi>
+          {item.createdAt && (
+            <>
+              {facts.length > 0 && " · "}
+              <When iso={item.createdAt} />
+            </>
+          )}
+        </small>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Optional discovery panel: personalised for members, anonymous for guests. It loads after the
+ * main document and shows its own loading, empty and retryable failure states.
+ */
 export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
   const access = useAccess();
   const session = access.kind === "ready" ? access.session : null;
   const ready = access.kind !== "checking";
-  const [items, setItems] = useState<RelatedItem[] | null>(null);
+  // Results belong to one viewer generation; a new session starts from loading.
+  const viewer = session?.key ?? (ready ? "guest" : "");
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ key: string; state: State } | null>(
+    null,
+  );
+  const key = `${viewer}|${kind}|${id ?? ""}|${attempt}`;
   useEffect(() => {
-    const path = relatedPath(kind, id);
-    if (!ready || !path) return;
+    if (!ready) return;
     let live = true;
-    import("@/browser/api")
-      .then(async ({ apiRequest, json }) =>
-        projectRelated(
+    import("@/browser/related")
+      .then(({ loadRelated }) =>
+        loadRelated(
+          session,
+          trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
           kind,
-          await json(
-            await apiRequest(
-              session,
-              trustedOrigin(process.env.NEXT_PUBLIC_API_URL),
-              "GET",
-              path,
-              {},
-            ),
-          ),
           id,
         ),
       )
-      .then((rows) => {
-        if (live) setItems(rows);
+      .then((items) => {
+        if (live) setResult({ key, state: { kind: "ready", items } });
       })
       .catch(() => {
-        if (live) setItems([]);
+        if (live) setResult({ key, state: { kind: "failed" } });
       });
     return () => {
       live = false;
     };
-  }, [kind, id, ready, session]);
-  if (!items?.length) return null;
+  }, [key, kind, id, ready, session]);
+  const state: State = result?.key === key ? result.state : { kind: "loading" };
   const title = titles.get(kind);
   return (
-    <section className="stack card" aria-label={title}>
+    <section
+      className="stack card"
+      aria-label={title}
+      aria-busy={state.kind === "loading" || undefined}
+    >
       <h2 className="eb-h3">{title}</h2>
-      {items.map((item) => (
-        <div className="stack snug divide" key={item.id}>
-          <Link className="topic" href={item.href} dir="auto">
-            {item.title}
-          </Link>
-          {item.meta && (
-            <small dir="auto">
-              <bdi>{item.meta}</bdi>
-            </small>
-          )}
+      {state.kind === "loading" ? (
+        <p role="status" className="small muted">
+          Loading…
+        </p>
+      ) : state.kind === "failed" ? (
+        <div className="stack snug">
+          <p role="status" className="small muted">
+            This list could not load.
+          </p>
+          <button
+            type="button"
+            className="btn outline"
+            onClick={() => {
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
         </div>
-      ))}
+      ) : state.items.length === 0 ? (
+        <p className="small muted">{empties.get(kind)}</p>
+      ) : (
+        state.items.map((item) => <Item key={item.id} item={item} />)
+      )}
     </section>
   );
 }
