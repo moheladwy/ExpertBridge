@@ -53,13 +53,13 @@ function Inbox({ member }: { member: Member }) {
                   ? `${unread} unread`
                   : "You’re all caught up."}
         </p>
-        {view.history === "failed" && (
+        {(view.history === "failed" || view.history === "denied") && (
           <button
             type="button"
             className="btn"
             onClick={() => void inbox?.retry()}
           >
-            Try again
+            {view.history === "denied" ? "Check again" : "Try again"}
           </button>
         )}
         {view.history === "ready" && view.live === "connecting" && (
