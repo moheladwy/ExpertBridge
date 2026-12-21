@@ -9,18 +9,21 @@ import { handedOff } from "./handoff";
 
 /** Anonymous, visibility-checked read of one job posting and its public questions. */
 export async function readJobListing(id: string) {
-  const job = await readResource({ kind: "job", id }, (data) => {
-    const j = projectJobPosting(data);
-    if (j.id !== id) throw Error("Unexpected job");
-    return j;
-  });
+  // Both reads start together (one upstream round trip, not two); the decision is unchanged.
+  const [job, comments] = await Promise.all([
+    readResource({ kind: "job", id }, (data) => {
+      const j = projectJobPosting(data);
+      if (j.id !== id) throw Error("Unexpected job");
+      return j;
+    }),
+    readResource({ kind: "job-comments", id }, (data) =>
+      projectComments(id, data, "jobPostingId"),
+    ),
+  ]);
   if (job.kind !== "ok") return job;
-  // The job read is broader than public visibility (backend issue, #413 J31); the question read
+  // The job read is broader than public visibility (backend issue #471); the question read
   // applies it. Only an affirmative answer exposes the job: denied, throttled, malformed or
   // unreachable checks withhold it.
-  const comments = await readResource({ kind: "job-comments", id }, (data) =>
-    projectComments(id, data, "jobPostingId"),
-  );
   if (comments.kind !== "ok") return comments;
   return { kind: "ok", job: job.value, comments } as const;
 }

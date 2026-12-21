@@ -111,9 +111,15 @@ if (mode === "vite") {
     assert.doesNotMatch(html, /private@example|no-forward|synthetic/);
     assert.equal(page.headers["x-robots-tag"], "noindex, nofollow");
     assert.match(page.headers["cache-control"], /no-store/);
-    // The community side column reads the anonymous showcase feeds once (revalidated every 5 minutes).
+    // The community side column streams the anonymous showcase after the document: at most one
+    // read of each feed per render, never cached across renders (revocation, #413 K5), plus the
+    // per-job visibility proofs for the showcased jobs.
     const showcase = ["/api/posts/feed", "/api/jobpostings/feed"];
-    const own = () => requests.filter((r) => !showcase.includes(r.url));
+    const proof = (u) =>
+      /^\/api\/jobPostings\/[0-9a-f-]{36}\/comments$/.test(u) &&
+      u !== "/api" + route.replace("/job/", "/jobPostings/") + "/comments";
+    const own = () =>
+      requests.filter((r) => !showcase.includes(r.url) && !proof(r.url));
     assert.deepEqual(
       own().map((r) => r.url),
       ["/api" + route, "/api" + route + "/comments"],
@@ -127,8 +133,8 @@ if (mode === "vite") {
     }
     assert.equal(own().length, 12);
     assert.ok(
-      showcase.every((u) => requests.filter((r) => r.url === u).length <= 1),
-      "Showcase feeds are cached",
+      showcase.every((u) => requests.filter((r) => r.url === u).length <= 6),
+      "At most one showcase read of each feed per render (6 renders)",
     );
     assert.ok(requests.every((r) => !r.credentials));
     console.log(

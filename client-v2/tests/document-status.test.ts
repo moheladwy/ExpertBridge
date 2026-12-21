@@ -99,7 +99,12 @@ test("ok, missing and denied reads continue to the render with the read handed o
     assert.equal(res.headers.get("x-middleware-next"), "1");
     const token = res.headers.get("x-middleware-request-" + handoffHeader);
     assert.ok(token, "the render receives the proxy's read");
-    assert.deepEqual(reads, ["/api/posts/" + id]);
+    // The post and its visibility check start together (one round trip on success), so a
+    // failed post read is accompanied by one anonymous comment read; neither is repeated.
+    assert.deepEqual(reads.sort(), [
+      "/api/posts/" + id,
+      "/api/posts/" + id + "/comments",
+    ]);
   }
   // A client cannot supply its own hand-off: the header is replaced or removed.
   answer = () => ({ status: 404 });

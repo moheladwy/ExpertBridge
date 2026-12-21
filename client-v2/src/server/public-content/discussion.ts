@@ -7,15 +7,16 @@ import { readResource } from "./upstream";
 import { handedOff } from "./handoff";
 
 export async function readDiscussion(id: string) {
-  const post = await readResource({ kind: "post", id }, (data) =>
-    projectPost(id, data),
-  );
+  // Both reads start together (one upstream round trip, not two); the decision is unchanged.
+  const [post, comments] = await Promise.all([
+    readResource({ kind: "post", id }, (data) => projectPost(id, data)),
+    readResource({ kind: "post-comments", id }, (data) =>
+      projectComments(id, data),
+    ),
+  ]);
   if (post.kind !== "ok") return post;
   // The comment read re-checks hidden/banned/deleted visibility. Only an affirmative answer
   // exposes the post: denied, throttled, malformed or unreachable checks withhold it.
-  const comments = await readResource({ kind: "post-comments", id }, (data) =>
-    projectComments(id, data),
-  );
   if (comments.kind !== "ok") return comments;
   return { kind: "ok", post: post.value, comments } as const;
 }

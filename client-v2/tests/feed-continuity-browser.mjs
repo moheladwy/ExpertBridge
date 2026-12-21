@@ -514,6 +514,8 @@ export async function searchFlow(browser, site, origin, id) {
       if (c.path === `/api/jobpostings/${id}` && c.m === "GET")
         return send(job(0));
       if (c.path === `/api/jobPostings/${id}/comments`) return send([]);
+      // Job search is broader than public visibility, so each card is proven (#413 K5).
+      if (c.path === `/api/jobPostings/${myJob}/comments`) return send([]);
       return send({}, 404);
     },
     "w11-user",
