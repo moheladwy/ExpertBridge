@@ -174,11 +174,20 @@ export async function projectFlow(browser, site, origin, id) {
     for (const width of [320, 375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(() => document.fonts.ready);
-      assert.ok(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
+      const overflow = await page.evaluate(() =>
+        document.documentElement.scrollWidth <= innerWidth
+          ? null
+          : [...document.querySelectorAll("body *")]
+              .filter(
+                (el) => el.getBoundingClientRect().right > innerWidth + 0.5,
+              )
+              .slice(0, 6)
+              .map(
+                (el) =>
+                  `${el.tagName.toLowerCase()}.${el.className}@${Math.round(el.getBoundingClientRect().right)}`,
+              ),
       );
+      assert.equal(overflow, null, `horizontal overflow at ${width}px`);
       await audit(page);
       if (process.env.W1_SCREENSHOTS)
         await page.screenshot({

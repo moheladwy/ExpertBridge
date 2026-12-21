@@ -113,14 +113,7 @@ export function watchAccess(publish: (state: Access) => void) {
         if (!closed) await lifecycle.restore();
       }
     },
-    logout: async () => {
-      lifecycle.pause();
-      try {
-        await signOut(auth);
-      } finally {
-        if (!closed) await lifecycle.restore();
-      }
-    },
+    logout: () => lifecycle.guard(() => signOut(auth)),
     dispose() {
       closed = true;
       off();

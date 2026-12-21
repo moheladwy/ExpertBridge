@@ -66,6 +66,11 @@ export async function continuityFlow(browser, site, origin, postId) {
           pagination: { currentPage: 1, pageSize: 10, totalItems: 0 },
         });
       if (url.pathname === `/api/posts/${postId}/comments`) return reply([]);
+      // The viewer's own read of the post (J13) gets the fixture API's public record.
+      if (url.pathname === `/api/posts/${postId}` && req.method() === "GET") {
+        const r = await fetch(origin + url.pathname);
+        return reply(await r.json(), r.status);
+      }
       if (!who) return reply({}, 401);
       if (url.pathname === "/api/users") return reply({ id: "u" });
       if (url.pathname === "/api/profiles" && req.method() === "GET")

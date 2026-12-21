@@ -143,7 +143,12 @@ export async function postsFlow(browser, site, origin, postId) {
       .waitFor();
     assert.equal(calls[0].auth, null);
     assert.deepEqual(calls[0].body, { pageSize: 10, page: 1 });
-    await page.getByRole("button", { name: "Show more questions" }).click();
+    // Automatic paging may load page 2 first when the button scrolls into view (J10); either
+    // path must end with the merged page-2 result asserted below.
+    await page
+      .getByRole("button", { name: "Show more questions" })
+      .click({ timeout: 3000 })
+      .catch(() => undefined);
     await page.getByText("You’re all caught up.").waitFor();
     assert.deepEqual(calls[1].body, {
       pageSize: 10,

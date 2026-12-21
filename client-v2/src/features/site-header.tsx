@@ -253,7 +253,7 @@ export function SiteHeader() {
           aria-label="ExpertBridge home"
         >
           <BrandMark />
-          ExpertBridge
+          <span className="brandText">ExpertBridge</span>
         </Link>
         <nav className="navlinks" aria-label="Main navigation">
           {items(false)}

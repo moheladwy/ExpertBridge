@@ -255,9 +255,24 @@ export function watchLifecycle(
   win.addEventListener("pageshow", pageshow);
   doc.addEventListener("visibilitychange", visible);
   win.addEventListener("storage", storage);
+  /**
+   * Run an identity-changing action (sign-out) with private requests held. A successful change is
+   * observed as the next identity; a failure confirms the unchanged session, so the mounted tree,
+   * its unsaved work and the failure notice survive.
+   */
+  async function guard<T>(work: () => Promise<T>): Promise<T> {
+    const pass = revision;
+    runtime.hold();
+    try {
+      return await work();
+    } finally {
+      if (!closed && pass === revision) await runtime.confirm(auth.currentUser);
+    }
+  }
   return {
     pause,
     restore,
+    guard,
     dispose() {
       closed = true;
       revision++;

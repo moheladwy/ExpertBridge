@@ -1196,5 +1196,12 @@
     gap: 4px;
   }
 }
+/* Smallest phones: the member toolbar (bell, search, theme, menu) needs the wordmark's width.
+   The link keeps its accessible name from aria-label. */
+@media (max-width: 400px) {
+  .eb-site .nav .brandText {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
 }

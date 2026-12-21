@@ -84,6 +84,42 @@ test("ordinary hide/show keeps a proven continuous owner: same session, no profi
   runtime.dispose();
 });
 
+test("a failed sign-out keeps the same session mounted; a successful one becomes guest (J16, J20)", async () => {
+  const { coordinator, watchLifecycle } =
+    await import("../src/browser/coordinator");
+  const states: Kind[] = [];
+  const { send } = api();
+  const runtime = coordinator(origin, (s) => states.push(s as Kind), send);
+  const user = identity();
+  const auth: {
+    authStateReady: () => Promise<void>;
+    currentUser: ReturnType<typeof identity> | null;
+  } = { authStateReady: async () => undefined, currentUser: user };
+  const { win, doc } = page();
+  const life = watchLifecycle(runtime, auth, { window: win, document: doc });
+  await runtime.observe(user);
+  const ready = states.at(-1)!;
+  assert.equal(ready.kind, "ready");
+  await assert.rejects(
+    life.guard(async () => {
+      throw new Error("Blocked by test");
+    }),
+  );
+  assert.equal(
+    states.at(-1),
+    ready,
+    "no checking/remount after a failed sign-out",
+  );
+  assert.ok(!ready.session!.signal.aborted, "the session was not replaced");
+  await life.guard(async () => {
+    auth.currentUser = null;
+  });
+  assert.equal(states.at(-1)!.kind, "guest");
+  assert.ok(ready.session!.signal.aborted, "the signed-out session is fenced");
+  life.dispose();
+  runtime.dispose();
+});
+
 test("BFCache restore suspends private work and starts a new generation (J16)", async () => {
   const { coordinator, watchLifecycle } =
     await import("../src/browser/coordinator");

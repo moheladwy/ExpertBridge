@@ -318,7 +318,12 @@ export async function jobsFlow(browser, site, origin, jobId) {
       .getByRole("link", { name: "Build oak bookshelves", exact: true })
       .waitFor();
     assert.equal(calls[0].auth, null);
-    await page.getByRole("button", { name: "Show more jobs" }).click();
+    // Automatic paging may load page 2 first when the button scrolls into view (J10); either
+    // path must end with the merged page-2 result asserted below.
+    await page
+      .getByRole("button", { name: "Show more jobs" })
+      .click({ timeout: 3000 })
+      .catch(() => undefined);
     await page.getByText("You’ve seen every open job.").waitFor();
     assert.equal(await page.locator("article h2").count(), 2);
     await page.getByRole("button", { name: "Highest budget" }).click();
