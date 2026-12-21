@@ -20,16 +20,20 @@ import { ProfileHistory } from "./history";
 function SkillsEditor({
   skills,
   error,
+  frozen,
   onChange,
 }: {
   skills: string[];
   error?: string;
+  /** While a save is checking or writing, the list it is sending cannot change. */
+  frozen: boolean;
   onChange: (skills: string[]) => void;
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState("");
   const add = () => {
+    if (frozen) return;
     const next = addSkill(skills, draft);
     if ("error" in next) {
       setProblem(next.error);
@@ -52,6 +56,7 @@ function SkillsEditor({
                 type="button"
                 className="tool"
                 aria-label={"Remove skill: " + s}
+                disabled={frozen}
                 onClick={() => {
                   onChange(skills.filter((x) => x !== s));
                 }}
@@ -72,6 +77,7 @@ function SkillsEditor({
           id={id}
           value={draft}
           dir="auto"
+          readOnly={frozen}
           aria-invalid={message ? true : undefined}
           aria-describedby={message ? id + "-error" : undefined}
           onChange={(e) => {
@@ -84,7 +90,12 @@ function SkillsEditor({
             }
           }}
         />
-        <button type="button" className="btn outline" onClick={add}>
+        <button
+          type="button"
+          className="btn outline"
+          disabled={frozen}
+          onClick={add}
+        >
           <Icon name="plus" />
           Add skill
         </button>
@@ -112,10 +123,15 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const bioId = useId();
+  // From the username lookup until the write settles, every field and chip is frozen: the
+  // values on screen are exactly the values being checked and sent, so no edit is lost to,
+  // or overwritten by, a submission that started earlier.
   const set =
     (k: Exclude<keyof ProfileForm, "skills">) =>
     (e: { target: { value: string } }) => {
-      setForm({ ...form, [k]: e.target.value });
+      if (busy) return;
+      const value = e.target.value;
+      setForm((now) => ({ ...now, [k]: value }));
     };
   return (
     <form
@@ -174,6 +190,7 @@ function Editor({
         <FormField
           label="First name"
           autoComplete="given-name"
+          readOnly={busy}
           value={form.firstName}
           error={errors.firstName}
           onChange={set("firstName")}
@@ -181,6 +198,7 @@ function Editor({
         <FormField
           label="Last name"
           autoComplete="family-name"
+          readOnly={busy}
           value={form.lastName}
           error={errors.lastName}
           onChange={set("lastName")}
@@ -190,12 +208,14 @@ function Editor({
         <FormField
           label="Username"
           autoComplete="username"
+          readOnly={busy}
           value={form.username}
           error={errors.username}
           onChange={set("username")}
         />
         <FormField
           label="Job title"
+          readOnly={busy}
           value={form.jobTitle}
           error={errors.jobTitle}
           onChange={set("jobTitle")}
@@ -207,6 +227,7 @@ function Editor({
           id={bioId}
           maxLength={5000}
           dir="auto"
+          readOnly={busy}
           value={form.bio}
           aria-invalid={errors.bio ? true : undefined}
           aria-describedby={errors.bio ? bioId + "-error" : undefined}
@@ -221,8 +242,10 @@ function Editor({
       <SkillsEditor
         skills={form.skills}
         error={errors.skills}
+        frozen={busy}
         onChange={(skills) => {
-          setForm({ ...form, skills });
+          if (busy) return;
+          setForm((now) => ({ ...now, skills }));
         }}
       />
       <div className="between divide">

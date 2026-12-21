@@ -81,6 +81,8 @@ export async function profilesFlow(browser, site, origin, postId) {
   };
   const control = {
     holdQuestions: null,
+    holdLookup: null,
+    holdOnce: null,
     failPage2: false,
     failSearch: 0,
     // Fields the fake API ignores on PUT, as ProfileService ignores blank values.
@@ -157,6 +159,16 @@ export async function profilesFlow(browser, site, origin, postId) {
       if (url.pathname === `/api/profiles/${expert}/posts/paged`) {
         if (page === 1 && control.holdQuestions)
           await control.holdQuestions.promise;
+        if (page === 1 && control.holdOnce) {
+          // K6: this (first) reply is released only after a newer one for the same tab.
+          const held = control.holdOnce;
+          control.holdOnce = null;
+          await held.promise;
+          return reply({
+            data: [{ ...post(9), title: "Stale question" }],
+            pagination: { currentPage: 1, pageSize: 10, totalItems: 1 },
+          });
+        }
         if (page === 2 && control.failPage2) {
           control.failPage2 = false;
           return reply({}, 503);
@@ -207,6 +219,11 @@ export async function profilesFlow(browser, site, origin, postId) {
         return reply(false);
       if (url.pathname === "/api/profiles/is-username-available/broken")
         return reply({}, 503);
+      if (
+        url.pathname === "/api/profiles/is-username-available/amr.salem" &&
+        control.holdLookup
+      )
+        await control.holdLookup.promise;
       if (url.pathname.startsWith("/api/profiles/is-username-available/"))
         return reply(true);
       if (url.pathname === "/api/jobs/offers" && req.method() === "POST")
@@ -302,8 +319,40 @@ export async function profilesFlow(browser, site, origin, postId) {
       0,
     );
     await page.getByText("Hide a steel bar along the back.").waitFor();
+    // K6 (judge race.log:6-8): Questions → Answers → Questions, the first Questions reply
+    // released last. The newer rows, cursor and loading state survive it.
+    const stale = deferred();
+    control.holdOnce = stale;
+    await page.goto(site + "/profile/" + expert);
+    for (let i = 0; control.holdOnce && i < 50; i++)
+      await page.waitForTimeout(50);
+    assert.equal(control.holdOnce, null, "the first Questions read was held");
+    await page.getByRole("link", { name: "Answers" }).click();
+    await page.getByText("Hide a steel bar along the back.").waitFor();
+    await page.getByRole("link", { name: "Questions" }).click();
+    await page.waitForURL(site + "/profile/" + expert);
+    await page.getByRole("link", { name: "Oak question 2" }).waitFor();
+    stale.release();
+    await page.waitForTimeout(500);
+    assert.equal(
+      await page.getByRole("link", { name: "Stale question" }).count(),
+      0,
+      "an older reply replaced the newer rows",
+    );
+    assert.deepEqual(
+      await page.locator("section[aria-label=Activity] h3").allTextContents(),
+      ["Oak question 1", "Oak question 2"],
+    );
+    const more = page.getByRole("button", { name: "Show more" });
+    assert.equal(await more.isEnabled(), true, "cursor or loading state lost");
+    await more.click();
+    await page.getByRole("link", { name: "Oak question 3" }).waitFor();
+    assert.match(
+      calls.filter((c) => c.path.endsWith("/posts/paged")).pop().search,
+      /page=2/,
+    );
     console.log(
-      "PASS C14 guest-safe profile (HTML, Flight, metadata), photo, totals, history retry and late replies",
+      "PASS C14 guest-safe profile (HTML, Flight, metadata), photo, totals, history retry and late replies (K6 reverse completion on a revisited tab)",
     );
 
     // C13 protected; C14 offer as a member; own C14 redirects to C13.
@@ -351,7 +400,44 @@ export async function profilesFlow(browser, site, origin, postId) {
     await page.getByLabel("Add a skill").press("Enter");
     await page.getByText("That skill is already listed.").waitFor();
     await audit(page);
+    // J14: while the username lookup is pending every field and chip is frozen, so no edit
+    // can be made that the submission (which already captured its values) would then drop.
+    control.holdLookup = deferred();
     await page.getByRole("button", { name: "Save profile" }).click();
+    await page.getByRole("button", { name: "Saving…" }).waitFor();
+    for (const label of [
+      "First name",
+      "Last name",
+      "Username",
+      "Job title",
+      "Bio",
+      "Add a skill",
+    ])
+      assert.equal(
+        await page.getByLabel(label).isEditable(),
+        false,
+        `${label} is editable during the lookup`,
+      );
+    for (const name of [
+      "Remove skill: Marketing, Sales",
+      "Remove skill: Walnut, oiled",
+      "Add skill",
+    ])
+      assert.equal(
+        await page.getByRole("button", { name }).isDisabled(),
+        true,
+        `${name} is enabled during the lookup`,
+      );
+    await page
+      .getByLabel("Job title")
+      .fill("Edited during the lookup", { timeout: 400 })
+      .catch(() => undefined);
+    assert.equal(
+      await page.getByLabel("Job title").inputValue(),
+      mine.jobTitle,
+    );
+    control.holdLookup.release();
+    control.holdLookup = null;
     await page.getByText("Profile saved.").waitFor();
     const put = calls.find((c) => c.m === "PUT" && c.path === "/api/profiles");
     assert.deepEqual(put.body, {
