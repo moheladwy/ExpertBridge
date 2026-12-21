@@ -1,7 +1,10 @@
 # P3 release readiness (#413)
 
-Status: **changes requested** on `75c3050c` (review items J1–J33); re-verification pending. The
-production host is not yet approved (`design/P1-hosting.md`). Owner and release authority:
+Status: **changes requested** (third ruling, on `875e9bc2`: L1–L8 and the J29 release gaps);
+re-verification pending. The production host is **not approved** (`design/P1-hosting.md`). The
+owner's next step is a draft on a **new Netlify project with its own domain**, against the
+isolated staging API, staging Firebase and staging storage, leaving the existing `expert-bridge`
+site untouched (`docs/RELEASE.md` §5). Owner and release authority:
 repository owner (@moheladwy). Rollback window: 21 days. Performance bar set by the owner: the new
 client must clearly outperform the legacy client and be less buggy.
 
@@ -37,9 +40,10 @@ contracts 2, browser groups 27 and loopback 3 on its branch; re-measure on the m
 | --- | --- |
 | Runnable Netlify configuration | `client-v2/netlify.toml` (base `client-v2`, `@netlify/plugin-nextjs` 5.16.13 pinned, Node 22.24.0, npm 10.9.4, `EB_RELEASE_BUILD=1`, immutable `/_next/static/*`, no SPA fallback). `tests/release-config.test.ts` keeps it, the `Dockerfile`, `.env.example` and `docs/RELEASE.md` aligned with every compiled setting. |
 | Offline `netlify build` of that file (netlify-cli 27.31.0, clean clone, demo settings) | Pass: "Using Next.js Runtime - v5.16.13"; server handler function and the proxy's node-middleware edge function packaged. Without `NEXT_PUBLIC_MEDIA_MAX_SIZE` the same build fails in `next.config.ts` with the missing setting named. |
+| Build/runtime separation on the adapter (`tests/hosting/netlify-rehearse.mjs`) | `netlify build --offline` passes with no `SERVER_API_URL` or `SITE_ORIGIN` in the environment. `netlify serve --offline` builds again in the same process with the runtime values present, so separation is checked on the artifact: no file in `.next`, `.netlify/static`, `.netlify/functions-internal` or `.netlify/edge-functions` contains a runtime value (control: the build-time browser API origin is found), while the server function renders from the runtime `SERVER_API_URL` (the compiled browser API is a different, closed port), the canonical link carries the runtime `SITE_ORIGIN`, and the proxy edge function answers 429 from its own runtime read. netlify-cli 27.31.0 is installed from `tests/hosting/netlify-cli/package-lock.json` in CI and the rehearsal refuses any other version. |
 | Offline `netlify serve` of that build (`tests/hosting/netlify-rehearse.mjs`) | Runtime-only `SERVER_API_URL` reached the server function (landing showcase); `X-Robots-Tag` equals the robots meta on `/`, a post, `/login`, `/search/u`, `/AboutUs`; exact client statuses 404 (missing), 429 with `Retry-After` (throttled) and 503 (unavailable) from the proxy; the function's 403 for denied visibility is asserted in the CLI log because netlify-cli 27.31.0 rewrites a function 403 or 404 to its own 404 after probing static fallbacks (`dist/utils/proxy.js`), so the client-visible 403 is an owner-required draft check (`docs/RELEASE.md`); `/aboutus` → 307 `/AboutUs` through the edge function; hashed assets `immutable`; no SPA fallback. Release builds now refuse loopback, private and reserved API/media origins; the rehearsals set `EB_FIXTURE_BUILD=1` explicitly. |
 | Media against the API's signer | `tests/loopback`: the server's `S3Service.cs` and AWSSDK.S3 4.0.24.1 presign; a SigV4 check accepts the exact deployed values and refuses the old `104857600` max-size and a different cache policy (403); image decodes and WebM advances. `tests/media-browser.mjs` drives the built picker for posts, replies, jobs and job questions. |
-| Not rehearsed | Any deploy, restore or log-in on the production site; real S3/CORS; the `*.netlify.app` hydration injection on a draft deploy. These are the owner-required steps in `docs/RELEASE.md`: host and domain approval, a draft deploy, and the deployed-artifact proof. |
+| Not rehearsed | Anything on Netlify's infrastructure. Owner-gated proofs on the new draft project (`docs/RELEASE.md` §6): the client-visible 403, hydration (#418, custom domain and `*.netlify.app`), hosted media against staging storage, paired cold/warm timings, and the deployed restore. Any deploy, restore or log-in on the production site waits for host approval (`docs/RELEASE.md` §7). |
 
 ## 3. Performance (legacy Vite → client-v2)
 
@@ -79,16 +83,20 @@ in the server function instead of being served from the CDN.
 ## 4. Open items before P4
 
 1. Owner dismisses the last Codacy finding (or approves an admin merge) and approves PR #470.
-2. Choose the cutover window. Within seven days before it: lock auto-publishing on the
-   `expert-bridge` site, pin and archive the current Vite deploy, rerun the staging restore
-   rehearsal, then follow `docs/RELEASE.md` §5.
-3. Production configuration: API CORS, Firebase authorized domains and storage CORS must include
-   the production origin (already true for the current origin, which is kept). Set the eight
-   build-time and two runtime settings of `docs/RELEASE.md` §2 on the site; the media values must
-   equal the API's `AwsS3__CacheControl` and `AwsS3__MaxFileSize`.
-4. Owner confirms the host (`design/P1-hosting.md`). On Netlify: switch the site's base directory to
-   `client-v2`, and on the draft deploy confirm 403/429/503 statuses, robots headers and hydration
-   without React error #418 (`docs/RELEASE.md`, owner-required steps).
+2. **Draft on a new Netlify project** with its own domain (`docs/RELEASE.md` §5): staging API
+   behind an exact-host HTTPS gateway, staging Firebase `expertbridge-stg-413` with the draft
+   domain authorized, staging storage with CORS for the draft origin, the §2 draft settings, and
+   no Git continuous deployment. The existing `expert-bridge` site is not locked, reconfigured or
+   deployed to. Tear the draft down afterwards (§5.5).
+3. **Owner-gated proofs** on that draft (`docs/RELEASE.md` §6): the client-visible 403, hydration
+   without React error #418, hosted media upload and playback, paired cold/warm timings of `/`,
+   `/home`, `/jobs` and job search, and the deployed restore (Vite → v2 → Vite on the draft
+   project).
+4. **Host and domain approval** for production (`design/P1-hosting.md`), then production settings
+   (API CORS, Firebase authorized domains and storage CORS for the production origin; the
+   §2 production values, media values equal to the API's `AwsS3__CacheControl` and
+   `AwsS3__MaxFileSize`) and the cutover window. Only then the production cutover and restore
+   procedure (`docs/RELEASE.md` §7–§8).
+5. Search indexing stays off (`noindex` on every route) until the owner approves it per route.
 6. Backend: apply public visibility to job detail, feed, search and discovery reads. Until then
    client v2 spends one anonymous comment read per job card to prove each job is public.
-5. Search indexing stays off (`noindex` on every route) until the owner approves it per route.

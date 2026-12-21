@@ -1,13 +1,15 @@
 # Hosting decision record · W1 · host pending owner confirmation
 
-**Status (2026-12-21, #413 J29):** the production host is **not yet approved**. The release
-runbook (`docs/RELEASE.md`) now proposes the owner's likely target: the existing Netlify site
-`expert-bridge`, keeping the production origin, built from `client-v2/netlify.toml` with
-`@netlify/plugin-nextjs` 5.16.13. That removes the origin change below but inherits the Netlify
-findings in the staging comparison (the `*.netlify.app` hydration injection and cold-function
-latency), which must be re-checked on a draft deploy before publishing. The container candidate
-(`Dockerfile`, `tests/hosting/clean-proof.sh`) stays rehearsed as the alternative. Whichever host
-the owner confirms, `docs/RELEASE.md` §5–§6 is the procedure; update this record with the decision.
+**Status (2026-12-21, #413 J29):** the production host is **not approved**. Owner decision: the
+next step is a draft on a **new Netlify project with its own domain**, built from
+`client-v2/netlify.toml` with `@netlify/plugin-nextjs` 5.16.13 and pointed at the isolated
+staging API, staging Firebase and staging storage; the existing `expert-bridge` site is left
+untouched (`docs/RELEASE.md` §5). That draft re-checks the Netlify findings in the staging
+comparison below (the `*.netlify.app` hydration injection, now also on a custom domain, and
+cold-function latency) and collects the owner-gated proofs (`docs/RELEASE.md` §6). The candidates
+for production remain the existing Netlify site `expert-bridge` (keeping the production origin)
+and the container (`Dockerfile`, `tests/hosting/clean-proof.sh`); the cutover is a separate,
+owner-gated step (`docs/RELEASE.md` §7–§8). Update this record with the decision.
 
 **Earlier decision (owner, 2026-12-20; replaced only if the owner confirms the proposal above):** host the Next.js client as the Node standalone container behind Caddy on the VPS, on a new production domain. Netlify keeps serving the Vite client until the approved cutover and remains its rollback target during the observation window. The domain, Firebase authorized domain, API CORS origin and redirect from `expert-bridge.netlify.app` are P3/P4 prerequisites. Owners: deployment and rollback, moheladwy. Adapter policy: pin Next and Node exactly; rebuild the image by digest from a reviewed commit.
 

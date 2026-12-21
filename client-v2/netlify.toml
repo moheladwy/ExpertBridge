@@ -1,8 +1,9 @@
-# Client v2 on the existing Netlify site `expert-bridge` (proposed; cutover needs owner approval —
-# docs/RELEASE.md §5). The site's base directory must be switched from `client` to `client-v2` for
-# this file to apply; `client/netlify.toml` stays untouched as the Vite rollback configuration.
+# Client v2 on Netlify. Next step: a draft on a new Netlify project with its own domain and staging
+# services (docs/RELEASE.md §5); the existing `expert-bridge` site is untouched, and its cutover
+# (base directory `client` → `client-v2`) needs owner approval (docs/RELEASE.md §7).
+# `client/netlify.toml` stays untouched as the Vite rollback configuration.
 #
-# Settings are not stored here. Set them in the site's environment (docs/RELEASE.md §2):
+# Settings are not stored here. Set them in the project's environment (docs/RELEASE.md §2):
 #   build time  NEXT_PUBLIC_API_URL, NEXT_PUBLIC_FIREBASE_{API_KEY,AUTH_DOMAIN,APP_ID,PROJECT_ID},
 #               NEXT_PUBLIC_MEDIA_ORIGIN, NEXT_PUBLIC_MEDIA_CACHE_CONTROL, NEXT_PUBLIC_MEDIA_MAX_SIZE
 #   runtime     SERVER_API_URL, SITE_ORIGIN (read by the server function on every request)
