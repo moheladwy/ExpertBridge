@@ -75,10 +75,7 @@ export function PostActions({
   const [notice, setNotice] = useState("");
   const router = useRouter();
   const net = post ? post.upvotes - post.downvotes : votes;
-  const count =
-    thread?.rows && thread.status !== "loading"
-      ? threadSize(thread.rows)
-      : replies;
+  const count = thread?.rows ? threadSize(thread.rows) : replies;
   async function vote(direction: "up" | "down") {
     if (!member || !session || !post || !store || busy) return;
     setBusy(true);
@@ -92,7 +89,8 @@ export function PostActions({
       setBusy(false);
     }
   }
-  const failed = snapshot.status === "failed" && !post;
+  // A failed read is always retryable, even while a copy this viewer loaded earlier is shown.
+  const failed = snapshot.status === "failed";
   return (
     <>
       {post && <MediaGallery media={post.media} limit={10} />}
@@ -162,9 +160,11 @@ export function PostActions({
       {failed && (
         <div className="stack snug">
           <p role="status" className="small muted">
-            {member
-              ? "Your vote and owner tools could not load."
-              : "Attachments could not load."}
+            {post
+              ? "This post could not be refreshed. Showing what you loaded earlier."
+              : member
+                ? "Your vote and owner tools could not load."
+                : "Attachments could not load."}
           </p>
           <button type="button" className="btn outline" onClick={retry}>
             Try again

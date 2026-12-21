@@ -80,7 +80,7 @@ export async function JobPage({
               label={from === "feed" ? "Back to jobs" : "Back"}
             />
           </div>
-          <CommentScope parent={parent} self={self}>
+          <CommentScope parent={parent} self={self} served={rows}>
             <Unavailable kind="job" id={id} noun="job">
               <article className="stack card" aria-labelledby="job-title">
                 <Byline post={job} role="Hirer" />

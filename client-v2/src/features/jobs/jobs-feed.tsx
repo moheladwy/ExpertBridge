@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Icon } from "@/design-system/identity";
 import {
   formatMoney,
@@ -10,21 +10,22 @@ import {
   type JobPosting,
 } from "@/contracts/job";
 import { withReturn } from "@/contracts/return-to";
-import { currentEntityStore, type EntityStore } from "@/browser/entity-store";
+import type { EntityStore } from "@/browser/entity-store";
 import { useAccess } from "../access";
-import { useEntityStore, useStoreState, useViewer } from "../entities";
+import { present, useEntityStore, useStoreState, useViewer } from "../entities";
 import { AutoPage, useWarmScroll } from "../paging";
 import { Byline } from "../posts/post-card";
 import { OwnerTools } from "../posts/owner-tools";
-import { removeJobPosting, voteJobPosting } from "../posts/mutations";
+import { useCardActions } from "../posts/mutations";
 import { ShareTool } from "../share";
 
 /**
  * Forget a job everywhere this viewer has it (#461), or start the warm list over after a
- * create or edit. A removed ID never comes back from a page that was already in flight.
+ * create or edit. The store is the one the editor was opened with, so a write that finishes
+ * after the session changed reaches no other viewer. A removed ID never comes back from a page
+ * that was already in flight.
  */
-export function forgetJobs(removedId?: string) {
-  const store = currentEntityStore();
+export function forgetJobs(store: EntityStore | null, removedId?: string) {
   if (!store) return;
   if (removedId) store.remove("job", removedId);
   else store.reset("job");
@@ -37,14 +38,16 @@ export function JobCard({
   busy,
   onVote,
   remove,
+  href = "/jobs/" + job.id,
 }: {
   job: JobPosting;
   canVote: boolean;
   busy: boolean;
   onVote: (direction: "up" | "down") => void;
   remove?: () => Promise<void>;
+  /** The detail route: the feed alias in the jobs list, the canonical one elsewhere. */
+  href?: string;
 }) {
-  const href = "/jobs/" + job.id;
   const net = job.upvotes - job.downvotes;
   return (
     <article className="stack card" aria-labelledby={"job-" + job.id}>
@@ -159,11 +162,10 @@ export function JobsFeed() {
 
 function JobsList({ store }: { store: EntityStore }) {
   const access = useAccess();
-  const { session, api, member } = useViewer();
+  const { session, api } = useViewer();
   const state = useStoreState(store);
   const feed = state.feeds.job;
-  const [voting, setVoting] = useState<string | null>(null);
-  const [notice, setNotice] = useState("");
+  const cards = useCardActions(store);
   const more = () =>
     void store.loadMore("job", async (cursor) => {
       const { loadJobs } = await import("@/browser/jobs");
@@ -180,23 +182,7 @@ function JobsList({ store }: { store: EntityStore }) {
   useWarmScroll(feed.started && feed.ids.length ? feed.scroll : null, (y) => {
     store.setScroll("job", y);
   });
-  async function vote(job: JobPosting, direction: "up" | "down") {
-    if (!session || voting) return;
-    setVoting(job.id);
-    setNotice("");
-    try {
-      await voteJobPosting(store, session, api, job, direction);
-    } catch (error) {
-      const { describeFailure } = await import("@/browser/failures");
-      setNotice(describeFailure(error));
-    } finally {
-      setVoting(null);
-    }
-  }
-  const jobs = feed.ids.flatMap((id) => {
-    const j = state.job.get(id)?.value;
-    return j ? [j] : [];
-  });
+  const jobs = present(state, "job", feed.ids);
   const order = feed.order as JobOrder;
   const post =
     access.kind === "ready"
@@ -226,21 +212,19 @@ function JobsList({ store }: { store: EntityStore }) {
           </button>
         ))}
       </div>
-      <p role="alert" className={notice ? "alert" : undefined}>
-        {notice}
+      <p role="alert" className={cards.notice ? "alert" : undefined}>
+        {cards.notice}
       </p>
       {orderJobs(jobs, order).map((job) => (
         <JobCard
           key={job.id}
           job={job}
-          canVote={Boolean(session)}
-          busy={voting === job.id}
-          onVote={(d) => void vote(job, d)}
-          remove={
-            member && session && job.author.profileId === member.profileId
-              ? () => removeJobPosting(store, session, api, job.id)
-              : undefined
-          }
+          canVote={cards.canVote}
+          busy={cards.voting === job.id}
+          onVote={(d) => {
+            cards.vote(job, d);
+          }}
+          remove={cards.remove(job)}
         />
       ))}
       {feed.cursor && (feed.status === "idle" || feed.status === "loading") && (

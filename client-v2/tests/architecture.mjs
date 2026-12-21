@@ -397,6 +397,7 @@ try {
     const flows = await import("./feed-continuity-browser.mjs");
     await flows.continuityFlow(browser, site, origin, id);
     await flows.discussionFlow(browser, site, origin, id);
+    await flows.searchFlow(browser, site, origin, id);
   }
   if (process.env.W1_FIXTURES === "1")
     await (

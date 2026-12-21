@@ -430,6 +430,215 @@ export async function continuityFlow(browser, site, origin, id) {
   }
 }
 
+// J11: post and job search results use the shared cards and the same viewer cache.
+export async function searchFlow(browser, site, origin, id) {
+  const mine = id.slice(0, -2) + "d1";
+  const myJob = id.slice(0, -2) + "d2";
+  const now = Date.now();
+  const tags = Array.from({ length: 7 }, (_, i) => ({
+    englishName: "Topic " + i,
+    arabicName: "موضوع " + i,
+  }));
+  const state = { up: false, jobUp: false, deleted: 0 };
+  const post = (n) => ({
+    id: n === 0 ? id : mine,
+    title:
+      n === 0
+        ? "What finish brings out the grain in oak?"
+        : "My own oak question",
+    content: "Long enough body text so that every card takes real space.",
+    author:
+      n === 0
+        ? {
+            id: other,
+            userId: "hidden-identity",
+            firstName: "Nour",
+            lastName: "Test",
+            username: "nour_t",
+          }
+        : { id: me, firstName: "Me", lastName: "Member" },
+    createdAt: new Date(now - 5 * 3600_000).toISOString(),
+    lastModified: new Date(now - (n === 0 ? 1 : 5) * 3600_000).toISOString(),
+    upvotes: n === 0 ? 39 + Number(state.up) : 2,
+    downvotes: n === 0 ? 1 : 0,
+    comments: n === 0 ? 2 : 0,
+    isUpvoted: n === 0 && state.up,
+    isDownvoted: false,
+    tags: n === 0 ? tags : [],
+    medias: [],
+  });
+  const job = (n) => ({
+    id: n === 0 ? id : myJob,
+    title: n === 0 ? "Build oak bookshelves" : "My oak cabinet job",
+    content: "Two oak units with materials, finishing and installation.",
+    author:
+      n === 0
+        ? { id: other, firstName: "Amr", lastName: "Salem", username: "amr" }
+        : { id: me, firstName: "Me", lastName: "Member" },
+    createdAt: new Date(now - 3600_000).toISOString(),
+    budget: 850,
+    area: "Maadi, Cairo",
+    isAppliedFor: false,
+    isUpvoted: n === 0 && state.jobUp,
+    upvotes: n === 0 ? Number(state.jobUp) : 0,
+    downvotes: 0,
+    comments: n === 0 ? 3 : 0,
+    tags: n === 0 ? tags.slice(0, 6) : [],
+  });
+  const run = await withMember(
+    browser,
+    site,
+    origin,
+    async (c, send) => {
+      // A deleted result still comes back from the search index; it must stay deleted.
+      if (c.path === "/api/search/posts") return send([post(0), post(1)]);
+      if (c.path === "/api/search/jobs") return send([job(0), job(1)]);
+      if (c.path === `/api/posts/${id}` && c.m === "GET") return send(post(0));
+      if (c.path === `/api/posts/${id}/comments`) return send([]);
+      if (c.path === `/api/posts/${id}/upvote`) {
+        state.up = true;
+        return send(post(0));
+      }
+      if (c.path === `/api/posts/${mine}` && c.m === "DELETE") {
+        state.deleted++;
+        return send({}, 204);
+      }
+      if (c.path === `/api/jobpostings/${id}/upvote`) {
+        state.jobUp = true;
+        return send(job(0));
+      }
+      if (c.path === `/api/jobpostings/${id}` && c.m === "GET")
+        return send(job(0));
+      if (c.path === `/api/jobPostings/${id}/comments`) return send([]);
+      return send({}, 404);
+    },
+    "w11-user",
+  );
+  const { page, errors, ctx } = run;
+  try {
+    await run.signIn("/search/p?query=oak");
+    const card = (title) =>
+      page
+        .locator("article")
+        .filter({ has: page.getByRole("heading", { name: title }) });
+    const theirs = card(post(0).title);
+    await theirs.waitFor();
+    await page.getByText("2 results for").waitFor();
+    // Author link, handle, created and edited times, every topic, share and discussion link.
+    assert.equal(
+      await theirs
+        .getByRole("link", { name: "Nour Test" })
+        .getAttribute("href"),
+      "/profile/" + other,
+    );
+    await theirs.getByText("@nour_t").waitFor();
+    await theirs.getByText(/edited/).waitFor();
+    assert.ok((await theirs.locator("time[datetime]").count()) >= 2);
+    assert.equal(await theirs.locator(".chip").count(), 7);
+    await theirs.getByRole("button", { name: "Share" }).waitFor();
+    assert.equal(
+      await theirs
+        .getByRole("link", { name: "2 replies" })
+        .getAttribute("href"),
+      `/posts/${id}#replies`,
+    );
+    assert.equal(
+      await theirs
+        .getByRole("link", { name: post(0).title })
+        .getAttribute("href"),
+      "/posts/" + id,
+    );
+    // Owner controls only on the viewer's own result.
+    assert.equal(await theirs.getByRole("link", { name: "Edit" }).count(), 0);
+    assert.equal(
+      await theirs.getByRole("button", { name: "Delete", exact: true }).count(),
+      0,
+    );
+    const own = card(post(1).title);
+    assert.equal(
+      await own.getByRole("link", { name: "Edit" }).getAttribute("href"),
+      `/posts/${mine}/edit`,
+    );
+    // Inline vote.
+    await theirs.getByRole("button", { name: "Upvote, 38 net votes" }).click();
+    const voted = theirs.getByRole("button", { name: "Upvote, 39 net votes" });
+    await voted.waitFor();
+    assert.equal(await voted.getAttribute("aria-pressed"), "true");
+    // Owner delete in place.
+    await own.getByRole("button", { name: "Delete", exact: true }).click();
+    await own.getByRole("button", { name: "Delete permanently" }).click();
+    await own.waitFor({ state: "detached" });
+    assert.equal(state.deleted, 1);
+    await page.getByText("1 result for").waitFor();
+    await audit(page);
+    // To the discussion and back through history: the search, the vote and the deletion hold.
+    await theirs.getByRole("link", { name: post(0).title }).click();
+    await page.waitForURL(site + "/posts/" + id);
+    const detail = page.getByRole("button", { name: "Upvote, 39 net votes" });
+    await detail.waitFor();
+    assert.equal(await detail.getAttribute("aria-pressed"), "true");
+    await page.getByRole("link", { name: "Back", exact: true }).click();
+    await page.waitForURL(site + "/search/p?query=oak");
+    await card(post(0).title)
+      .getByRole("button", { name: "Upvote, 39 net votes" })
+      .waitFor();
+    await page.getByText("1 result for").waitFor();
+    assert.equal(await card(post(1).title).count(), 0, "no resurrection");
+    // Jobs: the shared job card with hirer byline, topics, votes, questions and owner tools.
+    await page
+      .getByRole("navigation", { name: "Search in" })
+      .getByRole("link", { name: "Jobs", exact: true })
+      .click();
+    await page.waitForURL(site + "/search/jobs?query=oak");
+    const theirJob = card(job(0).title);
+    await theirJob.waitFor();
+    assert.equal(
+      await theirJob
+        .getByRole("link", { name: "Amr Salem" })
+        .getAttribute("href"),
+      "/profile/" + other,
+    );
+    await theirJob.getByText(/Hirer/).first().waitFor();
+    await theirJob.getByText("@amr").waitFor();
+    assert.ok(await theirJob.locator("time[datetime]").count());
+    assert.equal(await theirJob.locator(".chip").count(), 6);
+    await theirJob.getByRole("button", { name: "Share" }).waitFor();
+    assert.equal(
+      await theirJob
+        .getByRole("link", { name: "3 questions" })
+        .getAttribute("href"),
+      `/job/${id}#questions`,
+    );
+    assert.equal(await theirJob.getByRole("link", { name: "Edit" }).count(), 0);
+    const ownJob = card(job(1).title);
+    assert.equal(
+      await ownJob.getByRole("link", { name: "Edit" }).getAttribute("href"),
+      `/job-postings/${myJob}/edit`,
+    );
+    await ownJob.getByRole("button", { name: "Delete", exact: true }).waitFor();
+    await theirJob
+      .getByRole("button", { name: "Upvote job, 0 net votes" })
+      .click();
+    await theirJob
+      .getByRole("button", { name: "Upvote job, 1 net votes", pressed: true })
+      .waitFor();
+    // History-aware Back from the job's discussion returns to the job search.
+    await theirJob.getByRole("link", { name: "3 questions" }).click();
+    await page.waitForURL(site + `/job/${id}#questions`);
+    await page.getByRole("link", { name: "Back", exact: true }).click();
+    await page.waitForURL(site + "/search/jobs?query=oak");
+    await card(job(0).title)
+      .getByRole("button", { name: "Upvote job, 1 net votes", pressed: true })
+      .waitFor();
+    console.log(
+      "PASS J11 search results: shared post and job cards with owner and non-owner controls, votes, discussion links and counts, topics, author, times, share, in-place delete and history Back",
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+}
+
 export async function discussionFlow(browser, site, origin, id) {
   const root = id.slice(0, -1) + "7";
   const child = id.slice(0, -1) + "8";

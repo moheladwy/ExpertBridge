@@ -58,18 +58,36 @@ export function useThreadScope() {
   return useContext(ScopeContext);
 }
 
+/** Local writes and deletions that no read started after them has answered yet. */
+type Local = {
+  key: string;
+  writes: Map<string, { written: Written; at: number }>;
+  drops: Map<string, number>;
+};
+const prune = (rows: ThreadRow[], id: string) =>
+  rows
+    .filter((r) => r.id !== id)
+    .map((r) => ({ ...r, replies: r.replies.filter((c) => c.id !== id) }));
+const holds = (rows: ThreadRow[], id: string) =>
+  rows.some((r) => r.id === id || r.replies.some((c) => c.id === id));
+
 /**
  * One retryable viewer read per thread. Until it succeeds the server-rendered rows show; once
  * it succeeds its rows are authoritative (rows missing from the server render appear), a 404
  * or 403 hides stale rows, and writes are reconciled from their replies even if a re-read fails.
+ * A write or deletion made before any read succeeded applies to the server-rendered rows, and a
+ * read requested before it can neither hide that write nor bring the deleted row back.
  */
 export function CommentScope({
   parent,
   self,
+  served = null,
   children,
 }: {
   parent: Parent;
   self: string;
+  /** The server-rendered rows, or null when the server could not read the thread. */
+  served?: ThreadRow[] | null;
   children: ReactNode;
 }) {
   const access = useAccess();
@@ -84,15 +102,44 @@ export function CommentScope({
   useEffect(() => {
     latest.current = view;
   });
+  // Request order of reads, writes and deletions in this scope.
+  const order = useRef(0);
+  const local = useRef<Local>({ key: "", writes: new Map(), drops: new Map() });
+  const pending = useCallback(() => {
+    if (local.current.key !== key)
+      local.current = { key, writes: new Map(), drops: new Map() };
+    return local.current;
+  }, [key]);
   useEffect(() => {
     if (!viewer) return;
     let live = true;
+    const started = ++order.current;
     import("@/browser/comments")
       .then((c) =>
         c.readThread(session, api, { kind: parentKind, id: parentId }),
       )
       .then(({ rows, member }) => {
-        if (live) setView({ key, status: "ready", rows, member, message: "" });
+        if (!live) return;
+        // The server answered for every change made before this read; later ones stay applied.
+        const mine = pending();
+        let shown = rows;
+        const members = new Map(member);
+        for (const [id, at] of mine.drops)
+          if (at < started) mine.drops.delete(id);
+          else shown = prune(shown, id);
+        for (const [id, { written, at }] of mine.writes)
+          if (at < started) mine.writes.delete(id);
+          else {
+            shown = placeComment(shown, written.row, written.parentId);
+            members.set(id, written.member);
+          }
+        setView({
+          key,
+          status: "ready",
+          rows: shown,
+          member: members,
+          message: "",
+        });
       })
       .catch(async (error: unknown) => {
         const { ApiFailure } = await import("@/browser/api");
@@ -114,7 +161,7 @@ export function CommentScope({
     return () => {
       live = false;
     };
-  }, [viewer, key, attempt, session, api, parentKind, parentId]);
+  }, [viewer, key, attempt, session, api, parentKind, parentId, pending]);
   const current = view?.key === key ? view : null;
   const patch = useCallback(
     (c: MemberComment) => {
@@ -126,53 +173,70 @@ export function CommentScope({
     },
     [key],
   );
+  // The rows a local change applies to: this viewer's, else the server-rendered ones.
+  const shownRows = useCallback(
+    (v: View | null) => (v?.key === key && v.rows ? v.rows : served),
+    [key, served],
+  );
   const write = useCallback(
     (w: Written) => {
-      const now = latest.current;
-      const known =
-        now?.key === key &&
-        (now.rows?.some(
-          (r) =>
-            r.id === w.member.id || r.replies.some((c) => c.id === w.member.id),
-        ) ??
-          false);
-      // Keep list counts in step: the feed shows the same number on Back.
-      if (!known) countReplies(store, parentKind, parentId, 1);
-      setView((v) =>
-        v?.key === key
-          ? {
-              ...v,
-              rows: v.rows ? placeComment(v.rows, w.row, w.parentId) : v.rows,
-              member: new Map(v.member).set(w.member.id, w.member),
-            }
-          : v,
-      );
+      const base = shownRows(latest.current);
+      // Keep list counts in step: the feed shows the same number on Back. An edit of a
+      // comment already shown is not a new one.
+      if (!(base && holds(base, w.member.id)))
+        countReplies(store, parentKind, parentId, 1);
+      const mine = pending();
+      mine.drops.delete(w.member.id);
+      mine.writes.set(w.member.id, { written: w, at: ++order.current });
+      setView((v) => {
+        const now: View =
+          v?.key === key
+            ? v
+            : {
+                key,
+                status: "loading",
+                rows: null,
+                member: new Map(),
+                message: "",
+              };
+        return {
+          ...now,
+          rows: placeComment(shownRows(now) ?? [], w.row, w.parentId),
+          member: new Map(now.member).set(w.member.id, w.member),
+        };
+      });
     },
-    [key, store, parentKind, parentId],
+    [key, store, parentKind, parentId, pending, shownRows],
   );
   const drop = useCallback(
     (id: string) => {
-      const now = latest.current;
-      const prune = (rows: ThreadRow[]) =>
-        rows
-          .filter((r) => r.id !== id)
-          .map((r) => ({
-            ...r,
-            replies: r.replies.filter((c) => c.id !== id),
-          }));
-      if (now?.key === key && now.rows)
-        countReplies(
-          store,
-          parentKind,
-          parentId,
-          threadSize(prune(now.rows)) - threadSize(now.rows),
-        );
-      else countReplies(store, parentKind, parentId, -1);
-      setView((v) =>
-        v?.key === key && v.rows ? { ...v, rows: prune(v.rows) } : v,
+      const base = shownRows(latest.current);
+      countReplies(
+        store,
+        parentKind,
+        parentId,
+        base ? threadSize(prune(base, id)) - threadSize(base) : -1,
       );
+      const mine = pending();
+      mine.writes.delete(id);
+      mine.drops.set(id, ++order.current);
+      setView((v) => {
+        const rows = shownRows(v);
+        if (!rows) return v;
+        const now: View =
+          v?.key === key
+            ? v
+            : {
+                key,
+                status: "loading",
+                rows: null,
+                member: new Map(),
+                message: "",
+              };
+        return { ...now, rows: prune(rows, id) };
+      });
     },
-    [key, store, parentKind, parentId],
+    [key, store, parentKind, parentId, pending, shownRows],
   );
   const reload = useCallback(() => {
     setAttempt((n) => n + 1);

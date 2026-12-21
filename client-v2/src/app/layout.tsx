@@ -6,6 +6,7 @@ import "./product.css";
 import { fontVariables } from "../design-system/fonts";
 import type { ReactNode } from "react";
 import { AccessProvider } from "@/features/access";
+import { EntityScope } from "@/features/entities";
 export const metadata = {
   title: "ExpertBridge",
   robots: { index: false, follow: false },
@@ -18,7 +19,9 @@ export default function Layout({ children }: { children: ReactNode }) {
         <script src="/span/theme-boot.js" async blocking="render" />
       </head>
       <body>
-        <AccessProvider>{children}</AccessProvider>
+        <AccessProvider>
+          <EntityScope>{children}</EntityScope>
+        </AccessProvider>
       </body>
     </html>
   );

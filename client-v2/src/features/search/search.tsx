@@ -4,8 +4,6 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { trustedOrigin } from "@/contracts/origin";
-import { formatMoney, type JobPosting } from "@/contracts/job";
-import type { FeedPost } from "@/contracts/post";
 import {
   jobFilterParams,
   readJobFilters,
@@ -18,14 +16,21 @@ import {
 } from "@/contracts/profile";
 import { pageStore, recentOwner, saveRecent } from "@/browser/recent-searches";
 import { useAccess } from "../access";
-import { ago, Byline } from "../posts/post-card";
+import { present, useEntityStore, useStoreState } from "../entities";
+import { PostCard } from "../posts/post-card";
+import { useCardActions } from "../posts/mutations";
+import { JobCard } from "../jobs/jobs-feed";
 import { Avatar } from "../profiles/avatar";
 
 export type Kind = "p" | "u" | "jobs";
+/**
+ * Posts and jobs live in the viewer's store, so a vote, deletion or reply count made in search,
+ * a feed or a detail page is the same everywhere; results keep only their IDs and order.
+ */
 type Results =
-  | { kind: "p"; rows: FeedPost[] }
+  | { kind: "p"; ids: string[] }
   | { kind: "u"; rows: PersonResult[] }
-  | { kind: "jobs"; rows: JobPosting[] };
+  | { kind: "jobs"; ids: string[] };
 
 /**
  * C15–C17: the URL is the search state, so refresh, back and shared links reproduce results.
@@ -56,25 +61,33 @@ export function Search({ kind }: { kind: Kind }) {
     signature,
     attempt,
   ]);
+  const store = useEntityStore();
+  const state = useStoreState(store);
+  const cards = useCardActions(store);
   useEffect(() => {
-    if (!ready || !valid) return;
+    if (!ready || !valid || !store) return;
     let live = true;
     const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
+    const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
     import("@/browser/profiles")
-      .then(async (p): Promise<Results> =>
-        kind === "p"
-          ? { kind, rows: await p.searchPosts(session, api, query) }
-          : kind === "u"
-            ? { kind, rows: await p.searchPeople(session, api, query) }
-            : {
-                kind,
-                rows: await p.searchJobs(
-                  session,
-                  api,
-                  readJobFilters(new URLSearchParams(signature)),
-                ),
-              },
-      )
+      .then(async (p): Promise<Results> => {
+        if (kind === "p") {
+          const keep = store.begin("post");
+          const rows = await p.searchPosts(session, api, query);
+          keep(rows);
+          return { kind, ids: ids(rows) };
+        }
+        if (kind === "u")
+          return { kind, rows: await p.searchPeople(session, api, query) };
+        const keep = store.begin("job");
+        const rows = await p.searchJobs(
+          session,
+          api,
+          readJobFilters(new URLSearchParams(signature)),
+        );
+        keep(rows);
+        return { kind, ids: ids(rows) };
+      })
       .then((data) => {
         if (live) setResult({ key, data });
       })
@@ -84,9 +97,13 @@ export function Search({ kind }: { kind: Kind }) {
     return () => {
       live = false;
     };
-  }, [ready, valid, query, kind, signature, session, key]);
+  }, [ready, valid, query, kind, signature, session, key, store]);
   const current = result && result.key === key ? result : null;
   const failed = !!current && "error" in current;
+  const data = current && "data" in current ? current.data : null;
+  const posts = data?.kind === "p" ? present(state, "post", data.ids) : [];
+  const jobs = data?.kind === "jobs" ? present(state, "job", data.ids) : [];
+  const people = data?.kind === "u" ? data.rows : [];
   const go = (f: JobFilters) => {
     const q = searchQuery(f.query);
     const owner = recentOwner(access);
@@ -107,7 +124,12 @@ export function Search({ kind }: { kind: Kind }) {
   };
   const tabHref = (k: Kind) =>
     `/search/${k}` + (query ? "?query=" + encodeURIComponent(query) : "");
-  const count = current && "data" in current ? current.data.rows.length : 0;
+  const count = posts.length + jobs.length + people.length;
+  const returned = !data
+    ? 0
+    : data.kind === "u"
+      ? data.rows.length
+      : data.ids.length;
   const f = draft.filters;
   return (
     <div className="layout">
@@ -178,7 +200,7 @@ export function Search({ kind }: { kind: Kind }) {
             <p>
               {count} {count === 1 ? "result" : "results"} for “
               <bdi>{query}</bdi>”
-              {count >= searchLimit
+              {returned >= searchLimit
                 ? ` (the ${searchLimit} closest matches)`
                 : ""}
             </p>
@@ -196,84 +218,67 @@ export function Search({ kind }: { kind: Kind }) {
             Try again
           </button>
         )}
-        {current &&
-          "data" in current &&
-          current.data.kind === "p" &&
-          current.data.rows.map((post) => (
-            <article className="stack card" key={post.id}>
-              <Byline post={post} />
-              <h2 className="eb-h3">
-                <Link
-                  className="titleBtn"
-                  href={"/posts/" + post.id}
-                  dir="auto"
-                >
-                  {post.title}
-                </Link>
-              </h2>
-              <p className="eb-clamp" dir="auto">
-                {post.content}
-              </p>
-            </article>
-          ))}
-        {current &&
-          "data" in current &&
-          current.data.kind === "u" &&
-          current.data.rows.map((person) => (
-            <article className="stack card" key={person.id}>
-              <div className="by">
-                <Avatar photo={person.photo} initials={person.initials} />
-                <div>
-                  <b>
-                    <bdi>{person.name}</bdi>
-                  </b>
-                  {person.username && (
-                    <small className="mono">
-                      @<bdi>{person.username}</bdi>
-                    </small>
-                  )}
-                  {person.jobTitle && <small>{person.jobTitle}</small>}
-                </div>
+        {(posts.length > 0 || jobs.length > 0) && (
+          <p role="alert" className={cards.notice ? "alert" : undefined}>
+            {cards.notice}
+          </p>
+        )}
+        {posts.map((post) => (
+          <PostCard
+            key={post.id}
+            post={post}
+            href={"/posts/" + post.id}
+            canVote={cards.canVote}
+            busy={cards.voting === post.id}
+            onVote={(d) => {
+              cards.vote(post, d);
+            }}
+            remove={cards.remove(post)}
+          />
+        ))}
+        {people.map((person) => (
+          <article className="stack card" key={person.id}>
+            <div className="by">
+              <Avatar photo={person.photo} initials={person.initials} />
+              <div>
+                <b>
+                  <bdi>{person.name}</bdi>
+                </b>
+                {person.username && (
+                  <small className="mono">
+                    @<bdi>{person.username}</bdi>
+                  </small>
+                )}
+                {person.jobTitle && <small>{person.jobTitle}</small>}
               </div>
-              {person.bio && (
-                <p className="eb-clamp" dir="auto">
-                  {person.bio}
-                </p>
-              )}
-              <Link
-                className="action"
-                href={"/profile/" + person.id}
-                aria-label={"View profile: " + person.name}
-              >
-                View profile
-              </Link>
-            </article>
-          ))}
-        {current &&
-          "data" in current &&
-          current.data.kind === "jobs" &&
-          current.data.rows.map((job) => (
-            <article className="stack card" key={job.id}>
-              <div className="between">
-                <span className="small muted">
-                  <bdi>{job.area}</bdi>
-                </span>
-                <b className="mono">{formatMoney(job.budget)}</b>
-              </div>
-              <h2 className="eb-h3">
-                <Link className="titleBtn" href={"/job/" + job.id} dir="auto">
-                  {job.title}
-                </Link>
-              </h2>
+            </div>
+            {person.bio && (
               <p className="eb-clamp" dir="auto">
-                {job.content}
+                {person.bio}
               </p>
-              <small>
-                <bdi>{job.author.name}</bdi>
-                {job.createdAt ? " · " + ago(job.createdAt) : ""}
-              </small>
-            </article>
-          ))}
+            )}
+            <Link
+              className="action"
+              href={"/profile/" + person.id}
+              aria-label={"View profile: " + person.name}
+            >
+              View profile
+            </Link>
+          </article>
+        ))}
+        {jobs.map((job) => (
+          <JobCard
+            key={job.id}
+            job={job}
+            href={"/job/" + job.id}
+            canVote={cards.canVote}
+            busy={cards.voting === job.id}
+            onVote={(d) => {
+              cards.vote(job, d);
+            }}
+            remove={cards.remove(job)}
+          />
+        ))}
       </div>
       <aside className="stack airy">
         {kind === "jobs" ? (
