@@ -62,7 +62,8 @@ type Scope = {
   /** Authoritative rows once this viewer's read succeeded; null until then. */
   rows: ThreadRow[] | null;
   member: Map<string, MemberComment>;
-  patch: (c: MemberComment) => void;
+  /** Merge the given fields into this viewer's copy of one comment; other fields are kept. */
+  patch: (id: string, fields: Partial<MemberComment>) => void;
   write: (w: Written) => void;
   drop: (id: string) => void;
   reload: () => void;
@@ -178,12 +179,16 @@ export function CommentScope({
   }, [viewer, key, attempt, session, api, parentKind, parentId, pending]);
   const current = view?.key === key ? view : null;
   const patch = useCallback(
-    (c: MemberComment) => {
-      setView((now) =>
-        now?.key === key
-          ? { ...now, member: new Map(now.member).set(c.id, c) }
-          : now,
-      );
+    (id: string, fields: Partial<MemberComment>) => {
+      setView((now) => {
+        const known = now?.key === key ? now.member.get(id) : undefined;
+        return now && known
+          ? {
+              ...now,
+              member: new Map(now.member).set(id, { ...known, ...fields }),
+            }
+          : now;
+      });
     },
     [key],
   );
@@ -457,14 +462,24 @@ export function CommentTools({
     if (!scope || !member || !mine || busy) return;
     setBusy(true);
     setNotice("");
-    scope.patch(applyVote(mine, direction));
+    // Only the vote is written, kept and rolled back: an edit of this comment saved while the
+    // vote was in flight is never replaced by the vote's older copy of the text (L3).
+    const votes = (c: MemberComment) => ({
+      upvotes: c.upvotes,
+      downvotes: c.downvotes,
+      vote: c.vote,
+    });
+    scope.patch(id, votes(applyVote(mine, direction)));
     try {
       const c = await import("@/browser/comments");
       scope.patch(
-        await c.voteComment(member.session, member.origin, id, direction),
+        id,
+        votes(
+          await c.voteComment(member.session, member.origin, id, direction),
+        ),
       );
     } catch (error) {
-      scope.patch(mine);
+      scope.patch(id, votes(mine));
       await fail(error);
     } finally {
       setBusy(false);
