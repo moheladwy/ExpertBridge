@@ -1,0 +1,62 @@
+# P3 release readiness (#413)
+
+Status: **ready for owner sign-off**, with the open items listed at the end. Owner and release
+authority: repository owner (@moheladwy). Rollback window: 21 days. Performance bar set by the
+owner: the new client must clearly outperform the legacy client and be less buggy.
+
+## 1. Scope delivered
+
+- All 27 named routes plus the not-found page (C01–C28) are served by `client-v2/`, built on the
+  #462 Span components. `client/` and `server/` are unchanged on this branch.
+- Legacy parity audit: every RTK Query query and mutation used by `client/src/views` has a v2
+  equivalent (comments, replies to comments, votes on posts/jobs/comments, owner edit/delete,
+  media on posts/jobs/comments, discovery panels, offers, applications, project lifecycle, chat,
+  notifications, profiles, search, onboarding).
+- Pre-existing backend defects found during the migration that also affect the legacy client are
+  tracked separately: #467 (offers require a GUID area), #468 (anonymous endpoints expose email and
+  phone; v2 drops them in its projections), #469 (job comment notification links).
+
+## 2. Verification
+
+| Gate              | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clean checkout    | Fresh clone, `npm ci --engine-strict`, typecheck, lint, unit (89), contracts (2), boundaries, browser flows (22 groups), visual (9), loopback hubs/media (3), hosting front-door proof. See `docs/RELEASE.md` §1.                                                                                                                                                                                                                                                 |
+| CI on PR #470     | Client v2 workflows (Span gallery, Next routes and SignalR, offline TLS restore), CodeQL (all languages) and the Netlify check pass.                                                                                                                                                                                                                                                                                                                              |
+| Code scanning     | CodeQL: 0 open alerts (3 `js/bad-tag-filter` fixed). Codacy: 190 → 1; the remaining item is a Semgrep SSRF pattern on the single server-side reader whose target is a fixed API path on the configured origin with a GUID-validated id (false positive; needs dismissal in Codacy by the owner).                                                                                                                                                                  |
+| Connected staging | Isolated stack (own Firebase project `expertbridge-stg-413`, API, database, storage): per-wave real flows W2–W6 (sign-up/verification/onboarding, posts, jobs/applications/hire/project lifecycle, profiles/search, comments/votes/deletes, live notifications, 404). Final candidate `78f3d165`: W4, W5 and W6 connected checks pass; one W4 run right after a container restart timed out waiting for the hirer approval button and the next three runs passed. |
+| Restore           | `tests/hosting/clean-proof.sh`: Vite → Next → Vite behind a TLS front door with byte verification on every release candidate; P1 Netlify deploy switch rehearsed on the staging site.                                                                                                                                                                                                                                                                             |
+| Accessibility     | axe audits inside every browser flow and at seven widths in both themes for C01, C02, C04, C07, C15, C21–C25; keyboard/focus checks in the Span visual suite.                                                                                                                                                                                                                                                                                                     |
+
+## 3. Performance (legacy Vite → client-v2)
+
+Same isolated API and data, guest documents, mobile profile 390×844 @3×, 4× CPU slowdown, 150 ms
+RTT / 1.6 Mbps down / 750 kbps up, cold cache. Seven interleaved paired runs per route (order
+alternates each run); medians. Raw and summary data: `P3-performance.json`; harness:
+`P3-performance.cjs`. FCP/LCP/TBT/TTFB in ms, JS in KB transferred.
+
+| Route                  | FCP         | LCP          | TBT        | CLS       | JS         | TTFB      |
+| ---------------------- | ----------- | ------------ | ---------- | --------- | ---------- | --------- |
+| Landing `/`            | 8376 → 1176 | 11364 → 1176 | 760 → 586  | 0.215 → 0 | 1251 → 375 | 154 → 156 |
+| Feed `/home`           | 7956 → 852  | 18656 → 852  | 748 → 614  | 0 → 0     | 1269 → 363 | 154 → 158 |
+| Post `/posts/:id`      | 7528 → 1320 | 9336 → 1320  | 1277 → 710 | 0 → 0     | 1275 → 368 | 156 → 370 |
+| Jobs `/jobs`           | 7764 → 1272 | 9248 → 1272  | 861 → 589  | 0 → 0     | 1265 → 367 | 155 → 161 |
+| Job `/job/:id`         | 7624 → 1328 | 10108 → 1328 | 919 → 527  | 0 → 0.024 | 1277 → 373 | 157 → 243 |
+| Profile `/profile/:id` | 7808 → 1184 | 9200 → 3432  | 1002 → 935 | 0 → 0     | 1270 → 364 | 155 → 161 |
+| Search `/search/u`     | 8104 → 868  | 8744 → 2308  | 983 → 540  | 0.017 → 0 | 1254 → 359 | 161 → 160 |
+
+Largest contentful paint is 2.7×–22× faster on every route, JavaScript is about 71% smaller,
+main-thread blocking is lower everywhere, and layout shift stays within the "good" 0.1 limit (0 on
+six routes). Post and job documents have a higher TTFB because they are rendered on the server with
+their public content (visible without JavaScript and to crawlers); the legacy client returns an
+empty shell and fetches afterwards. Fixes made during this review: reserved layout space for
+browser-loaded lists, `next/font` with metric-matched fallbacks, and one shared showcase read per
+process.
+
+## 4. Open items before P4
+
+1. Owner dismisses the last Codacy finding (or approves an admin merge) and approves PR #470.
+2. Choose the cutover window. Within seven days before it: lock auto-publishing on the
+   `expert-bridge` site, pin and archive the current Vite deploy, rerun the staging restore
+   rehearsal, then follow `docs/RELEASE.md` §5.
+3. Production configuration: API CORS, Firebase authorized domains and storage CORS must include
+   the production origin (already true for the current origin, which is kept).
