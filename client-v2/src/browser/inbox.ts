@@ -3,6 +3,7 @@ import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import type { Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
 import { safeReturn } from "../contracts/return-to";
+import { entityId } from "../contracts/entity";
 export type Notice = {
   id: string;
   message: string;
@@ -10,15 +11,21 @@ export type Notice = {
   createdAt: string | null;
   href: string | null;
 };
+// The API's comment links, rooted (/posts/:id/#comment-:id) or relative (comment votes emit
+// posts/:id/#comment-:id). Job threads use /jobPostings/:id, which no client route serves.
+const commentLink = /^\/?(posts|jobPostings)\/([^/#?]+)\/?#comment-([^/#?]+)$/;
 // Raw action URLs never leave this boundary: only validated internal routes (with anchors) do.
 export function noticeHref(value: unknown) {
   if (typeof value !== "string") return null;
-  // The API links job-question notices to /jobPostings/:id, which no client route serves.
-  const path = value.replace(
-    /^\/jobPostings\/([A-Za-z0-9_-]{1,80})\/?#comment-/,
-    "/job/$1#comment-",
-  );
-  return safeReturn(path, "") || null;
+  const comment = commentLink.exec(value);
+  if (comment) {
+    const [, kind, parent, id] = comment;
+    if (!entityId(parent) || !entityId(id)) return null;
+    return `${kind === "posts" ? "/posts/" : "/job/"}${parent}#comment-${id}`;
+  }
+  // Every other target must already be rooted; relative paths would resolve against /notifications.
+  if (!value.startsWith("/")) return null;
+  return safeReturn(value, "") || null;
 }
 export function observeInbox(
   session: Session,
