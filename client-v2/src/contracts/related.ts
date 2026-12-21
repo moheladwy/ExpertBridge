@@ -1,4 +1,5 @@
 import { entityId } from "./entity";
+import { formatMoney } from "./job";
 
 export type RelatedKind =
   | "similar-posts"
@@ -21,11 +22,6 @@ export type RelatedItem = {
   reputation: number | null;
 };
 
-const usd = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
 const str = (v: unknown, max = 160) =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
 const date = (v: unknown) =>
@@ -89,8 +85,11 @@ export function projectRelated(
       const id = str(r.jobPostingId);
       if (!entityId(id) || id === exclude || !str(r.title)) continue;
       const budget =
-        typeof r.budget === "number" && Number.isFinite(r.budget)
-          ? usd.format(r.budget)
+        typeof r.budget === "number" &&
+        Number.isFinite(r.budget) &&
+        r.budget >= 0
+          ? // The one budget display of every job surface (#413 L8).
+            formatMoney(r.budget)
           : "";
       out.push({
         id,

@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { observeVerdict } from "@/browser/visibility";
 import { Icon } from "@/design-system/identity";
 import { withReturn } from "@/contracts/return-to";
 import { threadSize } from "@/contracts/discussion";
@@ -28,12 +29,24 @@ export function Unavailable({
   noun: "post" | "job";
   children: ReactNode;
 }) {
-  // Only the resource's own read decides; a failed thread read hides just the thread.
   const { snapshot } = useEntity(kind, id);
+  // The thread read is the API's public-visibility read: its 403 or 404 is newer than the
+  // server's proof and withholds the item on every surface (document body and title through
+  // features/visibility ProofGate, cards and panels). A transient failure hides just the thread.
+  const scope = useThreadScope();
+  const thread =
+    scope?.parent.kind === kind &&
+    scope.parent.id === id &&
+    (scope.status === "missing" || scope.status === "denied")
+      ? scope.status
+      : null;
+  useEffect(() => {
+    if (thread) observeVerdict(kind, id, thread);
+  }, [thread, kind, id]);
   const gone =
     snapshot.status === "missing" || snapshot.status === "denied"
       ? snapshot.status
-      : null;
+      : thread;
   if (!gone) return <>{children}</>;
   return (
     <section className="stack card" aria-labelledby="gone-title">

@@ -82,7 +82,7 @@ test("posts and jobs keep author, date and relevance context", () => {
     [
       "Nour Hassan",
       "2026-12-02T10:00:00Z",
-      "Zamalek · $120",
+      "Zamalek · $120.00",
       75,
       "/job/" + id(2),
     ],

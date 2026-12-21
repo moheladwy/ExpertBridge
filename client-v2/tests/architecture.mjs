@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { audit } from "./a11y.mjs";
 import { profileDocs } from "./profiles-browser.mjs";
+import { visibilityFlow } from "./visibility-browser.mjs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -90,8 +91,11 @@ const job = {
   downvotes: 0,
   comments: 0,
 };
+// A browser flow may answer the Next server's reads itself (tests/visibility-browser.mjs).
+let serverHook = null;
 const api = createServer((req, res) => {
   requests.push({ url: req.url, headers: req.headers });
+  if (serverHook?.(req, res)) return;
   // A throttled API names when to retry; the document's 429 must carry it (J23).
   const writeHead = res.writeHead.bind(res);
   res.writeHead = (code, headers) =>
@@ -585,6 +589,12 @@ try {
   console.log(
     "PASS K5 revocation: soft Back (both job and post aliases), cold HTML/Flight, jobs feed, post feed Back, job search, discovery and showcase",
   );
+  await visibilityFlow({
+    browser,
+    site,
+    origin,
+    setServer: (hook) => (serverHook = hook),
+  });
 } finally {
   next.kill();
   api.close();
