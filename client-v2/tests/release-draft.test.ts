@@ -1,8 +1,9 @@
-// #413 third ruling: L6 (reproducible Netlify CLI install) and the J29 release gaps (a draft on a
-// new Netlify project, build/runtime separation on the adapter, owner-gated proofs).
+// #413 third ruling: L6 (reproducible Netlify CLI install), the J29 release gaps (a draft on a
+// new Netlify project, build/runtime separation on the adapter, owner-gated proofs) and the J10
+// decision record.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const read = (path: string) => readFileSync(path, "utf8");
 /** The text of a markdown section, from its heading to the next heading of the same level. */
@@ -169,4 +170,29 @@ test("J29: the owner-gated proofs are listed: client 403, hydration, hosted medi
   );
   for (const proof of [/403/, /hydration/i, /media/i, /timings/i, /restore/i])
     assert.match(section(p3, /Open items/), proof);
+});
+
+test("J10: the viewer-cache decision record states the exception and points at existing tests", () => {
+  const adr = read("docs/adr/0001-viewer-cache.md");
+  assert.match(adr, /createSlice/);
+  assert.match(adr, /configureStore/);
+  assert.match(adr, /createApi/);
+  for (const reason of [
+    /cursor/i,
+    /held append/i,
+    /warm Back/i,
+    /evict/i,
+    /generation/i,
+  ])
+    assert.match(adr, reason);
+  assert.match(adr, /design exception/i);
+  assert.match(adr, /owner/i);
+  const tests = [...adr.matchAll(/`(tests\/[\w./-]+)`/g)].map((m) => m[1]);
+  assert.ok(tests.length >= 5, "the guarantees name their tests");
+  for (const path of tests) assert.ok(existsSync(path), path);
+  // Quoted test titles exist in the files they are attributed to.
+  for (const [, file, title] of adr.matchAll(
+    /`(tests\/[\w.-]+\.test\.tsx?)` "([^"]+?)(?:…)?"/g,
+  ))
+    assert.ok(read(file).includes(title), `${file}: ${title}`);
 });

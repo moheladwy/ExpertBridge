@@ -100,3 +100,5 @@ in the server function instead of being served from the CDN.
 5. Search indexing stays off (`noindex` on every route) until the owner approves it per route.
 6. Backend: apply public visibility to job detail, feed, search and discovery reads. Until then
    client v2 spends one anonymous comment read per job card to prove each job is public.
+7. Viewer cache design exception (#413 J10): the owner accepts or rejects
+   `docs/adr/0001-viewer-cache.md` (per-tree Redux Toolkit slice store instead of `createApi`).
