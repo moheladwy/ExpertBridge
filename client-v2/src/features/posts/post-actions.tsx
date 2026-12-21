@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Icon } from "@/design-system/identity";
-import { withReturn } from "@/contracts/return-to";
+import { SignInHere } from "../return-here";
 import { threadSize } from "@/contracts/discussion";
 import { useAccess } from "../access";
 import { ShareTool } from "../share";
@@ -127,14 +127,14 @@ export function PostActions({
             {net} net votes
           </span>
         ) : (
-          <Link
+          <SignInHere
             className="tool"
-            href={withReturn("/login", self)}
+            self={self}
             aria-label={`Sign in to vote, ${net} net votes`}
           >
             <Icon name="arrow-up" />
             {net} net votes
-          </Link>
+          </SignInHere>
         )}
         <a className="tool" href="#replies">
           <Icon name="message-square" />

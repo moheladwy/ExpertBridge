@@ -1,6 +1,5 @@
 "use client";
 import { asyncEvent } from "@/features/async-event";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -22,7 +21,7 @@ import {
   type ThreadRow,
 } from "@/contracts/discussion";
 import { applyVote } from "@/contracts/post";
-import { withReturn } from "@/contracts/return-to";
+import { SignInHere } from "./return-here";
 import type { Parent, Written } from "@/browser/comments";
 import { useAccess } from "./access";
 import type { Member } from "./member-gate";
@@ -440,14 +439,15 @@ export function CommentTools({
               {net}
             </span>
           ) : (
-            <Link
+            <SignInHere
               className="tool"
-              href={withReturn("/login", scope.self + "#comment-" + id)}
+              self={scope.self}
+              fragment={`#comment-${id}`}
               aria-label={`Sign in to vote, ${net} net votes`}
             >
               <Icon name="arrow-up" />
               {net}
-            </Link>
+            </SignInHere>
           )}
         </div>
       </>
@@ -621,7 +621,7 @@ export function CommentTools({
 }
 type Copy = {
   signIn: string;
-  anchor: string;
+  anchor: `#${string}`;
   label: string;
   action: string;
   empty: string;
@@ -655,12 +655,9 @@ export function CommentForm({
   if (access.kind !== "ready")
     return access.kind === "checking" ? null : (
       <p>
-        <Link
-          className="action"
-          href={withReturn("/login", self + copy.anchor)}
-        >
+        <SignInHere className="action" self={self} fragment={copy.anchor}>
           {copy.signIn}
-        </Link>
+        </SignInHere>
       </p>
     );
   return <MemberCommentForm member={access} parent={parent} copy={copy} />;

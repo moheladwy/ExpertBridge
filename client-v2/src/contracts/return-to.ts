@@ -110,6 +110,29 @@ export function safeReturn(
   return found.path + url.search + url.hash;
 }
 
+const documentOf = (destination: string) => destination.split(/[?#]/)[0];
+const withoutFragment = (destination: string) => destination.split("#")[0];
+
+/**
+ * Where an action on the current document returns after sign-in: the validated current address
+ * (path, query and fragment) when it is this document, `self` otherwise (a different, stale or
+ * unreadable address). Only an intentional target `fragment` (the form or comment the action is
+ * about) replaces the current fragment; everything else about the page is kept. "" when `self`
+ * itself is not a valid destination.
+ */
+export function returnHere(
+  current: string | null | undefined,
+  self: string,
+  fragment?: `#${string}`,
+) {
+  const own = safeReturn(self, "");
+  if (!own) return "";
+  const here = safeReturn(current, "");
+  const base = here && documentOf(here) === documentOf(own) ? here : own;
+  if (!fragment) return base;
+  return safeReturn(withoutFragment(base) + fragment, withoutFragment(base));
+}
+
 /** Build an auth-route link that carries a validated destination. */
 export function withReturn(
   route: "/login" | "/signup" | "/verify-email" | "/onboarding",
