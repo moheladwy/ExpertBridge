@@ -1,44 +1,24 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import {
-  applyVote,
   feedOrders,
-  mergePosts,
   orderPosts,
   type FeedOrder,
   type FeedPost,
 } from "@/contracts/post";
-import { trustedOrigin } from "@/contracts/origin";
 import { withReturn } from "@/contracts/return-to";
-import type { Cursor } from "@/browser/posts";
+import type { EntityStore } from "@/browser/entity-store";
 import { useAccess } from "../access";
+import { useEntityStore, useStoreState, useViewer } from "../entities";
+import { AutoPage, useWarmScroll } from "../paging";
 import { PostCard } from "./post-card";
-
-type Warm = {
-  posts: FeedPost[];
-  cursor: Cursor | null;
-  order: FeedOrder;
-  scroll: number;
-  at: number;
-};
-// Survives client navigation only; one entry per viewer so accounts never share a feed.
-const warm = new Map<string, Warm>();
-const warmFor = 5 * 60_000;
-export function forgetFeeds() {
-  warm.clear();
-}
+import { removePost, votePost } from "./mutations";
 
 export function Feed() {
-  const access = useAccess();
-  const viewer =
-    access.kind === "ready"
-      ? access.session.uid
-      : access.kind === "checking"
-        ? null
-        : "guest";
-  if (!viewer)
+  const store = useEntityStore();
+  if (!store)
     return (
       <div className="stack airy">
         <div className="headingline">
@@ -49,93 +29,52 @@ export function Feed() {
         </p>
       </div>
     );
-  return <FeedList key={viewer} viewer={viewer} />;
+  // A new viewer generation gets a new store, so a list never outlives its account.
+  return <FeedList key={store.id} store={store} />;
 }
 
-function FeedList({ viewer }: { viewer: string }) {
+function FeedList({ store }: { store: EntityStore }) {
   const access = useAccess();
-  const session = access.kind === "ready" ? access.session : null;
-  const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
-  // Restore the list and position after back navigation instead of refetching page one.
-  const [saved] = useState(() => {
-    const w = warm.get(viewer);
-    return w && Date.now() - w.at < warmFor ? w : null;
-  });
-  const [posts, setPosts] = useState<FeedPost[]>(saved?.posts ?? []);
-  const [cursor, setCursor] = useState<Cursor | null>(saved?.cursor ?? null);
-  const [order, setOrder] = useState<FeedOrder>(saved?.order ?? "Recommended");
-  const [state, setState] = useState<"idle" | "loading" | "error" | "done">(
-    saved ? (saved.cursor ? "idle" : "done") : "loading",
-  );
+  const { session, api, member } = useViewer();
+  const state = useStoreState(store);
+  const feed = state.feeds.post;
   const [voting, setVoting] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const live = useRef(0);
-  const snapshot = useRef({ posts, cursor, order });
-  useEffect(() => {
-    snapshot.current = { posts, cursor, order };
-  });
-
-  const load = useCallback(
-    async (from: Cursor | null, reset: boolean) => {
-      const run = ++live.current;
-      try {
-        const { loadFeed, firstCursor } = await import("@/browser/posts");
-        const page = await loadFeed(session, api, from ?? firstCursor);
-        if (run !== live.current) return;
-        setPosts((now) => (reset ? page.posts : mergePosts(now, page.posts)));
-        setCursor(page.cursor);
-        setState(page.cursor ? "idle" : "done");
-      } catch {
-        if (run === live.current) setState("error");
-      }
-    },
-    [session, api],
-  );
-  const more = (from: Cursor | null, reset: boolean) => {
-    setState("loading");
-    void load(from, reset);
-  };
-
-  useEffect(() => {
-    const runs = live;
-    const frame = requestAnimationFrame(() => {
-      if (saved) window.scrollTo(0, saved.scroll);
-      else void load(null, true);
+  const more = () =>
+    void store.loadMore("post", async (cursor) => {
+      const { loadFeed, firstCursor } = await import("@/browser/posts");
+      const page = await loadFeed(session, api, cursor ?? firstCursor);
+      return { rows: page.posts, cursor: page.cursor };
     });
-    return () => {
-      cancelAnimationFrame(frame);
-      runs.current++;
-      const now = snapshot.current;
-      if (now.posts.length)
-        warm.set(viewer, { ...now, scroll: window.scrollY, at: Date.now() });
-    };
-  }, [viewer, load, saved]);
+  const first = useRef(more);
+  useEffect(() => store.acquire("post"), [store]);
+  useEffect(() => {
+    // The first page is requested once per store; later pages follow the reader.
+    if (!store.getState().feeds.post.started) first.current();
+  }, [store]);
+  useWarmScroll(feed.started && feed.ids.length ? feed.scroll : null, (y) => {
+    store.setScroll("post", y);
+  });
 
   async function vote(post: FeedPost, direction: "up" | "down") {
     if (!session || voting) return;
     setVoting(post.id);
     setNotice("");
-    const before = post;
-    setPosts((now) =>
-      now.map((p) => (p.id === post.id ? applyVote(p, direction) : p)),
-    );
     try {
-      const { vote } = await import("@/browser/posts");
-      const fresh = await vote(session, api, post.id, direction);
-      setPosts((now) => now.map((p) => (p.id === fresh.id ? fresh : p)));
+      await votePost(store, session, api, post, direction);
     } catch (error) {
-      setPosts((now) => now.map((p) => (p.id === before.id ? before : p)));
-      const { failureCopy, ApiFailure } = await import("@/browser/api");
-      setNotice(
-        error instanceof ApiFailure
-          ? failureCopy[error.kind]
-          : failureCopy.unavailable,
-      );
+      const { describeFailure } = await import("@/browser/failures");
+      setNotice(describeFailure(error));
     } finally {
       setVoting(null);
     }
   }
 
+  const posts = feed.ids.flatMap((id) => {
+    const p = state.post.get(id)?.value;
+    return p ? [p] : [];
+  });
+  const order = feed.order as FeedOrder;
   const shown = orderPosts(posts, order);
   const ask =
     access.kind === "ready"
@@ -158,7 +97,7 @@ function FeedList({ viewer }: { viewer: string }) {
             className={o === order ? "tab selected" : "tab"}
             aria-pressed={o === order}
             onClick={() => {
-              setOrder(o);
+              store.setOrder("post", o);
             }}
           >
             {o}
@@ -180,43 +119,47 @@ function FeedList({ viewer }: { viewer: string }) {
           canVote={Boolean(session)}
           busy={voting === post.id}
           onVote={(d) => void vote(post, d)}
+          remove={
+            member && session && post.author.profileId === member.profileId
+              ? () => removePost(store, session, api, post.id)
+              : undefined
+          }
         />
       ))}
-      <div role="status" aria-live="polite" className="stack">
-        {state === "loading" ? (
-          <p className="muted">Loading questions…</p>
-        ) : state === "error" ? (
-          <div className="stack card">
-            <p>Questions could not load.</p>
-            <button
-              type="button"
-              className="btn outline"
-              onClick={() => {
-                more(posts.length ? cursor : null, !posts.length);
-              }}
-            >
-              Try again
-            </button>
-          </div>
-        ) : state === "done" && posts.length === 0 ? (
-          <div className="stack card">
-            <p>No questions yet. Be the first to ask.</p>
-          </div>
-        ) : state === "done" ? (
-          <p className="small muted">You’re all caught up.</p>
-        ) : null}
-      </div>
-      {state === "idle" && cursor && (
+      {feed.cursor && (feed.status === "idle" || feed.status === "loading") && (
+        // Stays in place while a page loads (automatic or manual); a second press joins the
+        // same request instead of starting another.
         <button
           type="button"
           className="btn outline"
-          onClick={() => {
-            more(cursor, false);
-          }}
+          aria-busy={feed.status === "loading" || undefined}
+          onClick={more}
         >
           Show more questions
         </button>
       )}
+      <div role="status" aria-live="polite" className="stack">
+        {feed.status === "loading" ? (
+          <p className="muted">Loading questions…</p>
+        ) : feed.status === "error" ? (
+          <div className="stack card">
+            <p>Questions could not load.</p>
+            <button type="button" className="btn outline" onClick={more}>
+              Try again
+            </button>
+          </div>
+        ) : feed.status === "done" && posts.length === 0 ? (
+          <div className="stack card">
+            <p>No questions yet. Be the first to ask.</p>
+          </div>
+        ) : feed.status === "done" ? (
+          <p className="small muted">You’re all caught up.</p>
+        ) : null}
+      </div>
+      <AutoPage
+        enabled={feed.status === "idle" && posts.length > 0}
+        onVisible={more}
+      />
     </div>
   );
 }

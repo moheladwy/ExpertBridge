@@ -23,6 +23,7 @@ import { useAccess, useAttempt } from "./access";
 import { BrandMark } from "./art";
 import { SearchLauncher } from "./search/search-dialog";
 import "./site-parts.css";
+import { UnreadBadge } from "./unread-badge";
 
 const guestLinks = [
   { href: "/AboutUs", label: "About us" },
@@ -258,6 +259,7 @@ export function SiteHeader() {
           {items(false)}
         </nav>
         <div className="end">
+          <UnreadBadge />
           <SearchLauncher owner={recentOwner(access)} member={ready} />
           <ThemeMenu />
           <span className="wideOnly row">

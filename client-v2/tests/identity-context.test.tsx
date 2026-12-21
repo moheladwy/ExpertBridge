@@ -108,9 +108,16 @@ test("J17: identity reconciliation forwards an approved provider photo only", as
     photoURL,
     getIdToken: async () => "t",
   });
-  await reconcile(principal("photo-1", google), "http://127.0.0.1:3472", send);
+  const { SessionOwner } = await import("../src/browser/session");
   await reconcile(
-    principal("photo-2", "https://tracker.example/p.png"),
+    new SessionOwner().begin(principal("photo-1", google)),
+    "http://127.0.0.1:3472",
+    send,
+  );
+  await reconcile(
+    new SessionOwner().begin(
+      principal("photo-2", "https://tracker.example/p.png"),
+    ),
     "http://127.0.0.1:3472",
     send,
   );

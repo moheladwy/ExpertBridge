@@ -6,7 +6,7 @@ const profile = "8f5a6c1e-1b2c-4d3e-8f90-123456789abd";
 
 export async function notificationsFlow(browser, site, origin, postId) {
   const commentId = postId.slice(0, -1) + "1";
-  const ids = [1, 2, 3, 4].map((n) => postId.slice(0, -2) + "a" + n);
+  const ids = [1, 2, 3, 4, 5, 6].map((n) => postId.slice(0, -2) + "a" + n);
   const now = Date.now();
   const rows = [
     {
@@ -34,6 +34,15 @@ export async function notificationsFlow(browser, site, origin, postId) {
       actionUrl: "/my-jobs",
     },
     {
+      // Comment-vote notices carry a relative URL (NotificationFacade.cs:128-129).
+      id: ids[4],
+      recipientId: profile,
+      message: "Your comment received a new vote",
+      isRead: true,
+      createdAt: new Date(now - 7200_000).toISOString(),
+      actionUrl: `posts/${postId}/#comment-${commentId}`,
+    },
+    {
       id: "foreign",
       recipientId: "someone-else",
       message: "Not yours",
@@ -43,6 +52,7 @@ export async function notificationsFlow(browser, site, origin, postId) {
   ];
   const calls = [];
   const sockets = [];
+  const hub = { down: true };
   const ctx = await browser.newContext({ serviceWorkers: "block" });
   const account = {
     localId: "w6-user",
@@ -91,14 +101,16 @@ export async function notificationsFlow(browser, site, origin, postId) {
       if (/^\/api\/notifications\/[^/]+\/read$/.test(url.pathname))
         return reply({}, 204);
       if (url.pathname === "/api/notificationsHub/negotiate")
-        return reply({
-          connectionId: "notice-socket-" + sockets.length,
-          connectionToken: "t" + sockets.length,
-          negotiateVersion: 1,
-          availableTransports: [
-            { transport: "WebSockets", transferFormats: ["Text"] },
-          ],
-        });
+        return hub.down
+          ? reply({}, 503)
+          : reply({
+              connectionId: "notice-socket-" + sockets.length,
+              connectionToken: "t" + sockets.length,
+              negotiateVersion: 1,
+              availableTransports: [
+                { transport: "WebSockets", transferFormats: ["Text"] },
+              ],
+            });
       return reply({}, 404);
     });
     const page = await ctx.newPage();
@@ -144,7 +156,22 @@ export async function notificationsFlow(browser, site, origin, postId) {
     await page.getByLabel("Password").fill("local-only");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.waitForURL(site + "/notifications");
+    // J7: the inbox reads over REST while the hub is down, and the shell shows the count.
     await page.getByText("2 unread").waitFor();
+    await page.getByText(/Live updates are offline/).waitFor();
+    assert.equal(sockets.length, 0);
+    // The shell badge: a link whose accessible name carries the exact unread count.
+    const bell = (name) =>
+      page.locator(`header a.eb-bell[aria-label="${name}"]`);
+    await bell("Notifications, 2 unread").waitFor();
+    assert.equal(await bell("Notifications, 2 unread").innerText(), "2");
+    hub.down = false;
+    await page.getByRole("button", { name: "Reconnect" }).click();
+    await page
+      .getByText(/Live updates are offline|Connecting to live updates/)
+      .first()
+      .waitFor({ state: "detached" });
+    assert.equal(sockets.length, 1, "joined the hub once it came back");
     assert.equal(
       await page.getByText("Not yours").count(),
       0,
@@ -153,6 +180,13 @@ export async function notificationsFlow(browser, site, origin, postId) {
     assert.equal(
       await page
         .getByRole("link", { name: "Dina replied to your question" })
+        .getAttribute("href"),
+      `/posts/${postId}#comment-${commentId}`,
+    );
+    // J30: the relative comment-vote link resolves to the canonical rooted anchor.
+    assert.equal(
+      await page
+        .getByRole("link", { name: "Your comment received a new vote" })
         .getAttribute("href"),
       `/posts/${postId}#comment-${commentId}`,
     );
@@ -189,6 +223,7 @@ export async function notificationsFlow(browser, site, origin, postId) {
       true,
       "Newest first",
     );
+    await bell("Notifications, 3 unread").waitFor();
     await page.getByRole("button", { name: "Mark as read" }).first().click();
     await page.getByText("2 unread").waitFor();
     assert.ok(
@@ -197,13 +232,38 @@ export async function notificationsFlow(browser, site, origin, postId) {
           c.m === "PATCH" && c.path === `/api/notifications/${ids[3]}/read`,
       ),
     );
+    // One session-owned count across routes: no re-read on navigation.
+    const reads = () =>
+      calls.filter((c) => c.m === "GET" && c.path === "/api/notifications")
+        .length;
+    const readsBefore = reads();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .first()
+      .getByRole("link", { name: "Home" })
+      .click();
+    await page.waitForURL(site + "/home");
+    await bell("Notifications, 2 unread").waitFor();
+    await bell("Notifications, 2 unread").click();
+    await page.waitForURL(site + "/notifications");
+    await page.getByText("2 unread").waitFor();
+    assert.equal(reads(), readsBefore, "the shared inbox is not re-read");
     await page.getByRole("button", { name: "Mark all as read" }).click();
     await page.getByText("You’re all caught up.").waitFor();
+    await bell("Notifications").waitFor();
     assert.ok(
       calls.some((c) => c.m === "PATCH" && c.path === "/api/notifications"),
     );
 
-    // Reconnect: dropped socket goes offline, the member can rejoin, and reads stay reconciled.
+    // Reconnect: a notice created while the hub is away arrives through the catch-up read.
+    rows.push({
+      id: ids[5],
+      recipientId: profile,
+      message: "Catch-up notice",
+      isRead: false,
+      createdAt: new Date().toISOString(),
+      actionUrl: "/offers",
+    });
     sockets.at(-1).close({ code: 1011 });
     await page
       .getByText(/Live updates are offline|Connecting to live updates/)
@@ -214,14 +274,35 @@ export async function notificationsFlow(browser, site, origin, postId) {
       .getByRole("button", { name: "Reconnect" })
       .click({ timeout: 3000 })
       .catch(() => undefined);
-    await page.getByText("You’re all caught up.").waitFor({ timeout: 30000 });
+    await page.getByText("Catch-up notice").waitFor({ timeout: 30000 });
+    await page.getByText("1 unread").waitFor();
+    assert.equal(
+      await page.getByText("Dina replied to your question").count(),
+      1,
+      "rows survive the dropped hub without duplicates",
+    );
     assert.ok(sockets.length >= 2, "A new hub connection was opened");
     await page
       .getByRole("link", { name: "Dina replied to your question" })
       .click();
     await page.waitForURL(site + `/posts/${postId}#comment-${commentId}`);
+    // 99+ visually, exact count for assistive technology.
+    rows.splice(
+      0,
+      rows.length,
+      ...Array.from({ length: 120 }, (_, i) => ({
+        id: postId.slice(0, -3) + String(100 + i),
+        recipientId: profile,
+        message: "Bulk " + i,
+        isRead: false,
+        createdAt: new Date(now - i * 1000).toISOString(),
+      })),
+    );
+    await page.goto(site + "/notifications");
+    await bell("Notifications, 120 unread").waitFor();
+    assert.equal(await bell("Notifications, 120 unread").innerText(), "99+");
     console.log(
-      "PASS C18 protected inbox, recipient filter, safe targets, live push, mark read/all, reconnect, deep link; C28 branded 404",
+      "PASS C18 REST inbox with hub down, shell unread badge across routes (99+), recipient filter, safe and relative targets, live push, mark read/all, reconnect catch-up, deep link; C28 branded 404",
     );
     assert.deepEqual(errors, []);
   } finally {

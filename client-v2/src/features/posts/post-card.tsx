@@ -2,8 +2,10 @@
 import Link from "next/link";
 import { Icon } from "@/design-system/identity";
 import { withReturn } from "@/contracts/return-to";
+import type { ReactNode } from "react";
 import type { FeedPost, Media } from "@/contracts/post";
 import { ShareTool } from "../share";
+import { OwnerTools } from "./owner-tools";
 
 const minute = 60_000;
 export function ago(iso: string | null, now = Date.now()) {
@@ -21,30 +23,99 @@ export function ago(iso: string | null, now = Date.now()) {
   });
 }
 
-export function Byline({ post, now }: { post: FeedPost; now?: number }) {
-  const meta = [post.author.jobTitle, ago(post.createdAt, now)]
-    .filter(Boolean)
-    .join("   ·   ");
-  const avatar = (
-    <span className="avatar" aria-hidden="true">
-      {post.author.initials || "?"}
-    </span>
+/** Exact, accessible time behind a relative label. Relative text can differ after hydration. */
+export function When({ iso, now }: { iso: string; now?: number }) {
+  const exact = new Date(iso).toLocaleString("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <time dateTime={iso} title={exact} suppressHydrationWarning>
+      {ago(iso, now)}
+      <span className="eb-visually-hidden" suppressHydrationWarning>
+        {" "}
+        ({exact})
+      </span>
+    </time>
   );
+}
+
+type Byl = {
+  author: {
+    name: string;
+    initials?: string;
+    profileId: string | null;
+    jobTitle: string;
+    handle?: string | null;
+  };
+  createdAt: string | null;
+  editedAt?: string | null;
+};
+function initialsOf(name: string) {
+  return name
+    .split(/\s+/)
+    .map((w) => Array.from(w)[0] ?? "")
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+/** Author link, handle, role and exact created/edited times for posts, jobs and comments. */
+export function Byline({
+  post,
+  now,
+  role,
+}: {
+  post: Byl;
+  now?: number;
+  role?: string;
+}) {
+  const { author } = post;
+  const initials = author.initials || initialsOf(author.name) || "?";
+  const profile = author.profileId ? "/profile/" + author.profileId : null;
+  const facts = [role, author.handle && "@" + author.handle, author.jobTitle]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="by">
-      {post.author.profileId ? (
-        <Link className="avatar" href={"/profile/" + post.author.profileId}>
-          <span aria-hidden="true">{post.author.initials || "?"}</span>
-          <span className="eb-visually-hidden">{post.author.name} profile</span>
+      {profile ? (
+        <Link
+          className="avatar"
+          href={profile}
+          tabIndex={-1}
+          aria-hidden="true"
+        >
+          {initials}
         </Link>
       ) : (
-        avatar
+        <span className="avatar" aria-hidden="true">
+          {initials}
+        </span>
       )}
       <div>
         <b>
-          <bdi>{post.author.name}</bdi>
+          {profile ? (
+            <Link href={profile}>
+              <bdi>{author.name}</bdi>
+            </Link>
+          ) : (
+            <bdi>{author.name}</bdi>
+          )}
         </b>
-        {meta && <small>{meta}</small>}
+        {(facts || post.createdAt) && (
+          <small>
+            {facts && <bdi>{facts}</bdi>}
+            {facts && post.createdAt && "   ·   "}
+            {post.createdAt && <When iso={post.createdAt} now={now} />}
+            {post.editedAt && (
+              <>
+                {" · "}
+                <span>
+                  edited <When iso={post.editedAt} now={now} />
+                </span>
+              </>
+            )}
+          </small>
+        )}
       </div>
     </div>
   );
@@ -57,6 +128,7 @@ export function PostTools({
   busy,
   onVote,
   shareUrl,
+  extra,
 }: {
   post: FeedPost;
   href: string;
@@ -64,6 +136,7 @@ export function PostTools({
   busy: boolean;
   onVote: (direction: "up" | "down") => void;
   shareUrl: string;
+  extra?: ReactNode;
 }) {
   const net = post.upvotes - post.downvotes;
   return (
@@ -112,6 +185,7 @@ export function PostTools({
         {post.replies} {post.replies === 1 ? "reply" : "replies"}
       </Link>
       <ShareTool url={shareUrl} title={post.title} />
+      {extra}
     </div>
   );
 }
@@ -172,18 +246,25 @@ export function PostBody({ post }: { post: FeedPost }) {
   );
 }
 
+/**
+ * The shared question card for feeds and search: author link and times, every topic, inline
+ * votes for members, discussion link with count, share, and owner edit/delete in place.
+ */
 export function PostCard({
   post,
   canVote,
   busy,
   onVote,
   now,
+  remove,
 }: {
   post: FeedPost;
   canVote: boolean;
   busy: boolean;
   onVote: (direction: "up" | "down") => void;
   now?: number;
+  /** Present only for the post's owner. */
+  remove?: () => Promise<void>;
 }) {
   const href = "/feed/" + post.id;
   return (
@@ -205,6 +286,15 @@ export function PostCard({
         busy={busy}
         onVote={onVote}
         shareUrl={"/posts/" + post.id}
+        extra={
+          remove && (
+            <OwnerTools
+              noun="question"
+              edit={`/posts/${post.id}/edit`}
+              remove={remove}
+            />
+          )
+        }
       />
     </article>
   );

@@ -1,49 +1,149 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/design-system/identity";
 import {
   formatMoney,
   jobOrders,
-  mergeJobs,
   orderJobs,
   type JobOrder,
   type JobPosting,
 } from "@/contracts/job";
-import { trustedOrigin } from "@/contracts/origin";
 import { withReturn } from "@/contracts/return-to";
-import type { Cursor } from "@/browser/posts";
+import { currentEntityStore, type EntityStore } from "@/browser/entity-store";
 import { useAccess } from "../access";
-import { ago } from "../posts/post-card";
+import { useEntityStore, useStoreState, useViewer } from "../entities";
+import { AutoPage, useWarmScroll } from "../paging";
+import { Byline } from "../posts/post-card";
+import { OwnerTools } from "../posts/owner-tools";
+import { removeJobPosting, voteJobPosting } from "../posts/mutations";
+import { ShareTool } from "../share";
 
-type Warm = {
-  jobs: JobPosting[];
-  cursor: Cursor | null;
-  order: JobOrder;
-  scroll: number;
-  at: number;
-};
-const warm = new Map<string, Warm>();
-const warmFor = 5 * 60_000;
-/** Forget retained pages so a deleted or edited job never reappears from memory (#461). */
+/**
+ * Forget a job everywhere this viewer has it (#461), or start the warm list over after a
+ * create or edit. A removed ID never comes back from a page that was already in flight.
+ */
 export function forgetJobs(removedId?: string) {
-  if (!removedId) {
-    warm.clear();
-    return;
-  }
-  for (const [k, w] of warm)
-    warm.set(k, { ...w, jobs: w.jobs.filter((j) => j.id !== removedId) });
+  const store = currentEntityStore();
+  if (!store) return;
+  if (removedId) store.remove("job", removedId);
+  else store.reset("job");
+}
+
+/** Shared job card: budget and area, author and times, topics, votes, questions, share, owner tools. */
+export function JobCard({
+  job,
+  canVote,
+  busy,
+  onVote,
+  remove,
+}: {
+  job: JobPosting;
+  canVote: boolean;
+  busy: boolean;
+  onVote: (direction: "up" | "down") => void;
+  remove?: () => Promise<void>;
+}) {
+  const href = "/jobs/" + job.id;
+  const net = job.upvotes - job.downvotes;
+  return (
+    <article className="stack card" aria-labelledby={"job-" + job.id}>
+      <div className="between">
+        <span className="small muted">
+          <Icon name="map-pin" /> <bdi>{job.area}</bdi>
+        </span>
+        <b className="mono">{formatMoney(job.budget)}</b>
+      </div>
+      <h2 className="eb-h3" id={"job-" + job.id}>
+        <Link className="titleBtn" href={href} dir="auto">
+          {job.title}
+        </Link>
+      </h2>
+      <Byline post={job} role="Hirer" />
+      <p dir="auto" className="eb-clamp">
+        {job.content}
+      </p>
+      {job.tags.length > 0 && (
+        <ul className="chips" aria-label="Topics">
+          {job.tags.map((t) => (
+            <li className="chip" key={t} dir="auto">
+              {t}
+            </li>
+          ))}
+        </ul>
+      )}
+      {job.applied && (
+        <p className="note small">
+          <Icon name="check" /> You applied for this job.
+        </p>
+      )}
+      <div className="posttool divide">
+        {canVote ? (
+          <>
+            <button
+              type="button"
+              className={job.vote === "up" ? "tool on" : "tool"}
+              aria-pressed={job.vote === "up"}
+              aria-label={`Upvote job, ${net} net votes`}
+              disabled={busy}
+              onClick={() => {
+                onVote("up");
+              }}
+            >
+              <Icon name="arrow-up" />
+              {net}
+            </button>
+            <button
+              type="button"
+              className={job.vote === "down" ? "ico on" : "ico"}
+              aria-pressed={job.vote === "down"}
+              aria-label="Downvote job"
+              title="Downvote"
+              disabled={busy}
+              onClick={() => {
+                onVote("down");
+              }}
+            >
+              <Icon name="arrow-down" />
+            </button>
+          </>
+        ) : (
+          <Link
+            className="tool"
+            href={withReturn("/login", href)}
+            aria-label={`Sign in to vote, ${net} net votes`}
+          >
+            <Icon name="arrow-up" />
+            {net}
+          </Link>
+        )}
+        <Link className="tool" href={href + "#questions"}>
+          <Icon name="message-square" />
+          {job.comments} {job.comments === 1 ? "question" : "questions"}
+        </Link>
+        <ShareTool url={"/job/" + job.id} title={job.title} />
+        <Link
+          className="action"
+          href={href}
+          aria-label={"View job: " + job.title}
+        >
+          View job
+        </Link>
+        {remove && (
+          <OwnerTools
+            noun="job"
+            edit={`/job-postings/${job.id}/edit`}
+            remove={remove}
+          />
+        )}
+      </div>
+    </article>
+  );
 }
 
 export function JobsFeed() {
-  const access = useAccess();
-  const viewer =
-    access.kind === "ready"
-      ? access.session.uid
-      : access.kind === "checking"
-        ? null
-        : "guest";
-  if (!viewer)
+  const store = useEntityStore();
+  if (!store)
     return (
       <div className="stack airy">
         <div className="headingline">
@@ -54,64 +154,50 @@ export function JobsFeed() {
         </p>
       </div>
     );
-  return <JobsList key={viewer} viewer={viewer} />;
+  return <JobsList key={store.id} store={store} />;
 }
 
-function JobsList({ viewer }: { viewer: string }) {
+function JobsList({ store }: { store: EntityStore }) {
   const access = useAccess();
-  const session = access.kind === "ready" ? access.session : null;
-  const api = trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
-  const [saved] = useState(() => {
-    const w = warm.get(viewer);
-    return w && Date.now() - w.at < warmFor ? w : null;
-  });
-  const [jobs, setJobs] = useState<JobPosting[]>(saved?.jobs ?? []);
-  const [cursor, setCursor] = useState<Cursor | null>(saved?.cursor ?? null);
-  const [order, setOrder] = useState<JobOrder>(saved?.order ?? "Recommended");
-  const [state, setState] = useState<"idle" | "loading" | "error" | "done">(
-    saved ? (saved.cursor ? "idle" : "done") : "loading",
-  );
-  const live = useRef(0);
-  const snapshot = useRef({ jobs, cursor, order });
-  useEffect(() => {
-    snapshot.current = { jobs, cursor, order };
-  });
-  const load = useCallback(
-    async (from: Cursor | null, reset: boolean) => {
-      const run = ++live.current;
-      try {
-        const { loadJobs } = await import("@/browser/jobs");
-        const { firstCursor } = await import("@/browser/posts");
-        const page = await loadJobs(session, api, from ?? firstCursor);
-        if (run !== live.current) return;
-        setJobs((now) => (reset ? page.jobs : mergeJobs(now, page.jobs)));
-        setCursor(page.cursor);
-        setState(page.cursor ? "idle" : "done");
-      } catch {
-        if (run === live.current) setState("error");
-      }
-    },
-    [session, api],
-  );
-  const more = (from: Cursor | null, reset: boolean) => {
-    setState("loading");
-    void load(from, reset);
-  };
-  useEffect(() => {
-    const runs = live;
-    const frame = requestAnimationFrame(() => {
-      if (saved) window.scrollTo(0, saved.scroll);
-      else void load(null, true);
+  const { session, api, member } = useViewer();
+  const state = useStoreState(store);
+  const feed = state.feeds.job;
+  const [voting, setVoting] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const more = () =>
+    void store.loadMore("job", async (cursor) => {
+      const { loadJobs } = await import("@/browser/jobs");
+      const { firstCursor } = await import("@/browser/posts");
+      const page = await loadJobs(session, api, cursor ?? firstCursor);
+      return { rows: page.jobs, cursor: page.cursor };
     });
-    return () => {
-      cancelAnimationFrame(frame);
-      runs.current++;
-      const now = snapshot.current;
-      if (now.jobs.length)
-        warm.set(viewer, { ...now, scroll: window.scrollY, at: Date.now() });
-    };
-  }, [viewer, load, saved]);
-
+  const first = useRef(more);
+  useEffect(() => store.acquire("job"), [store]);
+  useEffect(() => {
+    // The first page is requested once per store; later pages follow the reader.
+    if (!store.getState().feeds.job.started) first.current();
+  }, [store]);
+  useWarmScroll(feed.started && feed.ids.length ? feed.scroll : null, (y) => {
+    store.setScroll("job", y);
+  });
+  async function vote(job: JobPosting, direction: "up" | "down") {
+    if (!session || voting) return;
+    setVoting(job.id);
+    setNotice("");
+    try {
+      await voteJobPosting(store, session, api, job, direction);
+    } catch (error) {
+      const { describeFailure } = await import("@/browser/failures");
+      setNotice(describeFailure(error));
+    } finally {
+      setVoting(null);
+    }
+  }
+  const jobs = feed.ids.flatMap((id) => {
+    const j = state.job.get(id)?.value;
+    return j ? [j] : [];
+  });
+  const order = feed.order as JobOrder;
   const post =
     access.kind === "ready"
       ? "/job-postings/create"
@@ -133,84 +219,64 @@ function JobsList({ viewer }: { viewer: string }) {
             className={o === order ? "tab selected" : "tab"}
             aria-pressed={o === order}
             onClick={() => {
-              setOrder(o);
+              store.setOrder("job", o);
             }}
           >
             {o}
           </button>
         ))}
       </div>
+      <p role="alert" className={notice ? "alert" : undefined}>
+        {notice}
+      </p>
       {orderJobs(jobs, order).map((job) => (
-        <article
-          className="stack card"
+        <JobCard
           key={job.id}
-          aria-labelledby={"job-" + job.id}
-        >
-          <div className="between">
-            <span className="small muted">
-              <Icon name="map-pin" /> <bdi>{job.area}</bdi>
-            </span>
-            <b className="mono">{formatMoney(job.budget)}</b>
-          </div>
-          <h2 className="eb-h3" id={"job-" + job.id}>
-            <Link className="titleBtn" href={"/jobs/" + job.id} dir="auto">
-              {job.title}
-            </Link>
-          </h2>
-          <p dir="auto" className="eb-clamp">
-            {job.content}
-          </p>
-          <div className="between divide">
-            <small>
-              <bdi>{job.author.name}</bdi>
-              {job.createdAt ? " · " + ago(job.createdAt) : ""}
-              {job.applied ? " · Applied" : ""}
-            </small>
-            <Link
-              className="action"
-              href={"/jobs/" + job.id}
-              aria-label={"View job: " + job.title}
-            >
-              View job
-            </Link>
-          </div>
-        </article>
+          job={job}
+          canVote={Boolean(session)}
+          busy={voting === job.id}
+          onVote={(d) => void vote(job, d)}
+          remove={
+            member && session && job.author.profileId === member.profileId
+              ? () => removeJobPosting(store, session, api, job.id)
+              : undefined
+          }
+        />
       ))}
-      <div role="status" aria-live="polite" className="stack">
-        {state === "loading" ? (
-          <p className="muted">Loading jobs…</p>
-        ) : state === "error" ? (
-          <div className="stack card">
-            <p>Jobs could not load.</p>
-            <button
-              type="button"
-              className="btn outline"
-              onClick={() => {
-                more(jobs.length ? cursor : null, !jobs.length);
-              }}
-            >
-              Try again
-            </button>
-          </div>
-        ) : state === "done" && jobs.length === 0 ? (
-          <div className="stack card">
-            <p>No open jobs yet.</p>
-          </div>
-        ) : state === "done" ? (
-          <p className="small muted">You’ve seen every open job.</p>
-        ) : null}
-      </div>
-      {state === "idle" && cursor && (
+      {feed.cursor && (feed.status === "idle" || feed.status === "loading") && (
+        // Stays in place while a page loads (automatic or manual); a second press joins the
+        // same request instead of starting another.
         <button
           type="button"
           className="btn outline"
-          onClick={() => {
-            more(cursor, false);
-          }}
+          aria-busy={feed.status === "loading" || undefined}
+          onClick={more}
         >
           Show more jobs
         </button>
       )}
+      <div role="status" aria-live="polite" className="stack">
+        {feed.status === "loading" ? (
+          <p className="muted">Loading jobs…</p>
+        ) : feed.status === "error" ? (
+          <div className="stack card">
+            <p>Jobs could not load.</p>
+            <button type="button" className="btn outline" onClick={more}>
+              Try again
+            </button>
+          </div>
+        ) : feed.status === "done" && jobs.length === 0 ? (
+          <div className="stack card">
+            <p>No open jobs yet.</p>
+          </div>
+        ) : feed.status === "done" ? (
+          <p className="small muted">You’ve seen every open job.</p>
+        ) : null}
+      </div>
+      <AutoPage
+        enabled={feed.status === "idle" && jobs.length > 0}
+        onVisible={more}
+      />
     </div>
   );
 }

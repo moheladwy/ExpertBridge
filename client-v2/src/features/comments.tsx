@@ -8,30 +8,61 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { Icon } from "@/design-system/identity";
-import { commentError, type MemberComment } from "@/contracts/discussion";
+import {
+  commentError,
+  placeComment,
+  threadSize,
+  type MemberComment,
+  type ThreadRow,
+} from "@/contracts/discussion";
 import { applyVote } from "@/contracts/post";
 import { withReturn } from "@/contracts/return-to";
-import { trustedOrigin } from "@/contracts/origin";
-import type { Parent } from "@/browser/comments";
+import type { Parent, Written } from "@/browser/comments";
 import { useAccess } from "./access";
 import type { Member } from "./member-gate";
 import { useAttachments } from "./attachments";
 import { MediaGallery } from "./posts/post-card";
+import { useEntityStore, useViewer } from "./entities";
+import { countReplies } from "./posts/mutations";
 
+export type ThreadStatus =
+  "loading" | "ready" | "failed" | "missing" | "denied";
+type View = {
+  key: string;
+  status: ThreadStatus;
+  rows: ThreadRow[] | null;
+  member: Map<string, MemberComment>;
+  message: string;
+};
 type Scope = {
   parent: Parent;
   self: string;
-  view: Map<string, MemberComment> | null;
+  status: ThreadStatus;
+  message: string;
+  /** Authoritative rows once this viewer's read succeeded; null until then. */
+  rows: ThreadRow[] | null;
+  member: Map<string, MemberComment>;
   patch: (c: MemberComment) => void;
+  write: (w: Written) => void;
+  drop: (id: string) => void;
   reload: () => void;
 };
 const ScopeContext = createContext<Scope | null>(null);
+export function useThreadScope() {
+  return useContext(ScopeContext);
+}
 
-/** Member layer over a server-rendered thread: one authenticated read gives votes and ownership. */
+/**
+ * One retryable viewer read per thread. Until it succeeds the server-rendered rows show; once
+ * it succeeds its rows are authoritative (rows missing from the server render appear), a 404
+ * or 403 hides stale rows, and writes are reconciled from their replies even if a re-read fails.
+ */
 export function CommentScope({
   parent,
   self,
@@ -42,35 +73,127 @@ export function CommentScope({
   children: ReactNode;
 }) {
   const access = useAccess();
-  const member = access.kind === "ready" ? access : null;
-  const [view, setView] = useState<Map<string, MemberComment> | null>(null);
+  const { session, api } = useViewer();
+  const store = useEntityStore();
+  const viewer = access.kind === "checking" ? "" : (session?.key ?? "guest");
   const [attempt, setAttempt] = useState(0);
-  const ready = access.kind !== "checking";
+  const { kind: parentKind, id: parentId } = parent;
+  const key = `${viewer}|${parentKind}|${parentId}`;
+  const [view, setView] = useState<View | null>(null);
+  const latest = useRef<View | null>(null);
   useEffect(() => {
-    if (!ready) return;
+    latest.current = view;
+  });
+  useEffect(() => {
+    if (!viewer) return;
     let live = true;
-    const origin =
-      member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
     import("@/browser/comments")
-      .then((c) => c.memberComments(member?.session ?? null, origin, parent))
-      .then((m) => {
-        if (live) setView(m);
+      .then((c) =>
+        c.readThread(session, api, { kind: parentKind, id: parentId }),
+      )
+      .then(({ rows, member }) => {
+        if (live) setView({ key, status: "ready", rows, member, message: "" });
       })
-      .catch(() => undefined);
+      .catch(async (error: unknown) => {
+        const { ApiFailure } = await import("@/browser/api");
+        const { describeFailure } = await import("@/browser/failures");
+        if (!live) return;
+        const kind = error instanceof ApiFailure ? error.kind : "unavailable";
+        setView((now) => ({
+          key,
+          status: kind === "missing" || kind === "denied" ? kind : "failed",
+          // A failed re-read keeps rows this viewer already proved and reconciled.
+          rows:
+            now?.key === key && kind !== "missing" && kind !== "denied"
+              ? now.rows
+              : null,
+          member: now?.key === key ? now.member : new Map(),
+          message: describeFailure(error),
+        }));
+      });
     return () => {
       live = false;
     };
-  }, [ready, member, parent.kind, parent.id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const patch = useCallback((c: MemberComment) => {
-    setView((now) => new Map(now ?? []).set(c.id, c));
-  }, []);
+  }, [viewer, key, attempt, session, api, parentKind, parentId]);
+  const current = view?.key === key ? view : null;
+  const patch = useCallback(
+    (c: MemberComment) => {
+      setView((now) =>
+        now?.key === key
+          ? { ...now, member: new Map(now.member).set(c.id, c) }
+          : now,
+      );
+    },
+    [key],
+  );
+  const write = useCallback(
+    (w: Written) => {
+      const now = latest.current;
+      const known =
+        now?.key === key &&
+        (now.rows?.some(
+          (r) =>
+            r.id === w.member.id || r.replies.some((c) => c.id === w.member.id),
+        ) ??
+          false);
+      // Keep list counts in step: the feed shows the same number on Back.
+      if (!known) countReplies(store, parentKind, parentId, 1);
+      setView((v) =>
+        v?.key === key
+          ? {
+              ...v,
+              rows: v.rows ? placeComment(v.rows, w.row, w.parentId) : v.rows,
+              member: new Map(v.member).set(w.member.id, w.member),
+            }
+          : v,
+      );
+    },
+    [key, store, parentKind, parentId],
+  );
+  const drop = useCallback(
+    (id: string) => {
+      const now = latest.current;
+      const prune = (rows: ThreadRow[]) =>
+        rows
+          .filter((r) => r.id !== id)
+          .map((r) => ({
+            ...r,
+            replies: r.replies.filter((c) => c.id !== id),
+          }));
+      if (now?.key === key && now.rows)
+        countReplies(
+          store,
+          parentKind,
+          parentId,
+          threadSize(prune(now.rows)) - threadSize(now.rows),
+        );
+      else countReplies(store, parentKind, parentId, -1);
+      setView((v) =>
+        v?.key === key && v.rows ? { ...v, rows: prune(v.rows) } : v,
+      );
+    },
+    [key, store, parentKind, parentId],
+  );
   const reload = useCallback(() => {
     setAttempt((n) => n + 1);
   }, []);
+  const value = useMemo<Scope>(
+    () => ({
+      parent,
+      self,
+      status: current?.status ?? "loading",
+      message: current?.message ?? "",
+      rows: current?.rows ?? null,
+      member: current?.member ?? new Map(),
+      patch,
+      write,
+      drop,
+      reload,
+    }),
+    [parent, self, current, patch, write, drop, reload],
+  );
   return (
-    <ScopeContext.Provider value={{ parent, self, view, patch, reload }}>
-      {children}
-    </ScopeContext.Provider>
+    <ScopeContext.Provider value={value}>{children}</ScopeContext.Provider>
   );
 }
 
@@ -107,12 +230,8 @@ function Editor({
         try {
           await submit(text);
         } catch (error) {
-          const { failureCopy, ApiFailure } = await import("@/browser/api");
-          setMessage(
-            error instanceof ApiFailure
-              ? failureCopy[error.kind]
-              : failureCopy.unavailable,
-          );
+          const { describeFailure } = await import("@/browser/failures");
+          setMessage(describeFailure(error));
           setBusy(false);
         }
       })}
@@ -124,6 +243,7 @@ function Editor({
           maxLength={5000}
           dir="auto"
           value={text}
+          aria-invalid={message ? true : undefined}
           onChange={(e) => {
             setText(e.target.value);
           }}
@@ -167,25 +287,22 @@ export function CommentTools({
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const mine = scope?.view?.get(id) ?? null;
+  const mine = scope?.member.get(id) ?? null;
   const member = access.kind === "ready" ? access : null;
   if (!scope) return null;
   const gallery = mine?.media.length ? (
     <MediaGallery media={mine.media} />
   ) : null;
   const net = mine ? mine.upvotes - mine.downvotes : votes;
-  const done = () => {
+  // The reply already reconciled the thread; the re-read and server render only catch up.
+  const settled = () => {
     setMode("idle");
     scope.reload();
     router.refresh();
   };
   const fail = async (error: unknown) => {
-    const { failureCopy, ApiFailure } = await import("@/browser/api");
-    setNotice(
-      error instanceof ApiFailure
-        ? failureCopy[error.kind]
-        : failureCopy.unavailable,
-    );
+    const { describeFailure } = await import("@/browser/failures");
+    setNotice(describeFailure(error));
   };
   if (!member || !mine)
     return (
@@ -301,14 +418,16 @@ export function CommentTools({
           }}
           submit={async (text) => {
             const c = await import("@/browser/comments");
-            await c.addComment(
-              member.session,
-              member.origin,
-              scope.parent,
-              text,
-              id,
+            scope.write(
+              await c.addComment(
+                member.session,
+                member.origin,
+                scope.parent,
+                text,
+                id,
+              ),
             );
-            done();
+            settled();
           }}
         />
       )}
@@ -322,10 +441,10 @@ export function CommentTools({
           }}
           submit={async (text) => {
             const c = await import("@/browser/comments");
-            scope.patch(
+            scope.write(
               await c.editComment(member.session, member.origin, id, text),
             );
-            done();
+            settled();
           }}
         />
       )}
@@ -342,7 +461,8 @@ export function CommentTools({
                 try {
                   const c = await import("@/browser/comments");
                   await c.deleteComment(member.session, member.origin, id);
-                  done();
+                  scope.drop(id);
+                  settled();
                 } catch (error) {
                   await fail(error);
                 } finally {
@@ -456,7 +576,7 @@ function MemberCommentForm({
         setMessage("");
         try {
           const c = await import("@/browser/comments");
-          await c.addComment(
+          const saved = await c.addComment(
             member.session,
             member.origin,
             parent,
@@ -465,17 +585,15 @@ function MemberCommentForm({
             undefined,
             files.media(),
           );
+          // Shown from the reply at once; a failed re-read cannot hide a comment that exists.
+          scope?.write(saved);
           setText("");
           files.reset();
           scope?.reload();
           router.refresh();
         } catch (error) {
-          const { failureCopy, ApiFailure } = await import("@/browser/api");
-          setMessage(
-            error instanceof ApiFailure
-              ? failureCopy[error.kind]
-              : failureCopy.unavailable,
-          );
+          const { describeFailure } = await import("@/browser/failures");
+          setMessage(describeFailure(error));
         } finally {
           setBusy(false);
         }

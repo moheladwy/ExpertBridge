@@ -81,8 +81,18 @@ test("related lists keep internal links only and drop contact data", () => {
     },
   ]);
   assert.deepEqual(people, [
-    { id, href: "/profile/" + id, title: "Dina Fathy", meta: "9 reputation" },
+    {
+      id,
+      href: "/profile/" + id,
+      title: "Dina Fathy",
+      by: "",
+      createdAt: null,
+      match: null,
+      meta: "",
+      reputation: 9,
+    },
   ]);
+  assert.doesNotMatch(JSON.stringify(people), /private|\+20/);
   assert.deepEqual(
     projectRelated(
       "similar-posts",

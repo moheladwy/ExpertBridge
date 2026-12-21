@@ -1,18 +1,29 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Access } from "@/browser/coordinator";
 import type { Project } from "@/browser/project-store";
 import { openChat, type View } from "@/browser/chat";
 import { Button, Field } from "@/design-system/controls";
 import { Icon } from "@/design-system/identity";
-const status = {
-  connecting: "Connecting…",
+const live = {
+  connecting: "Connecting to live updates…",
   reconnecting: "Reconnecting…",
   live: "Connected",
-  syncing: "Checking for messages…",
   denied: "Access to this chat has ended.",
-  offline: "Chat is offline.",
+  offline: "Live updates are offline. Messages still load and send.",
 };
+function stamp(iso: string) {
+  const d = new Date(iso);
+  return {
+    short: d.toLocaleString("en", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }),
+    exact: d.toLocaleString("en", { dateStyle: "full", timeStyle: "short" }),
+  };
+}
 export function ProjectChat({
   project,
   access,
@@ -20,11 +31,19 @@ export function ProjectChat({
   project: Project;
   access: Extract<Access, { kind: "ready" }>;
 }) {
-  const [view, set] = useState<View>({ phase: "connecting", messages: [] });
+  const [view, set] = useState<View>({
+    phase: "connecting",
+    history: "loading",
+    messages: [],
+  });
   const [draft, change] = useState("");
   const [sending, busy] = useState(false);
-  const [unknown, warn] = useState(false);
+  const [outcome, report] = useState<"" | "unknown" | "failed">("");
+  const [behind, setBehind] = useState(false);
   const chat = useRef<ReturnType<typeof openChat> | null>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const seen = useRef(0);
   useEffect(() => {
     let active = true;
     import("@/browser/messaging")
@@ -39,7 +58,7 @@ export function ProjectChat({
           );
       })
       .catch(() => {
-        if (active) set({ phase: "offline", messages: [] });
+        if (active) set({ phase: "offline", history: "failed", messages: [] });
       });
     return () => {
       active = false;
@@ -47,46 +66,117 @@ export function ProjectChat({
       chat.current = null;
     };
   }, [access, project.chatId]);
-  const disabled = view.phase !== "live" || sending;
+  // Follow the newest message while the reader is at the end; otherwise offer a jump.
+  useLayoutEffect(() => {
+    const box = log.current;
+    const count = view.messages.length;
+    if (!box || count === seen.current) return;
+    const grew = count > seen.current;
+    seen.current = count;
+    if (pinned.current) box.scrollTop = box.scrollHeight;
+    else if (grew) setBehind(true);
+  }, [view.messages]);
+  const latest = () => {
+    const box = log.current;
+    if (!box) return;
+    box.scrollTop = box.scrollHeight;
+    pinned.current = true;
+    setBehind(false);
+    box.querySelector<HTMLElement>("li:last-child")?.focus();
+  };
+  const blocked = view.history === "denied" || sending;
   return (
     <section className="paper conversation" aria-label="Project messages">
-      <p role="status">{status[view.phase]}</p>
-      <div role="log" aria-label="Messages" aria-relevant="additions">
+      <p role="status">{live[view.phase]}</p>
+      {view.history === "loading" && (
+        <p role="status" className="muted">
+          Loading messages…
+        </p>
+      )}
+      {view.history === "failed" && (
+        <div className="stack snug">
+          <p role="alert">Messages could not load.</p>
+          <button
+            type="button"
+            className="btn outline"
+            onClick={() => void chat.current?.retry()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      <div
+        ref={log}
+        role="log"
+        aria-label="Messages"
+        aria-relevant="additions"
+        tabIndex={0}
+        className="eb-chat-log"
+        onScroll={(e) => {
+          const box = e.currentTarget;
+          pinned.current =
+            box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+          if (pinned.current) setBehind(false);
+        }}
+      >
         <ol role="list">
-          {view.messages.map((item) => (
-            <li key={item.id} data-own={item.senderId === access.profileId}>
-              <strong>
-                {item.confirmation
-                  ? "Project update"
-                  : item.senderId === access.profileId
-                    ? "You"
-                    : project.role === "Worker"
-                      ? "Hirer"
-                      : "Worker"}
-              </strong>
-              <p dir="auto">{item.content}</p>
-            </li>
-          ))}
+          {view.messages.map((item) => {
+            const time = stamp(item.createdAt);
+            return (
+              <li
+                key={item.id}
+                tabIndex={-1}
+                data-own={item.senderId === access.profileId}
+              >
+                <strong>
+                  {item.confirmation
+                    ? "Project update"
+                    : item.senderId === access.profileId
+                      ? "You"
+                      : project.role === "Worker"
+                        ? "Hirer"
+                        : "Worker"}
+                </strong>
+                <p dir="auto">{item.content}</p>
+                <small className="muted">
+                  <time dateTime={item.createdAt} title={time.exact}>
+                    {time.short}
+                  </time>
+                </small>
+              </li>
+            );
+          })}
         </ol>
       </div>
-      {view.phase === "live" && !view.messages.length && (
+      {behind && (
+        <button type="button" className="btn outline" onClick={latest}>
+          <Icon name="arrow-down" />
+          Jump to latest message
+        </button>
+      )}
+      {view.history === "ready" && !view.messages.length && (
         <p>No messages yet. Send the first one below.</p>
       )}
-      {view.phase !== "denied" && (
+      {view.history !== "denied" && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
             const current = chat.current;
-            if (!current || disabled || !draft.trim()) return;
+            if (!current || blocked || !draft.trim()) return;
             busy(true);
             void current
               .send(draft)
-              .then((outcome) => {
+              .then((result) => {
                 if (current !== chat.current || access.session.signal.aborted)
                   return;
                 busy(false);
-                warn(outcome === "unknown");
-                if (outcome === "sent") change("");
+                report(
+                  result === "unknown" || result === "failed" ? result : "",
+                );
+                if (result === "sent") {
+                  change("");
+                  pinned.current = true;
+                }
               })
               .catch(reportError);
           }}
@@ -100,23 +190,28 @@ export function ProjectChat({
             readOnly={sending}
             onChange={(event) => {
               change(event.target.value);
-              warn(false);
+              report("");
             }}
           />
-          {unknown && (
+          {outcome === "unknown" && (
             <p role="alert">
               Delivery is uncertain. Check the conversation before sending
               again.
             </p>
           )}
+          {outcome === "failed" && (
+            <p role="alert">
+              This message was not sent. Edit it and try again.
+            </p>
+          )}
           <Button
             type="submit"
-            disabled={disabled || !draft.trim()}
+            disabled={blocked || !draft.trim()}
             loading={sending}
             loadingLabel="Sending…"
           >
             <Icon name="send" />
-            {unknown ? "Send again" : "Send"}
+            {outcome === "unknown" ? "Send again" : "Send"}
           </Button>
         </form>
       )}

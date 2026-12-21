@@ -3,12 +3,14 @@ import {
   projectFeedPage,
   projectFeedPost,
   validatePost,
+  validatePostEdit,
   maxPostMedia,
   type FeedPage,
   type PostForm,
 } from "../contracts/post";
-import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
+import { apiRequest, ApiFailure, type Send } from "./api";
 import { mediaBody } from "./storage";
+import { readJson, settle } from "./failures";
 import type { Session } from "./session";
 
 const pageSize = 10;
@@ -37,7 +39,7 @@ export async function loadFeed(
   if (cursor.lastIdCursor) body.lastIdCursor = cursor.lastIdCursor;
   if (cursor.embedding) body.embedding = cursor.embedding;
   const page = projectFeedPage(
-    await json(
+    await readJson(
       await apiRequest(session, api, "POST", "/api/posts/feed", { body, send }),
     ),
   );
@@ -61,7 +63,7 @@ export async function vote(
 ) {
   const path = `/api/posts/${id(postId)}/${direction === "up" ? "upvote" : "downvote"}`;
   return projectFeedPost(
-    await json(await apiRequest(session, api, "PATCH", path, { send })),
+    await readJson(await apiRequest(session, api, "PATCH", path, { send })),
   );
 }
 
@@ -72,7 +74,7 @@ export async function readPost(
   send?: Send,
 ) {
   const post = projectFeedPost(
-    await json(
+    await readJson(
       await apiRequest(session, api, "GET", `/api/posts/${id(postId)}`, {
         send,
       }),
@@ -98,7 +100,7 @@ export async function createPost(
     ...(list.length ? { media: list } : {}),
   };
   return projectFeedPost(
-    await json(
+    await readJson(
       await apiRequest(session, api, "POST", "/api/posts", { body, send }),
     ),
   );
@@ -111,10 +113,11 @@ export async function editPost(
   form: PostForm,
   send?: Send,
 ) {
-  if (Object.keys(validatePost(form)).length) throw new ApiFailure("invalid");
+  if (Object.keys(validatePostEdit(form)).length)
+    throw new ApiFailure("invalid");
   const body = { title: form.title.trim(), content: form.content.trim() };
   return projectFeedPost(
-    await json(
+    await readJson(
       await apiRequest(session, api, "PATCH", `/api/posts/${id(postId)}`, {
         body,
         send,
@@ -137,5 +140,5 @@ export async function deletePost(
     { send },
   );
   if (res.status === 404) return;
-  requireOk(res);
+  await settle(res);
 }

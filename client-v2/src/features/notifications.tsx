@@ -1,65 +1,23 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Icon } from "@/design-system/identity";
-import type { Notice } from "@/browser/inbox";
 import { MemberGate, type Member } from "./member-gate";
+import { useInbox } from "./inbox-state";
 import { ago } from "./posts/post-card";
 import { ExactTime } from "./exact-time";
 
-type Phase = "joining" | "live" | "offline";
-
 function Inbox({ member }: { member: Member }) {
-  const [rows, setRows] = useState<Notice[]>([]);
-  const [phase, setPhase] = useState<Phase>("joining");
-  const [attempt, retry] = useState(0);
-  // Reads confirmed here survive a reconnect until the server list reflects them.
-  const [read, setRead] = useState<Set<string>>(new Set());
+  // REST owns the list; the hub only adds pushes. The store is shared with the header badge.
+  const { inbox, view } = useInbox(member);
   const [message, setMessage] = useState("");
-  useEffect(() => {
-    let stop: (() => void) | undefined;
-    let live = true;
-    import("@/browser/inbox")
-      .then(({ observeInbox }) => {
-        if (!live) return;
-        stop = observeInbox(
-          member.session,
-          member.origin,
-          member.profileId,
-          (next, p) => {
-            setRows(next);
-            setPhase(p);
-          },
-        );
-      })
-      .catch(() => {
-        if (live) setPhase("offline");
-      });
-    return () => {
-      live = false;
-      stop?.();
-    };
-  }, [member, attempt]);
-  const shown = rows
-    .map((n) => (read.has(n.id) ? { ...n, isRead: true } : n))
-    .sort(
-      (a, b) =>
-        (b.createdAt ? Date.parse(b.createdAt) : 0) -
-        (a.createdAt ? Date.parse(a.createdAt) : 0),
-    );
-  const unread = shown.filter((n) => !n.isRead).length;
+  const shown = view.rows;
+  const unread = view.unread;
   async function mark(ids: string[] | "all") {
     setMessage("");
     try {
-      const api = await import("@/browser/notifications");
-      if (ids === "all") await api.markAllRead(member.session, member.origin);
-      else
-        for (const id of ids)
-          await api.markRead(member.session, member.origin, id);
-      setRead(
-        (now) =>
-          new Set([...now, ...(ids === "all" ? shown.map((n) => n.id) : ids)]),
-      );
+      if (!inbox) throw Error("Inbox unavailable");
+      await inbox.read(ids);
     } catch (error) {
       const { failureCopy, ApiFailure } = await import("@/browser/api");
       setMessage(
@@ -84,34 +42,48 @@ function Inbox({ member }: { member: Member }) {
             </button>
           )}
         </div>
-        <p
-          role="status"
-          aria-live="polite"
-          className={phase === "offline" ? "alert" : "muted"}
-        >
-          {phase === "joining"
-            ? "Connecting to live updates…"
-            : phase === "offline"
-              ? "Live updates are offline."
-              : unread
-                ? `${unread} unread`
-                : "You’re all caught up."}
+        <p role="status" aria-live="polite" className="muted">
+          {view.history === "loading"
+            ? "Loading notifications…"
+            : view.history === "denied"
+              ? "Notifications are unavailable for this account."
+              : view.history === "failed"
+                ? "Notifications could not load."
+                : unread
+                  ? `${unread} unread`
+                  : "You’re all caught up."}
         </p>
-        {phase === "offline" && (
+        {view.history === "failed" && (
           <button
             type="button"
             className="btn"
-            onClick={() => {
-              retry((n) => n + 1);
-            }}
+            onClick={() => void inbox?.retry()}
           >
-            Reconnect
+            Try again
           </button>
+        )}
+        {view.history === "ready" && view.live === "connecting" && (
+          <p className="small muted">Connecting to live updates…</p>
+        )}
+        {view.history !== "denied" && view.live === "offline" && (
+          <div className="stack snug">
+            <p className="small muted">
+              Live updates are offline. New notifications appear when you
+              reconnect.
+            </p>
+            <button
+              type="button"
+              className="btn outline"
+              onClick={() => void inbox?.reconnect()}
+            >
+              Reconnect
+            </button>
+          </div>
         )}
         <p role="alert" className={message ? "alert" : undefined}>
           {message}
         </p>
-        {phase === "live" && shown.length === 0 && (
+        {view.history === "ready" && shown.length === 0 && (
           <p className="stack card muted">No notifications yet.</p>
         )}
         <ul className="stack eb-notices" aria-label="Notifications">

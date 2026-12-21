@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import {
   validatePost,
+  validatePostEdit,
   type PostErrors,
   type PostForm as Form,
 } from "@/contracts/post";
@@ -76,7 +77,8 @@ export function PostForm({
   }
 
   async function submit() {
-    const next = validatePost(form);
+    // Publishing asks for a full question; an edit only needs the API's bounded, nonempty text.
+    const next = editing ? validatePostEdit(form) : validatePost(form);
     setErrors(next);
     setMessage("");
     if (Object.keys(next).length) return;
@@ -92,16 +94,21 @@ export function PostForm({
         ? await posts.editPost(member.session, member.origin, postId, form)
         : await posts.createPost(member.session, member.origin, form, media);
       writeDraft(key, null);
-      const { forgetFeeds } = await import("./feed");
-      forgetFeeds();
+      // An edit updates the retained lists in place; a new question restarts the feed.
+      const { currentEntityStore } = await import("@/browser/entity-store");
+      const store = currentEntityStore();
+      if (postId) store?.put("post", saved);
+      else store?.reset("post");
       router.push("/posts/" + saved.id);
     } catch (error) {
-      const { failureCopy, ApiFailure } = await import("@/browser/api");
+      const { describeFailure, FieldFailure } =
+        await import("@/browser/failures");
+      // The API's field errors land on the matching inputs.
+      if (error instanceof FieldFailure)
+        setErrors({ title: error.fields.title, content: error.fields.content });
       // The draft stays in this browser, so nothing typed is lost on failure.
       setMessage(
-        (error instanceof ApiFailure
-          ? failureCopy[error.kind]
-          : failureCopy.unavailable) + " Your draft is saved on this device.",
+        describeFailure(error) + " Your draft is saved on this device.",
       );
       setBusy(false);
     }
@@ -137,7 +144,7 @@ export function PostForm({
           label="Question title"
           name="title"
           maxLength={256}
-          hint="At least 3 words."
+          hint={editing ? "At least 3 characters." : "At least 3 words."}
           value={form.title}
           error={errors.title}
           dir="auto"
@@ -164,7 +171,8 @@ export function PostForm({
             }}
           />
           <small id={pickerId + "-hint"}>
-            At least 10 words. Up to 5,000 characters.
+            {editing ? "At least 3 characters." : "At least 10 words."} Up to
+            5,000 characters.
           </small>
           {errors.content && (
             <span className="field-error" id={pickerId + "-err"}>

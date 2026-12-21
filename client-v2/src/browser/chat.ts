@@ -9,11 +9,16 @@ export type Message = {
   createdAt: string;
   confirmation: boolean;
 };
+/**
+ * History is read over REST whether or not the hub is up; the hub only adds live delivery.
+ * `phase` describes realtime delivery, `history` the authoritative REST read.
+ */
 export type View = {
-  phase:
-    "connecting" | "reconnecting" | "syncing" | "live" | "offline" | "denied";
+  phase: "connecting" | "reconnecting" | "live" | "offline" | "denied";
+  history: "loading" | "ready" | "failed" | "denied";
   messages: Message[];
 };
+export type SendOutcome = "sent" | "unknown" | "failed" | "blocked";
 export type Connect = (events: {
   ready: () => Promise<void>;
   reconnecting: () => void;
@@ -67,31 +72,33 @@ export function openChat(
   // AbortSignal may change across an await even where TS retains its earlier narrowing.
   const isStopped = () => signal.aborted;
   let phase: View["phase"] = "connecting",
+    history: View["history"] = "loading",
     revision = 0,
+    syncing = 0,
     sending = false;
   let records = new Map<string, Message>();
-  const buffer = new Map<string, Message>();
-  function publish(next: View["phase"]) {
+  // Live events that arrive while a history read is in flight: the read may predate them.
+  const gap = new Map<string, Message>();
+  function publish() {
     if (isStopped()) return;
-    phase = next;
     notify({
       phase,
+      history,
       messages: [...records.values()].sort(
-        (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+        (a, b) =>
+          Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       ),
     });
   }
   function receive(value: unknown) {
-    if (isStopped()) return;
+    if (isStopped() || history === "denied") return;
     const message = parse(value, chatId);
     if (!message) return;
-    if (phase !== "live") {
-      buffer.set(message.id, message);
-      return;
-    }
+    if (syncing) gap.set(message.id, message);
     if (records.has(message.id)) return;
     records.set(message.id, message);
-    publish("live");
+    publish();
   }
   async function token() {
     signal.throwIfAborted();
@@ -120,17 +127,20 @@ export function openChat(
   }
   function denied() {
     records.clear();
-    buffer.clear();
-    publish("denied");
+    gap.clear();
+    history = "denied";
+    phase = "denied";
+    publish();
     close();
   }
-  async function ready() {
-    if (isStopped()) return;
+  /** Authoritative REST read; also the catch-up after every (re)join. */
+  async function sync() {
+    if (isStopped() || history === "denied") return;
     const attempt = ++revision;
-    publish("syncing");
+    syncing++;
     try {
       const res = await request();
-      if (isStopped() || attempt !== revision) return;
+      if (isStopped()) return;
       if ([401, 403, 404].includes(res.status)) {
         denied();
         return;
@@ -145,25 +155,39 @@ export function openChat(
         if (!m) throw Error();
         next.set(m.id, m);
       }
-      for (const [key, m] of buffer) next.set(key, m);
-      buffer.clear();
+      for (const [key, m] of gap) next.set(key, m);
       records = next;
-      publish("live");
+      history = "ready";
+      publish();
     } catch {
-      if (attempt === revision) publish("offline");
+      if (attempt === revision && !isStopped() && history !== "ready") {
+        history = "failed";
+        publish();
+      }
+    } finally {
+      syncing--;
+      if (!syncing) gap.clear();
     }
   }
   const hub = connect({
     token,
-    ready,
+    async ready() {
+      if (isStopped() || history === "denied") return;
+      phase = "live";
+      publish();
+      // Messages sent while the connection was joining are recovered by ID.
+      await sync();
+    },
     receive,
     reconnecting() {
-      revision++;
-      publish("reconnecting");
+      if (isStopped() || history === "denied") return;
+      phase = "reconnecting";
+      publish();
     },
     closed() {
-      revision++;
-      publish("offline");
+      if (isStopped() || history === "denied") return;
+      phase = "offline";
+      publish();
     },
   });
   function close() {
@@ -172,25 +196,33 @@ export function openChat(
     session.signal.removeEventListener("abort", close);
     revision++;
     records.clear();
-    buffer.clear();
+    gap.clear();
     void hub.stop().catch(() => {});
   }
   session.signal.addEventListener("abort", close, { once: true });
+  publish();
+  void sync();
   void hub.start().catch(() => {
-    publish("offline");
+    if (isStopped() || history === "denied") return;
+    phase = "offline";
+    publish();
   });
-  const isLive = () => phase === "live";
-  async function send(input: string) {
+  /**
+   * One deliberate POST. An uncertain outcome is never retried automatically: history is
+   * re-read instead, and only the member can choose to send again.
+   */
+  async function send(input: string): Promise<SendOutcome> {
     const content = input.trim();
     if (
       sending ||
       isStopped() ||
-      !isLive() ||
+      history === "denied" ||
       !content ||
       content.length > 1000
     )
       return "blocked";
     sending = true;
+    let outcome: SendOutcome = "unknown";
     try {
       const res = await request(content);
       if (isStopped()) return "blocked";
@@ -198,6 +230,7 @@ export function openChat(
         denied();
         return "blocked";
       }
+      if (res.status >= 400 && res.status < 500) return "failed";
       if (!res.ok) throw Error();
       const data = await res.json();
       if (isStopped()) return "blocked";
@@ -205,11 +238,16 @@ export function openChat(
       receive(data);
       return "sent";
     } catch {
-      if (isLive() && !isStopped()) await ready();
-      return "unknown";
+      outcome = "unknown";
     } finally {
       sending = false;
     }
+    await sync();
+    return outcome;
   }
-  return { close, send };
+  return {
+    close,
+    send,
+    retry: () => sync(),
+  };
 }

@@ -393,6 +393,11 @@ try {
     await (
       await import("./media-browser.mjs")
     ).mediaFlow(browser, site, origin, overrides);
+  if (process.env.W1_FIXTURES === "1") {
+    const flows = await import("./feed-continuity-browser.mjs");
+    await flows.continuityFlow(browser, site, origin, id);
+    await flows.discussionFlow(browser, site, origin, id);
+  }
   await ui.goto(site + path, { waitUntil: "load" });
   await ui.goto(site + projectPath, { waitUntil: "load" });
   requests = [];

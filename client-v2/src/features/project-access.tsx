@@ -15,7 +15,6 @@ import {
   statusLabel,
 } from "@/contracts/job";
 import { useAccess, useAttempt } from "./access";
-import Link from "next/link";
 import { withReturn } from "@/contracts/return-to";
 import { AccountProblem } from "./account/status";
 
