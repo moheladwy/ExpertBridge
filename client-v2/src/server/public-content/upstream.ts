@@ -1,6 +1,7 @@
 import "server-only";
 import { trustedOrigin } from "@/contracts/origin";
 import { entityId } from "@/contracts/entity";
+import { retryAfter } from "@/contracts/public-status";
 
 /**
  * Every anonymous server-side API read is one of these fixed resources. The origin comes from
@@ -43,8 +44,8 @@ export type Outcome<T> =
   | { kind: "ok"; value: T }
   | { kind: "missing" }
   | { kind: "denied" }
-  | { kind: "limited" }
-  | { kind: "offline" }
+  | { kind: "limited"; retryAfter?: string }
+  | { kind: "offline"; retryAfter?: string }
   | { kind: "invalid" };
 
 const feedBody = JSON.stringify({ pageSize: 6, page: 1 });
@@ -77,7 +78,10 @@ function classify<T>(
 ): Promise<Outcome<T>> | Outcome<T> {
   if (res.status === 404) return { kind: "missing" };
   if (res.status === 401 || res.status === 403) return { kind: "denied" };
-  if (res.status === 429) return { kind: "limited" };
+  // Retry-After is kept only for the statuses that define it (429, 503), for the proxy's answer.
+  const after = retryAfter(res.headers.get("retry-after")) ?? undefined;
+  if (res.status === 429) return { kind: "limited", retryAfter: after };
+  if (res.status === 503) return { kind: "offline", retryAfter: after };
   if (!res.ok) return { kind: "offline" };
   return res
     .json()

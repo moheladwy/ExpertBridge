@@ -260,6 +260,40 @@ export async function mediaFlow(browser, site, origin, overrides) {
     };
     const created = (path) =>
       calls.filter((c) => c.method === "POST" && c.path === path).pop();
+    // #413 J2: a discussion attachment (image and video) is stored, attached, and after a reload
+    // decodes and plays from storage inside the comment, for both discussions.
+    const discussionPlays = async (label, body) => {
+      assert.deepEqual(
+        body.media.map((m) => m.type),
+        ["image/png", "video/webm"],
+        label,
+      );
+      for (const m of body.media) assert.ok(objects.has(m.key), label);
+      await page.reload();
+      const gallery = page.locator('article[id^="comment-"] .eb-media').first();
+      await gallery.waitFor();
+      await gallery.scrollIntoViewIfNeeded();
+      const [width, time] = await gallery.evaluate(async (el) => {
+        const img = el.querySelector("img"),
+          v = el.querySelector("video");
+        await img.decode();
+        v.muted = true;
+        await v.play();
+        await new Promise((resolve, reject) => {
+          const stop = setTimeout(() => reject(Error("Video stalled")), 5000);
+          v.ontimeupdate = () => {
+            if (v.currentTime > 0) {
+              clearTimeout(stop);
+              resolve();
+            }
+          };
+        });
+        v.pause();
+        return [img.naturalWidth, v.currentTime];
+      });
+      assert.equal(width, 8, label + " image decode");
+      assert.ok(time > 0, label + " video playback");
+    };
     const puts = () =>
       calls.filter(
         (c) => c.method === "PUT" && c.path.startsWith("/eb413-media/"),
@@ -311,18 +345,19 @@ export async function mediaFlow(browser, site, origin, overrides) {
 
     // Post discussion: an attached reply renders and decodes after the refresh.
     await page.getByLabel("Your reply").fill("Here is the finish on a sample.");
-    await attach([image], "1 of 1 attachments ready");
+    await attach([image, video], "2 of 2 attachments ready");
     await page.getByRole("button", { name: "Post reply" }).click();
     await page.getByText("Here is the finish on a sample.").waitFor();
     const reply = created("/api/comments");
-    assert.equal(reply.body.media.length, 1);
     assert.equal(reply.body.postId, postId);
-    await page.reload();
+    await discussionPlays("post reply", reply.body);
     await page
-      .getByRole("link", { name: /^Open image 1 of 1$/ })
+      .getByRole("link", { name: /^Open image 1 of 2$/ })
       .first()
       .waitFor();
-    console.log("PASS post reply media through the same signed upload");
+    console.log(
+      "PASS post reply media through the same signed upload: reload, decode and playback",
+    );
 
     // Job posting and its question thread.
     await page.goto(site + "/job-postings/create");
@@ -341,12 +376,12 @@ export async function mediaFlow(browser, site, origin, overrides) {
     await page.reload();
     assert.ok((await plays()) > 0);
     await page.getByLabel("Add a comment").fill("Is the wall concrete?");
-    await attach([image], "1 of 1 attachments ready");
+    await attach([image, video], "2 of 2 attachments ready");
     await page.getByRole("button", { name: "Send comment" }).click();
     await page.getByText("Is the wall concrete?").waitFor();
     const question = created("/api/comments");
     assert.equal(question.body.jobPostingId, page.url().split("/").pop());
-    assert.equal(question.body.media.length, 1);
+    await discussionPlays("job question", question.body);
     assert.deepEqual(errors, []);
     console.log(
       "PASS job and job-question media: signed upload, key attach, reload, decode and playback",

@@ -5,6 +5,12 @@ import { trustedOrigin } from "@/contracts/origin";
 import type { RelatedItem, RelatedKind } from "@/contracts/related";
 import { useAccess } from "./access";
 import { When } from "./posts/post-card";
+import { visibilityMark, vouch } from "@/browser/visibility";
+import { ProofNotice, useProven } from "./visibility";
+
+// Job discovery reads are broader than public visibility; post ones apply it (#413 K5).
+const gated = (kind: RelatedKind) =>
+  kind.endsWith("-jobs") ? "job" : kind.endsWith("-posts") ? "post" : null;
 
 const titles = new Map(
   Object.entries({
@@ -78,6 +84,7 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
   useEffect(() => {
     if (!ready) return;
     let live = true;
+    const since = visibilityMark();
     import("@/browser/related")
       .then(({ loadRelated }) =>
         loadRelated(
@@ -88,6 +95,12 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
         ),
       )
       .then((items) => {
+        if (gated(kind) === "post")
+          vouch(
+            "post",
+            items.map((i) => i.id),
+            since,
+          );
         if (live) setResult({ key, state: { kind: "ready", items } });
       })
       .catch(() => {
@@ -97,7 +110,18 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
       live = false;
     };
   }, [key, kind, id, ready, session]);
-  const state: State = result?.key === key ? result.state : { kind: "loading" };
+  const loaded: State =
+    result?.key === key ? result.state : { kind: "loading" };
+  const proven = useProven(
+    gated(kind) ?? "job",
+    gated(kind) && loaded.kind === "ready" ? loaded.items.map((i) => i.id) : [],
+  );
+  const state: State =
+    loaded.kind === "ready" && gated(kind)
+      ? proven.pending
+        ? { kind: "loading" }
+        : { kind: "ready", items: loaded.items.filter((i) => proven.has(i.id)) }
+      : loaded;
   const title = titles.get(kind);
   return (
     <section
@@ -130,6 +154,7 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
       ) : (
         state.items.map((item) => <Item key={item.id} item={item} />)
       )}
+      <ProofNotice proven={proven} one="item" many="items" />
     </section>
   );
 }

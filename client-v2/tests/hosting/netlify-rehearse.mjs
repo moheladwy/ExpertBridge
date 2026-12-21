@@ -17,6 +17,7 @@ const ok = "424dc474-4537-4064-95d8-798dc2c80575";
 const missing = "424dc474-4537-4064-95d8-798dc2c80576";
 const denied = "424dc474-4537-4064-95d8-798dc2c80577";
 const limited = "424dc474-4537-4064-95d8-798dc2c80578";
+const offline = "424dc474-4537-4064-95d8-798dc2c80579";
 const post = {
   id: ok,
   title: "Runtime settings reached the server function",
@@ -44,7 +45,10 @@ const seen = [];
 const fixture = createServer((req, res) => {
   seen.push(req.method + " " + req.url);
   const send = (status, body) => {
-    res.writeHead(status, { "Content-Type": "application/json" });
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      ...(status === 429 ? { "Retry-After": "17" } : {}),
+    });
     res.end(JSON.stringify(body));
   };
   if (req.url === "/api/posts/feed")
@@ -55,12 +59,15 @@ const fixture = createServer((req, res) => {
   if (req.url === `/api/jobpostings/${denied}`) return send(200, job);
   if (req.url === `/api/jobPostings/${denied}/comments`) return send(403, {});
   if (req.url === `/api/profiles/${limited}`) return send(429, {});
+  if (req.url === `/api/jobpostings/${offline}`) return send(503, {});
   return send(404, {});
 });
 fixture.listen(3496, "127.0.0.1");
 await once(fixture, "listening");
 
 const settings = {
+  // A loopback API and reserved storage name: only an explicit fixture build accepts them (J2).
+  EB_FIXTURE_BUILD: "1",
   NEXT_PUBLIC_API_URL: api,
   NEXT_PUBLIC_FIREBASE_API_KEY: "demo-test-only",
   NEXT_PUBLIC_FIREBASE_PROJECT_ID: "demo-expertbridge",
@@ -125,28 +132,38 @@ try {
   console.log(
     "PASS runtime API settings, route-consistent robots header and meta",
   );
-  // The status the server function sent, from the CLI's request log. For a non-2xx function
-  // response the local CLI then probes `.html`/`index.html` static fallbacks and answers 404
-  // itself; that step is CLI emulation, so the deployed status is checked on the draft deploy
-  // (docs/RELEASE.md §5 step 6). The client must still never receive the document.
+  // Exact statuses. 429/503 are answered by the proxy (an edge function here, #413 J23) and
+  // reach the client unchanged; 404 is the function's own. A function 403 cannot be observed
+  // through the offline CLI: netlify-cli 27.31.0 (dist/utils/proxy.js, the `proxyRes` handler)
+  // retries every 403 or 404 function response against the static `alternativePaths`
+  // (`/path.html`, `/path/index.html`) and then answers with its own 404. So the 403 is asserted
+  // where it is decided (the function's response in the CLI log) and the client-visible 403 is a
+  // draft-deploy check (docs/RELEASE.md, owner-required steps). No CLI 404 is accepted.
   const sent = (path) => {
     const at = log.lastIndexOf(`: GET ${path}\n`);
     return Number(
       log.slice(at).match(/Response with status (\d{3})/)?.[1] ?? NaN,
     );
   };
-  const withheld = async (path, status, leak) => {
+  const exact = async (path, status, leak) => {
     const res = await get(path);
-    assert.equal(sent(path), status, path + " function status");
-    assert.ok([status, 404].includes(res.status), path + " client status");
+    assert.equal(res.status, status, path + " client status");
+    if (status !== 404)
+      assert.match(res.headers.get("cache-control") ?? "", /no-store/, path);
     if (leak) assert.doesNotMatch(res.body, leak, path);
+    return res;
   };
-  await withheld(`/posts/${missing}`, 404);
-  await withheld(`/job/${denied}`, 403, /Hidden job title/);
-  await withheld(`/profile/${limited}`, 500);
+  await exact(`/posts/${missing}`, 404);
+  assert.equal(sent(`/posts/${missing}`), 404, "function status");
+  const throttled = await exact(`/profile/${limited}`, 429);
+  assert.equal(throttled.headers.get("retry-after"), "17");
+  await exact(`/job/${offline}`, 503);
+  const denied403 = await get(`/job/${denied}`);
+  assert.equal(sent(`/job/${denied}`), 403, "function status");
+  assert.doesNotMatch(denied403.body, /Hidden job title/);
   assert.equal((await get("/unknown-route")).status, 404, "no SPA fallback");
   console.log(
-    "PASS function statuses: 404 missing, 403 denied visibility, 500 throttled; no SPA fallback",
+    "PASS exact statuses: 404 missing, 429 + Retry-After throttled, 503 unavailable; function 403 denied (client 403 is a draft-deploy check); no SPA fallback",
   );
   const alias = await get("/aboutus?ref=x");
   assert.equal(alias.status, 307);

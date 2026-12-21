@@ -38,18 +38,18 @@ test("the proxy redirects legacy spellings once, keeping the query (J19)", async
   const { NextRequest } = await import("next/server");
   const go = (path: string) =>
     proxy(new NextRequest(new URL(path, "https://site.example.invalid")));
-  const moved = go("/SEARCH/u?query=test");
+  const moved = await go("/SEARCH/u?query=test");
   assert.equal(moved.status, 307);
   assert.equal(
     moved.headers.get("location"),
     "https://site.example.invalid/search/u?query=test",
   );
   assert.equal(
-    go("/My-Jobs/AbC-1?tab=chat").headers.get("location"),
+    (await go("/My-Jobs/AbC-1?tab=chat")).headers.get("location"),
     "https://site.example.invalid/my-jobs/AbC-1?tab=chat",
   );
-  assert.equal(go("/home").headers.get("location"), null);
-  assert.equal(go("/unknown").headers.get("location"), null);
+  assert.equal((await go("/home")).headers.get("location"), null);
+  assert.equal((await go("/unknown")).headers.get("location"), null);
   const [matcher] = config.matcher;
   const pattern = new RegExp(
     "^" + matcher.replace("/((?!", "/(?!").replace(").*)", ").*") + "$",

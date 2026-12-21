@@ -123,8 +123,75 @@ export function mediaPolicy(
   };
 }
 
-/** Settings every release build must compile in; used by next.config.ts. */
-export function releaseProblems(env: Record<string, string | undefined>) {
+const reservedSuffixes = [
+  ".localhost",
+  ".local",
+  ".test",
+  ".example",
+  ".invalid",
+  ".internal",
+  ".home.arpa",
+];
+const reservedNames = ["example.com", "example.net", "example.org"];
+
+/** True for loopback, private, link-local, unspecified or documentation IP literals. */
+function privateAddress(host: string) {
+  const v4 = host
+    .match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+    ?.slice(1)
+    .map(Number);
+  if (v4) {
+    const [a, b] = v4;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+  if (!host.startsWith("[")) return false;
+  // Any IPv6 literal that is not plainly global unicast (2000::/3) is refused.
+  return !/^\[[23][0-9a-f]{0,3}:/i.test(host) || /^\[2001:db8:/i.test(host);
+}
+
+/**
+ * Why `input` cannot be a release origin, or null. Release builds talk to the approved deployed
+ * services only: a bare HTTPS origin on a public host name, never loopback, a private address or
+ * a reserved (test, example, invalid, local) name (#413 J2).
+ */
+export function releaseOriginProblem(name: string, input: string | undefined) {
+  let url: URL;
+  try {
+    url = new URL(trustedOrigin(input?.trim() || undefined));
+  } catch {
+    return `${name} must be a bare HTTPS origin`;
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (url.protocol !== "https:") return `${name} must use HTTPS`;
+  if (
+    host === "localhost" ||
+    privateAddress(host) ||
+    reservedNames.some((n) => host === n || host.endsWith("." + n)) ||
+    reservedSuffixes.some((s) => host.endsWith(s)) ||
+    !host.includes(".")
+  )
+    return `${name} must be a public HTTPS host, not loopback, private or reserved (${host})`;
+  return null;
+}
+
+/**
+ * Settings every release build must compile in; used by next.config.ts. `fixture` (the explicit
+ * EB_FIXTURE_BUILD=1 of the offline rehearsals) keeps the presence and exact-value checks but
+ * allows their loopback API and reserved storage names; such an artifact is never deployed.
+ */
+export function releaseProblems(
+  env: Record<string, string | undefined>,
+  { fixture = false }: { fixture?: boolean } = {},
+) {
   const problems = [
     "NEXT_PUBLIC_API_URL",
     "NEXT_PUBLIC_FIREBASE_API_KEY",
@@ -145,5 +212,14 @@ export function releaseProblems(env: Record<string, string | undefined>) {
     cacheControl: env.NEXT_PUBLIC_MEDIA_CACHE_CONTROL,
     maxSize: env.NEXT_PUBLIC_MEDIA_MAX_SIZE,
   });
-  return media.ok ? problems : [...problems, ...media.problems];
+  if (!media.ok) problems.push(...media.problems);
+  if (!fixture)
+    for (const name of ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_MEDIA_ORIGIN"]) {
+      const problem = env[name]?.trim()
+        ? releaseOriginProblem(name, env[name])
+        : null;
+      if (problem && !problems.some((p) => p.startsWith(name)))
+        problems.push(problem);
+    }
+  return problems;
 }

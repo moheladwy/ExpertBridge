@@ -164,6 +164,14 @@ export async function parityFlow(browser, site, origin, id) {
             { url: "javascript:alert(1)", type: "image/png", name: "Bad" },
           ],
         });
+      // Like the API, comment reads are anonymous; a listed job is public, so its read (the
+      // visibility proof every job card waits for, #413 K5) answers.
+      if (
+        !auth &&
+        url.pathname.startsWith("/api/jobPostings/") &&
+        url.pathname.endsWith("/comments")
+      )
+        return reply_([]);
       if (auth !== "Bearer synthetic-local-session") return reply_({}, 401);
       if (url.pathname === "/api/profiles")
         return reply_({

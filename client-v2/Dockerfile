@@ -19,6 +19,8 @@ ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_MEDIA_ORIGIN
 ARG NEXT_PUBLIC_MEDIA_CACHE_CONTROL
 ARG NEXT_PUBLIC_MEDIA_MAX_SIZE
+# Set only by tests/hosting/clean-proof.sh: allows its loopback API and reserved storage name.
+ARG EB_FIXTURE_BUILD
 # EB_RELEASE_BUILD makes next.config.ts reject a missing or malformed setting before compiling.
 RUN EB_RELEASE_BUILD=1 SPAN_STANDALONE=1 npm run build && node tests/hosting/check-artifact.mjs
 

@@ -53,6 +53,31 @@ let jobCommentStatus = 200,
   dropped = new Set();
 // Documents created by a browser flow, served to the Next server's anonymous reads.
 const overrides = new Map();
+// K5: a job and a post whose public visibility is revoked between visits.
+const k5Job = {
+  id: "5a5a5a5a-1111-4222-8333-444455556666",
+  title: "Revocable walnut cabinet",
+  content:
+    "A cabinet job whose visibility is revoked while a reader still has it cached.",
+  author: {
+    firstName: "Mona",
+    lastName: "Adel",
+    id: "8f5a6c1e-1b2c-4d3e-8f90-123456789abd",
+  },
+  budget: 640,
+  area: "Heliopolis, Cairo",
+  upvotes: 0,
+  downvotes: 0,
+  comments: 0,
+};
+const k5Post = {
+  ...post,
+  id: "5a5a5a5a-1111-4222-8333-444455557777",
+  title: "Revocable question about walnut oil",
+  medias: [],
+};
+let k5 = false,
+  k5Public = true;
 const job = {
   id,
   title: "Build oak bookshelves",
@@ -67,6 +92,38 @@ const job = {
 };
 const api = createServer((req, res) => {
   requests.push({ url: req.url, headers: req.headers });
+  // A throttled API names when to retry; the document's 429 must carry it (J23).
+  const writeHead = res.writeHead.bind(res);
+  res.writeHead = (code, headers) =>
+    writeHead(
+      code,
+      code === 429 ? { ...headers, "Retry-After": "17" } : headers,
+    );
+  if (k5) {
+    const send = (code, body) => {
+      res.writeHead(code, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.url === "/api/jobpostings/feed")
+      return send(200, {
+        jobPostings: [k5Job],
+        pageInfo: { hasNextPage: false },
+      });
+    // Every post read applies public visibility (PublicPosts), so a revoked post leaves the
+    // feed itself; only job lists keep returning revoked rows.
+    if (req.url === "/api/posts/feed")
+      return send(200, {
+        posts: k5Public ? [k5Post] : [],
+        pageInfo: { hasNextPage: false },
+      });
+    if (req.url === "/api/jobpostings/" + k5Job.id) return send(200, k5Job);
+    if (req.url === "/api/posts/" + k5Post.id) return send(200, k5Post);
+    if (
+      req.url === `/api/jobPostings/${k5Job.id}/comments` ||
+      req.url === `/api/posts/${k5Post.id}/comments`
+    )
+      return send(k5Public ? 200 : 403, []);
+  }
   // Public profile document (C14) for the W5 browser flow; includes private fields the page must drop.
   const doc = profileDocs[req.url.replace("/api/profiles/", "")];
   if (req.url.startsWith("/api/profiles/") && doc) {
@@ -434,9 +491,9 @@ try {
   ]);
   await missing.close();
   assert.ok(!(await page.content()).includes(post.title));
-  // J23: the status says what happened. Denied is 403; throttled, unreachable and unreadable
-  // reads are 500 (the only other status Next.js can send from a render); none is a 200.
-  const expected = { 403: 403, 401: 403, 429: 500, 503: 500 };
+  // J23: the status says what happened, at the response boundary. Denied is 403 (render),
+  // throttled 429 with the API's Retry-After, unavailable 503 and unreadable 502 (src/proxy.ts).
+  const expected = { 403: 403, 401: 403, 429: 429, 503: 503 };
   const withheld = async (doc, title, label) => {
     const res = await page.goto(site + doc);
     const html = await page.content();
@@ -447,10 +504,24 @@ try {
       /noindex/,
       label,
     );
-    const flight = await (
-      await fetch(site + doc, { headers: { RSC: "1" } })
-    ).text();
+    const flightResponse = await fetch(site + doc, { headers: { RSC: "1" } });
+    const flight = await flightResponse.text();
     assert.ok(!flight.includes(title), label + " leaked into Flight");
+    // A throttled document says when to retry, in both the HTML and the Flight answer.
+    for (const answer of [
+      res.headers()["retry-after"],
+      flightResponse.headers.get("retry-after"),
+    ])
+      assert.equal(answer ?? null, res.status() === 429 ? "17" : null, label);
+    if ([429, 502, 503].includes(res.status())) {
+      assert.equal(
+        flightResponse.status,
+        res.status(),
+        label + " Flight status",
+      );
+      assert.match(res.headers()["cache-control"] ?? "", /no-store/, label);
+      assert.match(res.headers()["x-robots-tag"] ?? "", /noindex/, label);
+    }
     return res.status();
   };
   for (const [code, want] of Object.entries(expected)) {
@@ -468,7 +539,7 @@ try {
   }
   commentStatus = undefined;
   malformed = new Set(["/api" + path + "/comments"]);
-  assert.equal(await withheld(path, post.title, "malformed check"), 500);
+  assert.equal(await withheld(path, post.title, "malformed check"), 502);
   malformed = new Set();
   console.log("PASS missing, removed, denied, throttled and outage documents");
   // J31: a job is shown only after an affirmative visibility answer, on both job routes.
@@ -484,10 +555,10 @@ try {
     }
     jobCommentStatus = 200;
     malformed = new Set([`/api/jobPostings/${id}/comments`]);
-    assert.equal(await withheld(doc, job.title, doc + " malformed"), 500);
+    assert.equal(await withheld(doc, job.title, doc + " malformed"), 502);
     malformed = new Set();
     dropped = new Set([`/api/jobPostings/${id}/comments`]);
-    assert.equal(await withheld(doc, job.title, doc + " offline"), 500);
+    assert.equal(await withheld(doc, job.title, doc + " offline"), 503);
     dropped = new Set();
     jobCommentStatus = 404;
     assert.equal(await withheld(doc, job.title, doc + " missing"), 404);
@@ -505,9 +576,176 @@ try {
   console.log(
     "PASS job visibility: denied, throttled, malformed, offline and missing checks withhold HTML, Flight, metadata and Back",
   );
+  await revocationFlow();
+  console.log(
+    "PASS K5 revocation: soft Back (both job and post aliases), cold HTML/Flight, jobs feed, post feed Back, job search, discovery and showcase",
+  );
 } finally {
   next.kill();
   api.close();
   api.closeAllConnections();
   await browser?.close();
+}
+
+/** Rendered document text and head, without the original document's inline Flight scripts. */
+async function rendered(page) {
+  return page.evaluate(() => {
+    const copy = document.documentElement.cloneNode(true);
+    for (const script of copy.querySelectorAll("script")) script.remove();
+    return copy.outerHTML;
+  });
+}
+
+// K5 (judge back.log): revocation reaches every place a job or post can still be on screen.
+async function revocationFlow() {
+  k5 = true;
+  k5Public = true;
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const browserCalls = [];
+    await ctx.route("**/*", async (route) => {
+      const req = route.request(),
+        url = new URL(req.url());
+      if (url.origin === site) return route.continue();
+      if (url.origin !== origin) return route.abort();
+      browserCalls.push(req.method() + " " + url.pathname);
+      const reply = (json, status = 200) =>
+        route.fulfill({
+          status,
+          json,
+          headers: { "Access-Control-Allow-Origin": site },
+        });
+      if (url.pathname === "/api/jobpostings/feed")
+        return reply({
+          jobPostings: [k5Job],
+          pageInfo: { hasNextPage: false },
+        });
+      if (url.pathname === "/api/posts/feed")
+        return reply({
+          posts: k5Public ? [k5Post] : [],
+          pageInfo: { hasNextPage: false },
+        });
+      if (url.pathname === "/api/search/jobs") return reply([k5Job]);
+      if (url.pathname === "/api/jobpostings/suggested")
+        return reply([
+          { jobPostingId: k5Job.id, title: k5Job.title, area: k5Job.area },
+        ]);
+      if (url.pathname === "/api/jobpostings/" + k5Job.id) return reply(k5Job);
+      if (url.pathname === "/api/posts/" + k5Post.id) return reply(k5Post);
+      if (
+        url.pathname === `/api/jobPostings/${k5Job.id}/comments` ||
+        url.pathname === `/api/posts/${k5Post.id}/comments`
+      )
+        return reply([], k5Public ? 200 : 403);
+      if (/\/(suggested|similar|top-reputation)$/.test(url.pathname))
+        return reply([]);
+      return reply({}, 404);
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    // Soft Back to a detail document restored from the router cache, on every alias.
+    for (const [doc, title] of [
+      ["/job/" + k5Job.id, k5Job.title],
+      ["/jobs/" + k5Job.id, k5Job.title],
+      ["/posts/" + k5Post.id, k5Post.title],
+      ["/feed/" + k5Post.id, k5Post.title],
+    ]) {
+      k5Public = true;
+      await page.goto(site + doc + "?ref=mail#questions", {
+        waitUntil: "load",
+      });
+      assert.equal(await page.locator("h1").first().innerText(), title, doc);
+      assert.match(await page.title(), new RegExp(title.slice(0, 12)), doc);
+      await page.evaluate(() => (window.sameDocument = 1));
+      await page.locator('header a[href="/AboutUs"]:visible').first().click();
+      await page.waitForURL("**/AboutUs");
+      k5Public = false;
+      await page.goBack();
+      await page.getByText(/is restricted\./).waitFor();
+      assert.equal(
+        await page.evaluate(() => window.sameDocument),
+        1,
+        doc + " soft",
+      );
+      const html = await rendered(page);
+      assert.ok(!html.includes(title), doc + " restored body or metadata");
+      assert.doesNotMatch(
+        await page.title(),
+        new RegExp(title.slice(0, 12)),
+        doc,
+      );
+      // Cold HTML and Flight agree: 403 without the document.
+      const cold = await fetch(site + doc);
+      assert.equal(cold.status, 403, doc);
+      assert.ok(!(await cold.text()).includes(title), doc + " cold HTML");
+      const flight = await fetch(site + doc, { headers: { RSC: "1" } });
+      assert.ok(!(await flight.text()).includes(title), doc + " Flight");
+    }
+    // Lists: a positive control first, then the same rows after revocation.
+    const list = async (route, title, visible) => {
+      await page.goto(site + route, { waitUntil: "load" });
+      if (visible) await page.getByText(title).first().waitFor();
+      else {
+        await page.waitForFunction(
+          () => !document.body.innerText.match(/Loading|Checking|Searching/),
+        );
+        assert.ok(!(await rendered(page)).includes(title), route + " revoked");
+      }
+    };
+    for (const [route, title] of [
+      ["/jobs", k5Job.title],
+      ["/search/jobs?query=oak", k5Job.title],
+      ["/home", k5Job.title], // Suggested jobs (discovery) and the Open work showcase
+      ["/home", k5Post.title],
+    ]) {
+      k5Public = true;
+      await list(route, title, true);
+      k5Public = false;
+      await list(route, title, false);
+    }
+    // Server showcase on the landing page and the community side column.
+    for (const route of ["/", "/home"]) {
+      k5Public = true;
+      assert.match(
+        await (await fetch(site + route)).text(),
+        /Revocable walnut cabinet/,
+        route,
+      );
+      k5Public = false;
+      assert.doesNotMatch(
+        await (await fetch(site + route)).text(),
+        /Revocable walnut cabinet/,
+        route,
+      );
+    }
+    // Warm post feed restored on Back: rows are re-proven, not trusted from the cache.
+    k5Public = true;
+    await page.goto(site + "/home", { waitUntil: "load" });
+    await page.getByRole("link", { name: k5Post.title }).first().waitFor();
+    await page.locator('header a[href="/AboutUs"]:visible').first().click();
+    await page.waitForURL("**/AboutUs");
+    k5Public = false;
+    await page.goBack();
+    await page.getByRole("heading", { name: "Community" }).waitFor();
+    await page.waitForFunction(
+      () => !document.body.innerText.includes("Loading questions"),
+    );
+    assert.ok(
+      !(await rendered(page)).includes(k5Post.title),
+      "warm post feed on Back",
+    );
+    // Proofs are anonymous reads of the visibility-applying comment endpoints.
+    assert.ok(
+      browserCalls.some(
+        (c) => c === `GET /api/jobPostings/${k5Job.id}/comments`,
+      ),
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    k5 = false;
+    k5Public = true;
+    await ctx.close();
+  }
 }

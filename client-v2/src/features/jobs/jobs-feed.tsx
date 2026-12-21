@@ -18,6 +18,7 @@ import { Byline } from "../posts/post-card";
 import { OwnerTools } from "../posts/owner-tools";
 import { removeJobPosting, voteJobPosting } from "../posts/mutations";
 import { ShareTool } from "../share";
+import { ProofNotice, useProven } from "../visibility";
 
 /**
  * Forget a job everywhere this viewer has it (#461), or start the warm list over after a
@@ -162,6 +163,8 @@ function JobsList({ store }: { store: EntityStore }) {
   const { session, api, member } = useViewer();
   const state = useStoreState(store);
   const feed = state.feeds.job;
+  // The job feed is broader than public visibility (#413 K5): show only proven jobs.
+  const proven = useProven("job", feed.ids);
   const [voting, setVoting] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const more = () =>
@@ -177,9 +180,13 @@ function JobsList({ store }: { store: EntityStore }) {
     // The first page is requested once per store; later pages follow the reader.
     if (!store.getState().feeds.job.started) first.current();
   }, [store]);
-  useWarmScroll(feed.started && feed.ids.length ? feed.scroll : null, (y) => {
-    store.setScroll("job", y);
-  });
+  useWarmScroll(
+    feed.started && feed.ids.length ? feed.scroll : null,
+    (y) => {
+      store.setScroll("job", y);
+    },
+    !proven.pending,
+  );
   async function vote(job: JobPosting, direction: "up" | "down") {
     if (!session || voting) return;
     setVoting(job.id);
@@ -195,7 +202,7 @@ function JobsList({ store }: { store: EntityStore }) {
   }
   const jobs = feed.ids.flatMap((id) => {
     const j = state.job.get(id)?.value;
-    return j ? [j] : [];
+    return j && proven.has(id) ? [j] : [];
   });
   const order = feed.order as JobOrder;
   const post =
@@ -256,7 +263,7 @@ function JobsList({ store }: { store: EntityStore }) {
         </button>
       )}
       <div role="status" aria-live="polite" className="stack">
-        {feed.status === "loading" ? (
+        {feed.status === "loading" || proven.pending ? (
           <p className="muted">Loading jobs…</p>
         ) : feed.status === "error" ? (
           <div className="stack card">
@@ -273,6 +280,7 @@ function JobsList({ store }: { store: EntityStore }) {
           <p className="small muted">You’ve seen every open job.</p>
         ) : null}
       </div>
+      <ProofNotice proven={proven} one="job" many="jobs" />
       <AutoPage
         enabled={feed.status === "idle" && jobs.length > 0}
         onVisible={more}
