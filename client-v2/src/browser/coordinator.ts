@@ -1,13 +1,19 @@
-import { bootstrap, reconcile } from "./bootstrap";
+import {
+  bootstrap,
+  reconcile,
+  type Enrollment,
+  type Ledger,
+} from "./bootstrap";
 import { SessionOwner, type Principal, type Session } from "./session";
 import { projectStore, type Transport } from "./project-store";
+export type { Enrollment };
 export type Identity = Principal & { metadata: { lastSignInTime?: string } };
 export type Access =
   | {
       kind:
         "checking" | "guest" | "conflict" | "unavailable" | "denied" | "reauth";
     }
-  | { kind: "verify"; email: string }
+  | { kind: "verify"; email: string; enrollment?: Enrollment }
   | { kind: "onboarding"; session: Session; profileId: string; origin: string }
   | {
       kind: "ready";
@@ -17,46 +23,90 @@ export type Access =
       origin: string;
     };
 
+/**
+ * A fresh sign-in at the same UID changes `lastSignInTime` (Firebase copies it into the same
+ * User object), so continuity needs both the object and this fingerprint, never the UID alone.
+ */
+export function fingerprint(user: Identity | null) {
+  return user
+    ? JSON.stringify([
+        user.uid,
+        user.email,
+        user.emailVerified,
+        user.metadata.lastSignInTime,
+        user.displayName ?? null,
+      ])
+    : "";
+}
+
 export function coordinator(
   origin: string,
   publish: (state: Access) => void,
   send: Transport = fetch,
 ) {
   const owner = new SessionOwner();
+  // Per mounted tree, never module-wide: identity writes confirmed here and sign-up outcomes.
+  const ledger: Ledger = new Map();
+  let enrollment: (Enrollment & { uid: string }) | undefined;
   let disposed = false,
     paused = false;
   let last: Identity | null | undefined;
   let marker = "";
+  let shown: { uid: string; email: string } | undefined;
+  // While identity is re-checked, token requests wait; a replaced session then fails them.
+  let held: { promise: Promise<void>; open: () => void } | undefined;
+  function release() {
+    const gate = held;
+    held = undefined;
+    gate?.open();
+  }
   function clear() {
     last = undefined;
+    shown = undefined;
     owner.clear();
+  }
+  function fence(base: Session): Session {
+    return Object.freeze({
+      ...base,
+      async token(force = false) {
+        while (held) await held.promise;
+        return base.token(force);
+      },
+    });
+  }
+  function showVerify(uid: string, email: string) {
+    shown = { uid, email };
+    publish({
+      kind: "verify",
+      email,
+      ...(enrollment?.uid === uid
+        ? {
+            enrollment: {
+              ...(enrollment.binding && { binding: enrollment.binding }),
+              ...(enrollment.mail && { mail: enrollment.mail }),
+            },
+          }
+        : {}),
+    });
   }
   async function observe(user: Identity | null) {
     if (disposed || paused) return;
-    const fingerprint = user
-      ? JSON.stringify([
-          user.uid,
-          user.email,
-          user.emailVerified,
-          user.metadata.lastSignInTime,
-          user.displayName ?? null,
-        ])
-      : "";
-    if (last === user && marker === fingerprint) return;
+    const next = fingerprint(user);
+    if (last === user && marker === next) return;
     clear();
     last = user;
-    marker = fingerprint;
+    marker = next;
     if (!user) {
       publish({ kind: "guest" });
       return;
     }
-    const session = owner.begin(user);
+    const session = fence(owner.begin(user));
     publish({ kind: "checking" });
     try {
       const account = await bootstrap(session, origin, { send });
       session.assertCurrent();
       if (account.kind === "ready" || account.kind === "onboarding")
-        void reconcile(user, origin, send);
+        void reconcile(session, origin, send, ledger);
       if (account.kind === "ready")
         publish({
           kind: "ready",
@@ -73,7 +123,7 @@ export function coordinator(
           session,
         });
       else if (account.kind === "verify")
-        publish({ kind: "verify", email: session.email ?? "" });
+        showVerify(session.uid, session.email ?? "");
       else publish({ kind: account.kind });
     } catch {
       if (!session.signal.aborted) publish({ kind: "unavailable" });
@@ -81,21 +131,140 @@ export function coordinator(
   }
   return {
     observe,
+    get suspended() {
+      return paused && !disposed;
+    },
+    /** BFCache or an explicit reload: private views end; the next identity gets a new generation. */
     suspend() {
       if (!disposed) {
         paused = true;
         clear();
+        release();
         publish({ kind: "checking" });
       }
     },
     resume(user: Identity | null) {
       paused = false;
       clear();
+      release();
       return observe(user);
+    },
+    /** Hold private requests while identity is compared again; mounted work is kept. */
+    hold() {
+      if (disposed || held) return;
+      let open!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      held = { promise, open };
+    },
+    /**
+     * Keep the session only for the same User object with the same fingerprint. Otherwise the
+     * old generation is fenced before any held request may continue.
+     */
+    async confirm(user: Identity | null) {
+      const pending = observe(user);
+      release();
+      await pending;
+    },
+    /** Record what sign-up achieved for this UID and refresh C26 if it is showing. */
+    enroll(uid: string, update: Partial<Enrollment>) {
+      if (disposed) return;
+      enrollment = {
+        ...(enrollment?.uid === uid ? enrollment : {}),
+        ...update,
+        uid,
+      };
+      if (shown?.uid === uid) showVerify(uid, shown.email);
     },
     dispose() {
       disposed = true;
       clear();
+      release();
+    },
+  };
+}
+export type Runtime = ReturnType<typeof coordinator>;
+
+type Auth = {
+  authStateReady(): Promise<void>;
+  readonly currentUser: Identity | null;
+};
+type Lifecycle = {
+  window: EventTarget;
+  document: EventTarget & { readonly hidden: boolean };
+  /** Lets the SDK apply another tab's change before identity is compared. */
+  settle?: () => Promise<void>;
+};
+
+/**
+ * Page lifecycle policy. Ordinary hide/show keeps a proven continuous owner: no new generation,
+ * no profile read, nothing unmounted. BFCache restore suspends private work and starts a new
+ * generation. A cross-tab storage change holds private requests until identity is compared.
+ */
+export function watchLifecycle(
+  runtime: Runtime,
+  auth: Auth,
+  {
+    window: win,
+    document: doc,
+    settle = () => new Promise((resolve) => setTimeout(resolve, 50)),
+  }: Lifecycle,
+) {
+  let closed = false,
+    revision = 0;
+  function pause() {
+    revision++;
+    runtime.suspend();
+  }
+  async function restore() {
+    pause();
+    const pass = revision;
+    await auth.authStateReady();
+    if (!closed && pass === revision && !doc.hidden)
+      await runtime.resume(auth.currentUser);
+  }
+  async function recheck(wait: boolean) {
+    const pass = revision;
+    runtime.hold();
+    try {
+      await auth.authStateReady();
+      if (wait) await settle();
+    } finally {
+      // A suspension in the meantime has already released the hold and owns the next step.
+      if (!closed && pass === revision) await runtime.confirm(auth.currentUser);
+    }
+  }
+  function visible() {
+    if (doc.hidden) return;
+    // A suspension that could not finish while hidden completes now.
+    if (runtime.suspended) void restore();
+    else void recheck(false);
+  }
+  function pagehide(event: Event) {
+    if ((event as PageTransitionEvent).persisted) pause();
+  }
+  function pageshow(event: Event) {
+    if ((event as PageTransitionEvent).persisted) void restore();
+  }
+  function storage(event: Event) {
+    const { key } = event as StorageEvent;
+    if (!key || key.startsWith("firebase:")) void recheck(true);
+  }
+  win.addEventListener("pagehide", pagehide);
+  win.addEventListener("pageshow", pageshow);
+  doc.addEventListener("visibilitychange", visible);
+  win.addEventListener("storage", storage);
+  return {
+    pause,
+    restore,
+    dispose() {
+      closed = true;
+      revision++;
+      win.removeEventListener("pagehide", pagehide);
+      win.removeEventListener("pageshow", pageshow);
+      doc.removeEventListener("visibilitychange", visible);
+      win.removeEventListener("storage", storage);
     },
   };
 }

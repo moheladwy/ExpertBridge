@@ -1,8 +1,74 @@
 "use client";
 import Link from "next/link";
+import type { ReactNode } from "react";
+import type { Enrollment } from "@/browser/coordinator";
 import { useAccess, useAttempt } from "../access";
 import { useAccountRedirect } from "./redirect";
 import { AccountProblem } from "./status";
+
+/** C26 states only what really happened to the binding and the verification mail. */
+function Outcome({
+  email,
+  enrollment = {},
+}: {
+  email: string;
+  enrollment?: Enrollment;
+}) {
+  const address = (
+    <strong>
+      <bdi>{email}</bdi>
+    </strong>
+  );
+  const lines: ReactNode[] = [];
+  if (enrollment.mail === "sent")
+    lines.push(
+      <p key="mail">
+        We sent a verification link to {address}. Open it, then return here to
+        continue.
+      </p>,
+    );
+  else if (enrollment.mail === "pending")
+    lines.push(
+      <p key="mail" role="status">
+        Sending a verification link to {address}…
+      </p>,
+    );
+  else if (enrollment.mail === "failed")
+    lines.push(
+      <p key="mail" className="alert" role="alert">
+        We could not send a verification link to {address}. Use “Resend
+        verification email” to try again.
+      </p>,
+    );
+  else
+    lines.push(
+      <p key="mail">
+        {address} is not verified yet. Open the link we emailed you, or send a
+        new one.
+      </p>,
+    );
+  if (enrollment.binding === "pending")
+    lines.push(
+      <p key="binding" role="status" className="muted">
+        Finishing your account setup…
+      </p>,
+    );
+  else if (enrollment.binding === "conflict")
+    lines.push(
+      <p key="binding" className="alert" role="alert">
+        We could not set up your ExpertBridge profile. It may already exist with
+        another sign-in method. Sign out and use that method.
+      </p>,
+    );
+  else if (enrollment.binding === "unavailable")
+    lines.push(
+      <p key="binding" className="note" role="status">
+        We could not finish your account setup yet. We will try again after you
+        verify your email.
+      </p>,
+    );
+  return <div className="stack snug">{lines}</div>;
+}
 
 export function VerifyPanel() {
   const access = useAccess();
@@ -23,13 +89,7 @@ export function VerifyPanel() {
     <>
       <div className="stack snug">
         <h1>Check your inbox</h1>
-        <p>
-          We sent a verification link to{" "}
-          <strong>
-            <bdi>{access.email}</bdi>
-          </strong>
-          . Open it, then return here to continue.
-        </p>
+        <Outcome email={access.email} enrollment={access.enrollment} />
       </div>
       <div className="stack">
         <button
@@ -53,7 +113,7 @@ export function VerifyPanel() {
         <button
           type="button"
           className="btn outline eb-fill"
-          disabled={pending}
+          disabled={pending || access.enrollment?.mail === "pending"}
           onClick={() =>
             void attempt((a) => a.verify(), "We sent a new verification email.")
           }

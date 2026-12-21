@@ -11,6 +11,8 @@ export async function accountFlow(browser, site, origin, projectId) {
     provisioned: false,
     failLogin: false,
     onboardDown: true,
+    // J22: the first verification mail fails; C26 must say so and offer a working resend.
+    failMail: true,
   };
   const account = () => ({
     localId: "w2-user",
@@ -69,7 +71,15 @@ export async function accountFlow(browser, site, origin, projectId) {
               });
         if (op === "lookup") return reply({ users: [account()] });
         if (op === "update") return reply({ ...account(), ...session });
-        if (op === "sendOobCode") return reply({ email: account().email });
+        if (op === "sendOobCode")
+          return state.failMail
+            ? reply(
+                {
+                  error: { code: 400, message: "TOO_MANY_ATTEMPTS_TRY_LATER" },
+                },
+                400,
+              )
+            : reply({ email: account().email });
       }
       if (url.hostname === "securetoken.googleapis.com")
         return reply({
@@ -192,10 +202,18 @@ export async function accountFlow(browser, site, origin, projectId) {
     const verifyLinks = () => calls.filter((c) => c[2] === "VERIFY_EMAIL");
     assert.equal(verifyLinks().length, 1);
     assert.equal(verifyLinks()[0][3], site + "/verify-email");
+    await page.getByText(/We could not send a verification link to/).waitFor();
+    assert.equal(
+      await page.getByText(/We sent a verification link/).count(),
+      0,
+      "C26 must not claim a send that failed",
+    );
+    state.failMail = false;
     await page
       .getByRole("button", { name: "Resend verification email" })
       .click();
     await page.getByText("We sent a new verification email.").waitFor();
+    await page.getByText(/We sent a verification link to/).waitFor();
     assert.equal(verifyLinks().length, 2);
     await audit(page);
     await page.getByRole("button", { name: "I’ve verified my email" }).click();
