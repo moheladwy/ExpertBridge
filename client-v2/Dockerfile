@@ -19,13 +19,11 @@ ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_MEDIA_ORIGIN
 ARG NEXT_PUBLIC_MEDIA_CACHE_CONTROL
 ARG NEXT_PUBLIC_MEDIA_MAX_SIZE
-# Set only by tests/hosting/clean-proof.sh: allows its loopback API and reserved storage name.
+# Set only by tests/hosting/clean-proof.sh and the tunnel-only staging stack: allows loopback
+# API and storage origins. Such an artifact is never deployed.
 ARG EB_FIXTURE_BUILD
 # EB_RELEASE_BUILD makes next.config.ts reject a missing or malformed setting before compiling.
-# EB_FIXTURE_BUILD=1 is only for the isolated, tunnel-only staging stack on loopback origins: it
-# keeps the presence and exact-value checks and marks the artifact as never deployable.
-ARG EB_FIXTURE_BUILD=
-RUN EB_RELEASE_BUILD=1 EB_FIXTURE_BUILD=${EB_FIXTURE_BUILD} SPAN_STANDALONE=1 npm run build && node tests/hosting/check-artifact.mjs
+RUN EB_RELEASE_BUILD=1 SPAN_STANDALONE=1 npm run build && node tests/hosting/check-artifact.mjs
 
 FROM base AS runtime
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
