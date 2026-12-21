@@ -1,6 +1,6 @@
 # ExpertBridge · Client v2
 
-Independent Next.js workspace for [#413](https://github.com/moheladwy/ExpertBridge/issues/413). P0 provides the shared Span library. P1 currently has two proof routes: `/posts/[postId]` and `/my-jobs/[jobId]` (GUIDs) plus `/health`. The rest of the product is not routed here. `gallery/` is a separate Next project for design review; it is not the product entry point and must not be published to production. The gallery needs no Firebase credentials, server environment or design-tool login.
+Independent Next.js workspace for [#413](https://github.com/moheladwy/ExpertBridge/issues/413), built on the #462 Span design system. It serves all 27 named routes plus the not-found page (C01–C28), and `/health`. `gallery/` is a separate Next project for design review; it is not the product entry point and must not be published to production. The gallery needs no Firebase credentials, server environment or design-tool login. Release, configuration, CI troubleshooting, deploy and restore steps are in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Run locally
 
@@ -30,7 +30,7 @@ Stop the dev server before browser tests. Playwright starts the production-like 
 
 `design/span-manifest.json` pins the [Span handoff](https://github.com/moheladwy/ExpertBridge/issues/462#issuecomment-7737936393), original ZIP digest, brand/icon node IDs, file paths and digests. `design/figma-children.json` contains the exact set ID, child ID and property names returned by a live Figma read. The live read is reconciled to the handoff by set IDs, counts and properties; it was not a version-history API export. `design/variants.json` maps each child to a unique gallery anchor. The contract test compares these two independently. Keep the original SVGs, Lucide notice, font licenses and handoff files intact. Source CSVs use CRLF by design. The admin rows are design references, not admin or client code. `Verification.json` and `Browser-checks.json` are historical *design* reports, not the current v2 test results.
 
-To update assets, pin the approved Figma version, obtain the approved handoff and a matching set-child readback, verify their digests, replace the changed files and update the manifest, fixture IDs and reviewed diffs together. Check `tokens.json` → `tokens.css` → Tailwind 4 `tailwind.css` and actual contrast in page and modal contexts. `base.css` imports the handoff directly and loads the four licensed font families from local npm packages. No copied React implementation, SDK, production data or legacy source alias is required to build the library.
+To update assets, pin the approved Figma version, obtain the approved handoff and a matching set-child readback, verify their digests, replace the changed files and update the manifest, fixture IDs and reviewed diffs together. Check `tokens.json` → `tokens.css` → Tailwind 4 `tailwind.css` and actual contrast in page and modal contexts. `base.css` imports the handoff directly; `fonts.ts` serves the four licensed font families from local npm packages through `next/font`. No copied React implementation, SDK, production data or legacy source alias is required to build the library.
 
 ## Component guide
 

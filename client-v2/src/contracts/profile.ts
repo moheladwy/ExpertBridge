@@ -150,7 +150,8 @@ export function projectPaged<T>(
 
 // Profile form mirrors UpdateProfileRequestValidator.
 const namePattern = /^[a-zA-Z\s'-]+$/;
-const scriptTag = /<script[^>]*>[\s\S]*?<\/script>/i;
+// Any script tag opening or closing (stricter than the API, which only rejects complete pairs).
+const scriptTag = /<\/?\s*script\b/i;
 const dangerous = /(javascript:|data:text\/html|on\w+\s*=)/i;
 export type ProfileForm = {
   firstName: string;

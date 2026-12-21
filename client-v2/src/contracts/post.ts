@@ -205,7 +205,8 @@ export function applyVote<
 }
 
 // Post form rules mirror CreatePostRequestValidator plus the Span C03 copy.
-const scriptTag = /<script[^>]*>[\s\S]*?<\/script>/i;
+// Any script tag opening or closing (stricter than the API, which only rejects complete pairs).
+const scriptTag = /<\/?\s*script\b/i;
 const htmlTag = /<[^>]+>/;
 const dangerous = /(javascript:|data:text\/html|on\w+\s*=)/i;
 const words = (s: string) => s.trim().split(/\s+/u).filter(Boolean).length;

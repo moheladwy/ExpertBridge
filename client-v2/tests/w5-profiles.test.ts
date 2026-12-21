@@ -98,6 +98,9 @@ test("profile validation mirrors the API", () => {
     "phoneNumber",
     "username",
   ]);
+  // Unclosed or spaced script tags are rejected too (CodeQL js/bad-tag-filter).
+  for (const bio of ["<SCRIPT >alert(1)", "x </script >", "<script\nsrc=x>"])
+    assert.ok(validateProfile({ ...ok, bio }).bio, bio);
 });
 
 test("search parameters are normalized and round-trip", () => {
