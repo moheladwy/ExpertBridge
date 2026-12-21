@@ -74,17 +74,21 @@ export function ProjectChat({
       )}
       {view.phase !== "denied" && (
         <form
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault();
-            if (!chat.current || disabled || !draft.trim()) return;
             const current = chat.current;
+            if (!current || disabled || !draft.trim()) return;
             busy(true);
-            const outcome = await current.send(draft);
-            if (current !== chat.current || access.session.signal.aborted)
-              return;
-            busy(false);
-            warn(outcome === "unknown");
-            if (outcome === "sent") change("");
+            void current
+              .send(draft)
+              .then((outcome) => {
+                if (current !== chat.current || access.session.signal.aborted)
+                  return;
+                busy(false);
+                warn(outcome === "unknown");
+                if (outcome === "sent") change("");
+              })
+              .catch(reportError);
           }}
         >
           <Field

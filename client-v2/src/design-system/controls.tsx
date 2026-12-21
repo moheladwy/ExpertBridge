@@ -169,10 +169,14 @@ export function Dropdown({
   );
   const blocked = disabled || loading || first === -1;
   const open = !blocked && (expanded ?? ownExpanded);
+  const highlightedOption =
+    highlighted < 0 ? undefined : options.at(highlighted);
+  const selectedOption =
+    selectedIndex < 0 ? undefined : options.at(selectedIndex);
   const active =
-    highlighted >= 0 && options[highlighted] && !options[highlighted].disabled
+    highlightedOption && !highlightedOption.disabled
       ? highlighted
-      : selectedIndex >= 0 && !options[selectedIndex].disabled
+      : selectedOption && !selectedOption.disabled
         ? selectedIndex
         : first;
 
@@ -186,7 +190,7 @@ export function Dropdown({
   }
 
   function select(index: number) {
-    const option = options[index];
+    const option = index < 0 ? undefined : options.at(index);
     if (blocked || !option || option.disabled) return;
     if (option.value !== selected) {
       if (value === undefined) setOwnValue(option.value);
@@ -208,14 +212,18 @@ export function Dropdown({
       }
     }
     root.ownerDocument.addEventListener("pointerdown", closeOutside);
-    return () =>
+    return () => {
       root.ownerDocument.removeEventListener("pointerdown", closeOutside);
+    };
   }, [open, expanded, onExpandedChange]);
 
   useEffect(() => {
     const trigger = triggerRef.current;
     if (open && trigger?.ownerDocument.activeElement === trigger) {
-      activeOptionRef.current?.scrollIntoView?.({ block: "nearest" });
+      const option = activeOptionRef.current;
+      if (typeof option?.scrollIntoView === "function") {
+        option.scrollIntoView({ block: "nearest" });
+      }
     }
   }, [open, active]);
 
@@ -235,7 +243,8 @@ export function Dropdown({
             index >= 0 && index < options.length;
             index += step
           ) {
-            if (!options[index].disabled) {
+            const option = options.at(index);
+            if (option && !option.disabled) {
               setHighlighted(index);
               break;
             }
@@ -284,9 +293,11 @@ export function Dropdown({
         const start = repeated ? active + 1 : Math.max(active, 0);
         for (let step = 0; step < options.length; step++) {
           const index = (start + step) % options.length;
+          const option = options.at(index);
           if (
-            !options[index].disabled &&
-            options[index].label.toLocaleLowerCase(lang).startsWith(prefix)
+            option &&
+            !option.disabled &&
+            option.label.toLocaleLowerCase(lang).startsWith(prefix)
           ) {
             event.preventDefault();
             setHighlighted(index);
@@ -333,9 +344,7 @@ export function Dropdown({
       >
         {!open && (
           <span className="span-ctl-dropdown-value">
-            {loading
-              ? loadingLabel
-              : (options[selectedIndex]?.label ?? placeholder)}
+            {loading ? loadingLabel : (selectedOption?.label ?? placeholder)}
           </span>
         )}
       </button>
@@ -356,7 +365,9 @@ export function Dropdown({
             aria-disabled={option.disabled || undefined}
             aria-selected={option.value === selected}
             data-active={index === active || undefined}
-            onPointerDown={(event) => event.preventDefault()}
+            onPointerDown={(event) => {
+              event.preventDefault();
+            }}
             onClick={() => {
               if (option.disabled) return;
               triggerRef.current?.focus();
@@ -485,14 +496,20 @@ export function Dialog({
     const dialog = ref.current;
     if (!dialog || !open) return;
     const focused = dialog.ownerDocument.activeElement;
-    const opener = returnFocusRef?.current ?? (focused as HTMLElement | null);
+    const opener = returnFocusRef?.current ?? focused;
     dialog.showModal();
     dialog
       .querySelector<HTMLButtonElement>("[data-initial-focus]")
       ?.focus({ preventScroll: true });
     return () => {
       if (dialog.open) dialog.close();
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      if (
+        opener?.isConnected &&
+        "focus" in opener &&
+        typeof opener.focus === "function"
+      ) {
+        opener.focus({ preventScroll: true });
+      }
     };
   }, [open, returnFocusRef]);
 
@@ -575,8 +592,12 @@ export function Toast({
   useEffect(() => {
     if (!text) return;
     // Leave the mounted live region empty before inserting fresh content.
-    const timer = setTimeout(() => setAnnounced(announcement), 50);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => {
+      setAnnounced(announcement);
+    }, 50);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [announcement, text]);
 
   return (

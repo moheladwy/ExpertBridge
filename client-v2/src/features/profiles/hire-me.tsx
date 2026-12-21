@@ -1,8 +1,10 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { withReturn } from "@/contracts/return-to";
+import { isAsciiDecimal } from "@/contracts/decimal";
 import { useAccess } from "../access";
 import { FormField } from "../account/field";
 
@@ -52,7 +54,13 @@ export function HireMe({
     );
   if (!open)
     return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
         Hire me
       </button>
     );
@@ -61,14 +69,14 @@ export function HireMe({
       className="stack eb-offer"
       noValidate
       aria-label={"Send an offer to " + name}
-      onSubmit={async (e) => {
+      onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
         setMessage("");
         if (
           !form.title.trim() ||
           !form.description.trim() ||
           !form.area.trim() ||
-          !/^\d{1,7}(\.\d{1,2})?$/.test(form.budget.trim())
+          !isAsciiDecimal(form.budget.trim(), 7)
         ) {
           setMessage(
             "Fill in every field. The budget is a number from $0 to $1,000,000.",
@@ -90,13 +98,15 @@ export function HireMe({
         } finally {
           setBusy(false);
         }
-      }}
+      })}
     >
       <FormField
         label="Offer title"
         maxLength={256}
         value={form.title}
-        onChange={(e) => setForm({ ...form, title: e.target.value })}
+        onChange={(e) => {
+          setForm({ ...form, title: e.target.value });
+        }}
       />
       <div className="field">
         <label htmlFor={descId}>Describe the work</label>
@@ -105,7 +115,9 @@ export function HireMe({
           maxLength={5000}
           dir="auto"
           value={form.description}
-          onChange={(e) => setForm({ ...form, description: e.target.value })}
+          onChange={(e) => {
+            setForm({ ...form, description: e.target.value });
+          }}
         />
       </div>
       <div className="split">
@@ -113,17 +125,27 @@ export function HireMe({
           label="Location"
           maxLength={120}
           value={form.area}
-          onChange={(e) => setForm({ ...form, area: e.target.value })}
+          onChange={(e) => {
+            setForm({ ...form, area: e.target.value });
+          }}
         />
         <FormField
           label="Budget (USD)"
           inputMode="decimal"
           value={form.budget}
-          onChange={(e) => setForm({ ...form, budget: e.target.value })}
+          onChange={(e) => {
+            setForm({ ...form, budget: e.target.value });
+          }}
         />
       </div>
       <div className="between divide">
-        <button type="button" className="tool" onClick={() => setOpen(false)}>
+        <button
+          type="button"
+          className="tool"
+          onClick={() => {
+            setOpen(false);
+          }}
+        >
           Cancel
         </button>
         <button

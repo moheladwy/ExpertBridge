@@ -8,7 +8,9 @@ export type Stage = "signin" | "verify" | "onboarding";
 
 function subscribe(notify: () => void) {
   window.addEventListener("popstate", notify);
-  return () => window.removeEventListener("popstate", notify);
+  return () => {
+    window.removeEventListener("popstate", notify);
+  };
 }
 const read = () => new URLSearchParams(window.location.search).get("returnTo");
 const none = () => null;

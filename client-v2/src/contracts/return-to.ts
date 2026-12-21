@@ -2,8 +2,33 @@
  * `returnTo` is untrusted input. Only normalized internal destinations that are
  * real member surfaces are accepted; auth routes are excluded to avoid loops.
  */
-const allowed =
-  /^\/(?:home|offers|notifications|onboarding|AboutUs|privacy-policy|(?:posts|feed|jobs|job|job-postings|profile|search|my-jobs)(?:\/[A-Za-z0-9_-]{1,80}){0,2})$/;
+const exactRoutes = new Set([
+  "home",
+  "offers",
+  "notifications",
+  "onboarding",
+  "AboutUs",
+  "privacy-policy",
+]);
+const routeFamilies = new Set([
+  "posts",
+  "feed",
+  "jobs",
+  "job",
+  "job-postings",
+  "profile",
+  "search",
+  "my-jobs",
+]);
+function isAllowedPath(path: string) {
+  const [route, ...segments] = path.slice(1).split("/");
+  if (!routeFamilies.has(route))
+    return segments.length === 0 && exactRoutes.has(route);
+  return (
+    segments.length <= 2 &&
+    segments.every((segment) => /^[A-Za-z0-9_-]{1,80}$/.test(segment))
+  );
+}
 const base = "https://return-to.invalid";
 
 export const defaultReturn = "/home";
@@ -29,7 +54,7 @@ export function safeReturn(
   if (url.origin !== base || url.username || url.password) return fallback;
   const path =
     url.pathname.length > 1 ? url.pathname.replace(/\/$/, "") : url.pathname;
-  if (path === "/" || !allowed.test(path)) return fallback;
+  if (!isAllowedPath(path)) return fallback;
   return path + url.search + url.hash;
 }
 

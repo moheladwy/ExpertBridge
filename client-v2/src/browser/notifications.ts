@@ -1,5 +1,5 @@
 import { entityId } from "../contracts/entity";
-import { apiRequest, ApiFailure, json, type Send } from "./api";
+import { apiRequest, ApiFailure, requireOk, type Send } from "./api";
 import type { Session } from "./session";
 
 export async function markRead(
@@ -16,11 +16,12 @@ export async function markRead(
     `/api/notifications/${encodeURIComponent(id)}/read`,
     { send },
   );
-  if (!res.ok && res.status !== 404) await json(res);
+  if (res.status === 404) return;
+  requireOk(res);
 }
 export async function markAllRead(session: Session, api: string, send?: Send) {
   const res = await apiRequest(session, api, "PATCH", "/api/notifications", {
     send,
   });
-  if (!res.ok) await json(res);
+  requireOk(res);
 }

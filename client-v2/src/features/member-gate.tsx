@@ -26,7 +26,7 @@ export function MemberGate({
   children: (member: Member) => ReactNode;
 }) {
   const access = useAccess();
-  const path = usePathname() ?? "/home";
+  const path = usePathname();
   const router = useRouter();
   const target = gateTarget(
     access.kind,

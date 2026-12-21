@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { Icon } from "@/design-system/identity";
@@ -28,8 +29,12 @@ export function JobActions({ id, self }: { id: string; self: string }) {
     let live = true;
     import("@/browser/jobs")
       .then(({ readJob }) => readJob(member.session, member.origin, id))
-      .then((j) => live && setJob(j))
-      .catch(() => live && setFailed(true));
+      .then((j) => {
+        if (live) setJob(j);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
     return () => {
       live = false;
     };
@@ -79,7 +84,13 @@ export function JobActions({ id, self }: { id: string; self: string }) {
   if (!open)
     return (
       <div className="actions">
-        <button type="button" className="btn" onClick={() => setOpen(true)}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
           Apply for this job
         </button>
       </div>
@@ -89,7 +100,7 @@ export function JobActions({ id, self }: { id: string; self: string }) {
       className="stack"
       noValidate
       aria-label="Apply for this job"
-      onSubmit={async (e) => {
+      onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
         const next = validateApply(form);
         setErrors(next);
@@ -110,7 +121,7 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         } finally {
           setBusy(false);
         }
-      }}
+      })}
     >
       <FormField
         label="Your price (USD)"
@@ -118,7 +129,9 @@ export function JobActions({ id, self }: { id: string; self: string }) {
         inputMode="decimal"
         value={form.offeredCost}
         error={errors.offeredCost}
-        onChange={(e) => setForm({ ...form, offeredCost: e.target.value })}
+        onChange={(e) => {
+          setForm({ ...form, offeredCost: e.target.value });
+        }}
       />
       <div className="field">
         <label htmlFor={coverId}>Message to the hirer (optional)</label>
@@ -128,14 +141,22 @@ export function JobActions({ id, self }: { id: string; self: string }) {
           dir="auto"
           value={form.coverLetter}
           aria-invalid={errors.coverLetter ? true : undefined}
-          onChange={(e) => setForm({ ...form, coverLetter: e.target.value })}
+          onChange={(e) => {
+            setForm({ ...form, coverLetter: e.target.value });
+          }}
         />
         {errors.coverLetter && (
           <span className="field-error">{errors.coverLetter}</span>
         )}
       </div>
       <div className="between divide">
-        <button type="button" className="tool" onClick={() => setOpen(false)}>
+        <button
+          type="button"
+          className="tool"
+          onClick={() => {
+            setOpen(false);
+          }}
+        >
           Cancel
         </button>
         <button
@@ -188,7 +209,9 @@ export function JobVotes({
           id,
         ),
       )
-      .then((j) => live && setJob(j))
+      .then((j) => {
+        if (live) setJob(j);
+      })
       .catch(() => undefined);
     return () => {
       live = false;

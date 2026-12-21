@@ -68,7 +68,9 @@ function Editor({ member, postId }: { member: Member; postId: string }) {
           <button
             type="button"
             className="btn"
-            onClick={() => retry((n) => n + 1)}
+            onClick={() => {
+              retry((n) => n + 1);
+            }}
           >
             Try again
           </button>

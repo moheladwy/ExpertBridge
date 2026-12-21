@@ -88,14 +88,19 @@ try {
   await waitFor("reconnected");
   assert.equal(sockets, 6);
   assert.deepEqual(await page.evaluate(() => window.fixture.counts()), [6, 6]);
-  console.log("PASS forced socket loss and automatic reconnect on both hubs");
   await page.evaluate(() => window.fixture.close());
   await publish("after-logout");
   await page.evaluate(() => window.fixture.tick());
   assert.deepEqual(await page.evaluate(() => window.fixture.counts()), [0, 0]);
   console.log(
-    "PASS session replacement, rejoin and positive delivery on both new connections",
+    "PASS session replacement, forced socket loss, reconnect and logout on both hubs",
   );
+  const ungranted = `${origin}/objects/00000000-0000-0000-0000-000000000000`;
+  const rejected = await page.request.put(`${ungranted}?local=put`, {
+    data: "ungranted",
+  });
+  assert.equal(rejected.status(), 404);
+  assert.equal((await page.request.get(ungranted)).status(), 404);
   const video = execFileSync("ffmpeg", [
     "-v",
     "error",

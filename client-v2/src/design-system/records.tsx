@@ -289,7 +289,9 @@ export function List(props: ListProps) {
   const action = retrying
     ? onRetry
     : hasNextPage && onLoadMore
-      ? () => onLoadMore(cursor)
+      ? () => {
+          onLoadMore(cursor);
+        }
       : undefined;
   return (
     <div {...surface("List", props, error != null ? "error" : undefined)}>
@@ -394,7 +396,7 @@ export function Table<Row>(props: TableProps<Row>) {
     retryLabel = "Retry",
   } = props;
   const tableId = useId();
-  const headerIds = columns.map((_, index) => `${tableId}-col-${index}`);
+  const headerId = (index: number) => `${tableId}-col-${index}`;
   const rowHeaderIndex = Math.max(
     0,
     columns.findIndex((column) => column.rowHeader),
@@ -430,7 +432,7 @@ export function Table<Row>(props: TableProps<Row>) {
                     key={column.id}
                     role="columnheader"
                     scope="col"
-                    id={headerIds[index]}
+                    id={headerId(index)}
                     aria-sort={direction}
                     data-align={column.align}
                   >
@@ -438,15 +440,15 @@ export function Table<Row>(props: TableProps<Row>) {
                       <Control
                         disabled={disabled}
                         busy={loading || hasError}
-                        onClick={() =>
+                        onClick={() => {
                           onSort({
                             columnId: column.id,
                             direction:
                               direction === "ascending"
                                 ? "descending"
                                 : "ascending",
-                          })
-                        }
+                          });
+                        }}
                       >
                         <bdi>{column.header}</bdi>
                         {direction && (
@@ -482,7 +484,7 @@ export function Table<Row>(props: TableProps<Row>) {
                           role="rowheader"
                           scope="row"
                           id={rowHeaderId}
-                          headers={headerIds[index]}
+                          headers={headerId(index)}
                           data-align={column.align}
                         >
                           {value}
@@ -493,7 +495,7 @@ export function Table<Row>(props: TableProps<Row>) {
                       <td
                         key={column.id}
                         role="cell"
-                        headers={`${headerIds[index]} ${rowHeaderId}`}
+                        headers={`${headerId(index)} ${rowHeaderId}`}
                         data-align={column.align}
                         data-tone={column.tone}
                       >
@@ -526,7 +528,9 @@ export function Table<Row>(props: TableProps<Row>) {
           <Control
             disabled={disabled || pagination.page <= 1}
             busy={loading || hasError}
-            onClick={() => pagination.onPageChange(pagination.page - 1)}
+            onClick={() => {
+              pagination.onPageChange(pagination.page - 1);
+            }}
           >
             Previous
           </Control>
@@ -536,7 +540,9 @@ export function Table<Row>(props: TableProps<Row>) {
           <Control
             disabled={disabled || pagination.page >= pagination.pageCount}
             busy={loading || hasError}
-            onClick={() => pagination.onPageChange(pagination.page + 1)}
+            onClick={() => {
+              pagination.onPageChange(pagination.page + 1);
+            }}
           >
             Next
           </Control>
@@ -618,7 +624,13 @@ function MediaSource({
         ) : (
           // The source may be a short-lived object URL owned by the caller, not an optimizer endpoint.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={src} alt={alt} onError={() => setFailed(true)} />
+          <img
+            src={src}
+            alt={alt}
+            onError={() => {
+              setFailed(true);
+            }}
+          />
         )}
       </div>
       {missing && (onRetry || (src && failed)) ? (

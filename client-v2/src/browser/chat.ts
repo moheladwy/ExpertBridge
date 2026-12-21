@@ -64,13 +64,15 @@ export function openChat(
   const url = trustedOrigin(origin) + "/api/messages";
   const controller = new AbortController();
   const { signal } = controller;
+  // AbortSignal may change across an await even where TS retains its earlier narrowing.
+  const isStopped = () => signal.aborted;
   let phase: View["phase"] = "connecting",
     revision = 0,
     sending = false;
   let records = new Map<string, Message>();
   const buffer = new Map<string, Message>();
   function publish(next: View["phase"]) {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     phase = next;
     notify({
       phase,
@@ -80,7 +82,7 @@ export function openChat(
     });
   }
   function receive(value: unknown) {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     const message = parse(value, chatId);
     if (!message) return;
     if (phase !== "live") {
@@ -123,16 +125,19 @@ export function openChat(
     close();
   }
   async function ready() {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     const pass = ++revision;
     publish("syncing");
     try {
       const res = await request();
-      if (signal.aborted || pass !== revision) return;
-      if ([401, 403, 404].includes(res.status)) return denied();
+      if (isStopped() || pass !== revision) return;
+      if ([401, 403, 404].includes(res.status)) {
+        denied();
+        return;
+      }
       if (!res.ok) throw Error();
       const rows: unknown = await res.json();
-      if (signal.aborted || pass !== revision) return;
+      if (isStopped() || pass !== revision) return;
       if (!Array.isArray(rows)) throw Error();
       const next = new Map<string, Message>();
       for (const row of rows) {
@@ -162,7 +167,7 @@ export function openChat(
     },
   });
   function close() {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     controller.abort();
     session.signal.removeEventListener("abort", close);
     revision++;
@@ -171,13 +176,16 @@ export function openChat(
     void hub.stop().catch(() => {});
   }
   session.signal.addEventListener("abort", close, { once: true });
-  void hub.start().catch(() => publish("offline"));
+  void hub.start().catch(() => {
+    publish("offline");
+  });
+  const isLive = () => phase === "live";
   async function send(input: string) {
     const content = input.trim();
     if (
       sending ||
-      signal.aborted ||
-      phase !== "live" ||
+      isStopped() ||
+      !isLive() ||
       !content ||
       content.length > 1000
     )
@@ -185,19 +193,19 @@ export function openChat(
     sending = true;
     try {
       const res = await request(content);
-      if (signal.aborted) return "blocked";
+      if (isStopped()) return "blocked";
       if ([401, 403, 404].includes(res.status)) {
         denied();
         return "blocked";
       }
       if (!res.ok) throw Error();
       const data = await res.json();
-      if (signal.aborted) return "blocked";
+      if (isStopped()) return "blocked";
       if (!parse(data, chatId)) throw Error();
       receive(data);
       return "sent";
     } catch {
-      if (phase === "live" && !signal.aborted) await ready();
+      if (isLive() && !isStopped()) await ready();
       return "unknown";
     } finally {
       sending = false;

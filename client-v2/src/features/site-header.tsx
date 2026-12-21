@@ -28,7 +28,9 @@ function isDark() {
 function subscribe(notify: () => void) {
   const observer = new MutationObserver(notify);
   observer.observe(document.documentElement, { attributeFilter: ["class"] });
-  return () => observer.disconnect();
+  return () => {
+    observer.disconnect();
+  };
 }
 function ThemeToggle() {
   const dark = useSyncExternalStore(subscribe, isDark, () => false);
@@ -44,7 +46,9 @@ function ThemeToggle() {
         document.documentElement.classList.toggle("dark", query.matches);
     };
     query.addEventListener("change", follow);
-    return () => query.removeEventListener("change", follow);
+    return () => {
+      query.removeEventListener("change", follow);
+    };
   }, []);
   const label = dark ? "Light mode" : "Dark mode";
   return (
@@ -68,7 +72,7 @@ function ThemeToggle() {
 }
 
 export function SiteHeader() {
-  const path = usePathname() ?? "/";
+  const path = usePathname();
   const access = useAccess();
   const { attempt, pending } = useAttempt();
   const menu = useRef<HTMLDialogElement>(null);

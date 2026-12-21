@@ -18,18 +18,22 @@ function Inbox({ member }: { member: Member }) {
   useEffect(() => {
     let stop: (() => void) | undefined;
     let live = true;
-    import("@/browser/inbox").then(({ observeInbox }) => {
-      if (!live) return;
-      stop = observeInbox(
-        member.session,
-        member.origin,
-        member.profileId,
-        (next, p) => {
-          setRows(next);
-          setPhase(p);
-        },
-      );
-    });
+    import("@/browser/inbox")
+      .then(({ observeInbox }) => {
+        if (!live) return;
+        stop = observeInbox(
+          member.session,
+          member.origin,
+          member.profileId,
+          (next, p) => {
+            setRows(next);
+            setPhase(p);
+          },
+        );
+      })
+      .catch(() => {
+        if (live) setPhase("offline");
+      });
     return () => {
       live = false;
       stop?.();
@@ -96,7 +100,9 @@ function Inbox({ member }: { member: Member }) {
           <button
             type="button"
             className="btn"
-            onClick={() => retry((n) => n + 1)}
+            onClick={() => {
+              retry((n) => n + 1);
+            }}
           >
             Reconnect
           </button>

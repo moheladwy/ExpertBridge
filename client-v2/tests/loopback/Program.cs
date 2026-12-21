@@ -59,7 +59,14 @@ app.MapPut("/objects/{key:guid}", async (Guid key, HttpRequest request) => {
     if (request.Headers.ContainsKey("Authorization") || request.Query["local"] != "put" || request.ContentLength is null or > 1000000) return Results.BadRequest();
     using var data = new MemoryStream();
     await request.Body.CopyToAsync(data);
-    lock (uploads) { if (!uploads.ContainsKey(key)) return Results.NotFound(); uploads[key] = data.ToArray(); }
+    lock (uploads)
+    {
+        if (!uploads.ContainsKey(key))
+        {
+            return Results.NotFound();
+        }
+        uploads[key] = data.ToArray();
+    }
     return Results.NoContent();
 });
 app.MapGet("/objects/{key:guid}", (Guid key) => { lock (uploads) return uploads.TryGetValue(key,out var data) ? Results.Bytes(data) : Results.NotFound(); });

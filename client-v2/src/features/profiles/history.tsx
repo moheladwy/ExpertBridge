@@ -64,7 +64,9 @@ export function ProfileHistory({ profile }: { profile: PublicProfile }) {
   );
   useEffect(() => {
     const frame = requestAnimationFrame(() => void load(1));
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [load]);
   const current = data && data.key === key ? data : null;
   const href = (t: Tab) => (t === "questions" ? path : `${path}?tab=${t}`);

@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import { useEffect, useState } from "react";
 import type { Access } from "@/browser/coordinator";
 import type { Outcome } from "@/browser/project-store";
@@ -46,14 +47,14 @@ function ProjectProgress({
   return (
     <section className="paper" aria-labelledby="progress">
       <h2 id="progress">Work progress</h2>
-      <p>{status ? statusLabel[status] : project.status}</p>
+      <p>{statusLabel(project.status)}</p>
       {status === "PendingClientApproval" && project.role === "Worker" && (
         <p>Waiting for the hirer to approve the completed work.</p>
       )}
       {step && (
         <Button
           disabled={busy}
-          onClick={async () => {
+          onClick={asyncEvent(async () => {
             setBusy(true);
             setMessage("");
             try {
@@ -76,7 +77,7 @@ function ProjectProgress({
             } finally {
               setBusy(false);
             }
-          }}
+          })}
         >
           {busy ? "Updating…" : step.label}
         </Button>
@@ -109,7 +110,7 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
         headingLevel={2}
         heading={result.title}
         eyebrow={result.role}
-        meta={`${result.area} · ${statusLabel[result.status as ProjectStatus] ?? result.status}`}
+        meta={`${result.area} · ${statusLabel(result.status)}`}
       >
         <p>Agreed price · ${result.actualCost}</p>
         <p>Only the platform can verify payment.</p>
@@ -117,7 +118,9 @@ function Authorized({ access, id }: { access: Ready; id: string }) {
       <ProjectProgress
         access={access}
         project={result}
-        onChange={(status) => set({ ...result, status })}
+        onChange={(status) => {
+          set({ ...result, status });
+        }}
       />
       <ProjectChat project={result} access={access} />
     </>

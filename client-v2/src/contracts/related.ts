@@ -29,14 +29,20 @@ export function relatedPath(kind: RelatedKind, id?: string) {
     (!id || !entityId(id))
   )
     return null;
-  return {
-    "similar-posts": `/api/posts/${id}/similar${limit}`,
-    "similar-jobs": `/api/jobpostings/${id}/similar${limit}`,
-    "suggested-posts": `/api/posts/suggested${limit}`,
-    "suggested-jobs": `/api/jobpostings/suggested${limit}`,
-    "suggested-experts": `/api/profiles/suggested${limit}`,
-    "top-experts": `/api/profiles/top-reputation${limit}`,
-  }[kind];
+  switch (kind) {
+    case "similar-posts":
+      return `/api/posts/${id}/similar${limit}`;
+    case "similar-jobs":
+      return `/api/jobpostings/${id}/similar${limit}`;
+    case "suggested-posts":
+      return `/api/posts/suggested${limit}`;
+    case "suggested-jobs":
+      return `/api/jobpostings/suggested${limit}`;
+    case "suggested-experts":
+      return `/api/profiles/suggested${limit}`;
+    case "top-experts":
+      return `/api/profiles/top-reputation${limit}`;
+  }
 }
 
 /** Projects any of the six related lists to safe internal links; contact data never survives. */

@@ -34,7 +34,9 @@ export function ThemeChoice() {
       );
     apply();
     query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
+    return () => {
+      query.removeEventListener("change", apply);
+    };
   }, [mode]);
   return (
     <label className="span-theme">

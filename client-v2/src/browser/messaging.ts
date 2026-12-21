@@ -21,7 +21,7 @@ export const messaging =
       start: () => hub.start(),
       stop: () => {
         hub.off("ReceiveMessage", events.receive);
-        hub.off("MessagingReady", events.ready);
+        hub.off("MessagingReady");
         return hub.stop();
       },
     };

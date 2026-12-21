@@ -177,7 +177,13 @@ export async function searchJobs(
   if (f.maxBudget) p.set("maxBudget", f.maxBudget);
   return listOf(
     await json(
-      await apiRequest(session, api, "GET", `/api/search/jobs?${p}`, { send }),
+      await apiRequest(
+        session,
+        api,
+        "GET",
+        `/api/search/jobs?${p.toString()}`,
+        { send },
+      ),
     ),
     projectJobPosting,
   );

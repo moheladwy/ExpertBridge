@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -19,12 +20,14 @@ function draftKey(uid: string, id?: string) {
 }
 function readDraft(key: string): Form | null {
   try {
-    const v = JSON.parse(localStorage.getItem(key) ?? "null");
-    return v &&
-      ["title", "budget", "area", "content"].every(
-        (k) => typeof v[k] === "string",
-      )
-      ? v
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (!value || typeof value !== "object") return null;
+    const { title, budget, area, content } = value as Record<string, unknown>;
+    return typeof title === "string" &&
+      typeof budget === "string" &&
+      typeof area === "string" &&
+      typeof content === "string"
+      ? { title, budget, area, content }
       : null;
   } catch {
     return null;
@@ -100,14 +103,16 @@ function Editor({
       <form
         className="stack"
         noValidate
-        onSubmit={async (e) => {
+        onSubmit={asyncEvent(async (e) => {
           e.preventDefault();
           const next = validateJob(form);
           setErrors(next);
           setMessage("");
           if (Object.keys(next).length) return;
-          if (files.uploading)
-            return setMessage("Wait for attachments to finish uploading.");
+          if (files.uploading) {
+            setMessage("Wait for attachments to finish uploading.");
+            return;
+          }
           setBusy(true);
           try {
             const jobs = await import("@/browser/jobs");
@@ -125,7 +130,7 @@ function Editor({
           } catch (error) {
             await fail(error);
           }
-        }}
+        })}
       >
         <FormField
           label="Job title"
@@ -135,7 +140,9 @@ function Editor({
           dir="auto"
           value={form.title}
           error={errors.title}
-          onChange={(e) => update({ ...form, title: e.target.value })}
+          onChange={(e) => {
+            update({ ...form, title: e.target.value });
+          }}
         />
         <div className="split">
           <FormField
@@ -145,7 +152,9 @@ function Editor({
             hint="$1 to $1,000,000"
             value={form.budget}
             error={errors.budget}
-            onChange={(e) => update({ ...form, budget: e.target.value })}
+            onChange={(e) => {
+              update({ ...form, budget: e.target.value });
+            }}
           />
           <FormField
             label="Location"
@@ -155,7 +164,9 @@ function Editor({
             dir="auto"
             value={form.area}
             error={errors.area}
-            onChange={(e) => update({ ...form, area: e.target.value })}
+            onChange={(e) => {
+              update({ ...form, area: e.target.value });
+            }}
           />
         </div>
         <div className="field">
@@ -169,7 +180,9 @@ function Editor({
             aria-describedby={
               bodyId + "-hint" + (errors.content ? " " + bodyId + "-err" : "")
             }
-            onChange={(e) => update({ ...form, content: e.target.value })}
+            onChange={(e) => {
+              update({ ...form, content: e.target.value });
+            }}
           />
           <small id={bodyId + "-hint"}>
             At least 10 words. Up to 5,000 characters.
@@ -204,7 +217,9 @@ function Editor({
             <button
               type="button"
               className="btn outline eb-danger"
-              onClick={() => setConfirming(true)}
+              onClick={() => {
+                setConfirming(true);
+              }}
             >
               Delete job
             </button>
@@ -219,7 +234,7 @@ function Editor({
                   type="button"
                   className="btn eb-danger"
                   disabled={busy}
-                  onClick={async () => {
+                  onClick={asyncEvent(async () => {
                     setBusy(true);
                     try {
                       const jobs = await import("@/browser/jobs");
@@ -230,14 +245,16 @@ function Editor({
                     } catch (error) {
                       await fail(error);
                     }
-                  }}
+                  })}
                 >
                   Delete permanently
                 </button>
                 <button
                   type="button"
                   className="btn outline"
-                  onClick={() => setConfirming(false)}
+                  onClick={() => {
+                    setConfirming(false);
+                  }}
                 >
                   Keep job
                 </button>
@@ -263,15 +280,15 @@ function EditLoader({ member, id }: { member: Member; id: string }) {
     let live = true;
     import("@/browser/jobs")
       .then(({ readJob }) => readJob(member.session, member.origin, id))
-      .then(
-        (job) =>
-          live &&
+      .then((job) => {
+        if (live) {
           set(
             job.author.profileId === member.profileId
               ? { kind: "ok", job }
               : { kind: "denied" },
-          ),
-      )
+          );
+        }
+      })
       .catch(async (error) => {
         const { ApiFailure } = await import("@/browser/api");
         if (!live) return;
@@ -315,7 +332,9 @@ function EditLoader({ member, id }: { member: Member; id: string }) {
           <button
             type="button"
             className="btn"
-            onClick={() => retry((n) => n + 1)}
+            onClick={() => {
+              retry((n) => n + 1);
+            }}
           >
             Try again
           </button>

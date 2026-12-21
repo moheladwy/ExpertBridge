@@ -7,7 +7,7 @@ import {
   type FeedPage,
   type PostForm,
 } from "../contracts/post";
-import { apiRequest, ApiFailure, json, type Send } from "./api";
+import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
 import type { Session } from "./session";
 
 const pageSize = 10;
@@ -134,5 +134,6 @@ export async function deletePost(
     `/api/posts/${id(postId)}`,
     { send },
   );
-  if (!res.ok && res.status !== 404) await json(res);
+  if (res.status === 404) return;
+  requireOk(res);
 }

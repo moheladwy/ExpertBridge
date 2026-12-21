@@ -36,7 +36,9 @@ function Inbox({ member }: { member: Member }) {
   }, [member, box]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => void load());
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [load]);
   async function act(
     offer: Offer,
@@ -208,7 +210,9 @@ function Inbox({ member }: { member: Member }) {
           <button
             type="button"
             className="btn outline"
-            onClick={() => router.push("/my-jobs")}
+            onClick={() => {
+              router.push("/my-jobs");
+            }}
           >
             Open my jobs
           </button>

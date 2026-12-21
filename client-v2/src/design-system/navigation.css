@@ -51,12 +51,12 @@ button.span-nav-control {
   outline-offset: var(--space-3);
 }
 
-.span-nav-control:not([aria-disabled="true"]):not(:disabled):hover {
+.span-nav-control:not([aria-disabled="true"], :disabled):hover {
   background: var(--secondary);
   color: var(--foreground);
 }
 
-.span-nav-control:not([aria-disabled="true"]):not(:disabled):active {
+.span-nav-control:not([aria-disabled="true"], :disabled):active {
   background: var(--primary);
   color: var(--primary-foreground);
 }

@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -52,17 +53,20 @@ export function CommentScope({
       member?.origin ?? trustedOrigin(process.env.NEXT_PUBLIC_API_URL);
     import("@/browser/comments")
       .then((c) => c.memberComments(member?.session ?? null, origin, parent))
-      .then((m) => live && setView(m))
+      .then((m) => {
+        if (live) setView(m);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
     };
   }, [ready, member, parent.kind, parent.id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const patch = useCallback(
-    (c: MemberComment) => setView((now) => new Map(now ?? []).set(c.id, c)),
-    [],
-  );
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  const patch = useCallback((c: MemberComment) => {
+    setView((now) => new Map(now ?? []).set(c.id, c));
+  }, []);
+  const reload = useCallback(() => {
+    setAttempt((n) => n + 1);
+  }, []);
   return (
     <ScopeContext.Provider value={{ parent, self, view, patch, reload }}>
       {children}
@@ -91,10 +95,13 @@ function Editor({
     <form
       className="stack snug"
       noValidate
-      onSubmit={async (e) => {
+      onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
         const problem = commentError(text);
-        if (problem) return setMessage(problem);
+        if (problem) {
+          setMessage(problem);
+          return;
+        }
         setBusy(true);
         setMessage("");
         try {
@@ -108,7 +115,7 @@ function Editor({
           );
           setBusy(false);
         }
-      }}
+      })}
     >
       <div className="field">
         <label htmlFor={id}>{label}</label>
@@ -117,7 +124,9 @@ function Editor({
           maxLength={5000}
           dir="auto"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
         />
       </div>
       <div className="actions">
@@ -203,17 +212,17 @@ export function CommentTools({
     );
   const own = mine.authorId === member.profileId;
   async function vote(direction: "up" | "down") {
-    if (!member || !mine || busy) return;
+    if (!scope || !member || !mine || busy) return;
     setBusy(true);
     setNotice("");
-    scope!.patch(applyVote(mine, direction));
+    scope.patch(applyVote(mine, direction));
     try {
       const c = await import("@/browser/comments");
-      scope!.patch(
+      scope.patch(
         await c.voteComment(member.session, member.origin, id, direction),
       );
     } catch (error) {
-      scope!.patch(mine);
+      scope.patch(mine);
       await fail(error);
     } finally {
       setBusy(false);
@@ -249,7 +258,9 @@ export function CommentTools({
           <button
             type="button"
             className="tool"
-            onClick={() => setMode("reply")}
+            onClick={() => {
+              setMode("reply");
+            }}
           >
             <Icon name="message-square" />
             Reply
@@ -260,7 +271,9 @@ export function CommentTools({
             <button
               type="button"
               className="tool"
-              onClick={() => setMode("edit")}
+              onClick={() => {
+                setMode("edit");
+              }}
             >
               <Icon name="pencil" />
               Edit
@@ -268,7 +281,9 @@ export function CommentTools({
             <button
               type="button"
               className="tool eb-danger"
-              onClick={() => setMode("delete")}
+              onClick={() => {
+                setMode("delete");
+              }}
             >
               <Icon name="trash-2" />
               Delete
@@ -281,7 +296,9 @@ export function CommentTools({
           label="Your reply"
           action="Post reply"
           initial=""
-          cancel={() => setMode("idle")}
+          cancel={() => {
+            setMode("idle");
+          }}
           submit={async (text) => {
             const c = await import("@/browser/comments");
             await c.addComment(
@@ -300,7 +317,9 @@ export function CommentTools({
           label="Edit comment"
           action="Save comment"
           initial={mine.content}
-          cancel={() => setMode("idle")}
+          cancel={() => {
+            setMode("idle");
+          }}
           submit={async (text) => {
             const c = await import("@/browser/comments");
             scope.patch(
@@ -318,7 +337,7 @@ export function CommentTools({
               type="button"
               className="btn eb-danger"
               disabled={busy}
-              onClick={async () => {
+              onClick={asyncEvent(async () => {
                 setBusy(true);
                 try {
                   const c = await import("@/browser/comments");
@@ -329,14 +348,16 @@ export function CommentTools({
                 } finally {
                   setBusy(false);
                 }
-              }}
+              })}
             >
               Delete comment
             </button>
             <button
               type="button"
               className="btn outline"
-              onClick={() => setMode("idle")}
+              onClick={() => {
+                setMode("idle");
+              }}
             >
               Keep comment
             </button>
@@ -416,13 +437,21 @@ function MemberCommentForm({
     <form
       className="stack"
       noValidate
-      onSubmit={async (e) => {
+      onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
-        if (!text.trim()) return setMessage(copy.empty);
+        if (!text.trim()) {
+          setMessage(copy.empty);
+          return;
+        }
         const problem = commentError(text);
-        if (problem) return setMessage(problem);
-        if (files.uploading)
-          return setMessage("Wait for attachments to finish uploading.");
+        if (problem) {
+          setMessage(problem);
+          return;
+        }
+        if (files.uploading) {
+          setMessage("Wait for attachments to finish uploading.");
+          return;
+        }
         setBusy(true);
         setMessage("");
         try {
@@ -450,7 +479,7 @@ function MemberCommentForm({
         } finally {
           setBusy(false);
         }
-      }}
+      })}
     >
       <div className="field">
         <label htmlFor={field}>{copy.label}</label>
@@ -460,7 +489,9 @@ function MemberCommentForm({
           maxLength={5000}
           dir="auto"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
         />
       </div>
       {files.ui}

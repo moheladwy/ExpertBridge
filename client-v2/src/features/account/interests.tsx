@@ -102,7 +102,9 @@ export function InterestsPanel() {
           value={draft}
           maxLength={64}
           placeholder="Add an interest"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+          }}
         />
         <button type="submit" className="btn">
           Add
@@ -117,7 +119,9 @@ export function InterestsPanel() {
                 type="button"
                 className={on ? "chip on" : "chip"}
                 aria-pressed={on}
-                onClick={() => toggle(name)}
+                onClick={() => {
+                  toggle(name);
+                }}
               >
                 {on && <Icon name="check" />}
                 {title(name)}

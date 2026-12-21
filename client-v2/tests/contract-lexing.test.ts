@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isAsciiDecimal } from "../src/contracts/decimal";
+import { entityId } from "../src/contracts/entity";
+import { parseMoney } from "../src/contracts/job";
+import { readJobFilters } from "../src/contracts/profile";
+import { safeReturn } from "../src/contracts/return-to";
+
+test("entity IDs require exactly the five ASCII hex groups", () => {
+  const id = "ABcd0123-abcd-0000-FFFF-1234567890ab";
+  assert.equal(entityId(id), true);
+  for (const invalid of [
+    null,
+    "",
+    id.slice(1),
+    id + "\n",
+    id.replace("AB", "ＡＢ"),
+    id.replace("-", "_"),
+  ]) {
+    assert.equal(entityId(invalid), false);
+  }
+});
+
+test("money preserves separator cleanup, ASCII digits and fractional limits", () => {
+  assert.equal(parseMoney(" $0,1\uFEFF2.3 4 "), 12.34);
+  assert.equal(parseMoney("0"), 0);
+  assert.equal(parseMoney("9".repeat(400)), Infinity);
+  for (const invalid of ["", ".5", "5.", "5.000", "1..2", "1e2", "+1", "１"]) {
+    assert.equal(parseMoney(invalid), null);
+  }
+});
+
+test("search budgets preserve the original digits and bound the whole part", () => {
+  assert.equal(isAsciiDecimal("1.2\n", 7), false);
+  assert.equal(isAsciiDecimal("0000001.20", 7), true);
+  const params = new URLSearchParams({
+    minBudget: " 0000001.20 ",
+    maxBudget: "00000001",
+  });
+  const { minBudget, maxBudget } = readJobFilters(params);
+  assert.equal(minBudget, "0000001.20");
+  assert.equal(maxBudget, "");
+  for (const invalid of [".5", "1.", "1.123", "$1", "1,000", "١"]) {
+    params.set("minBudget", invalid);
+    assert.equal(readJobFilters(params).minBudget, "");
+  }
+});
+
+test("return targets enforce ASCII segments after URL normalization", () => {
+  const segment = "a".repeat(80);
+  assert.equal(
+    safeReturn(`/posts/${segment}/_a-Z09/?q=two%20words#here`),
+    `/posts/${segment}/_a-Z09?q=two%20words#here`,
+  );
+  assert.equal(safeReturn("/posts/discard/../keep"), "/posts/keep");
+  assert.equal(safeReturn("/AboutUs/"), "/AboutUs");
+  for (const invalid of [
+    "/AboutUs/x",
+    "/posts/a/b/c",
+    "/posts//x",
+    `/posts/${segment}a`,
+    "/posts/caf%C3%A9",
+    "/posts/a%2Fb",
+    "/posts/a\nb",
+    "/posts\\a",
+  ]) {
+    assert.equal(safeReturn(invalid, "rejected"), "rejected");
+  }
+});

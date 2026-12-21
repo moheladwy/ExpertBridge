@@ -48,7 +48,8 @@ export function projectComments(
 ) {
   function comment(input: unknown): ThreadComment {
     const row = record(input);
-    if (row[field] !== id) throw Error("Unexpected parent reference");
+    const parent = field === "postId" ? row.postId : row.jobPostingId;
+    if (parent !== id) throw Error("Unexpected parent reference");
     // Comment ids are public URL anchors (notification deep links use #comment-<id>).
     const anchor =
       typeof row.id === "string" && entityId(row.id) ? row.id : null;

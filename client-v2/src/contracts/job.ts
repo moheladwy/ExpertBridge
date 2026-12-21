@@ -1,5 +1,6 @@
 import { projectMedia, type Media } from "./post";
 import { entityId } from "./entity";
+import { isAsciiDecimal } from "./decimal";
 
 /** Browser-safe projections of job postings, applications, offers and projects. */
 type Person = {
@@ -287,15 +288,19 @@ export function nextStep(status: ProjectStatus, role: "Hirer" | "Worker") {
     return { status: "Completed", label: "Approve completed work" } as const;
   return null;
 }
-export const statusLabel: Record<ProjectStatus, string> = {
-  Offered: "Offered",
-  Accepted: "Accepted",
-  InProgress: "In progress",
-  Completed: "Completed",
-  PendingClientApproval: "Awaiting approval",
-  Declined: "Declined",
-  Cancelled: "Cancelled",
-};
+const statusLabels = new Map<string, string>(
+  Object.entries({
+    Offered: "Offered",
+    Accepted: "Accepted",
+    InProgress: "In progress",
+    Completed: "Completed",
+    PendingClientApproval: "Awaiting approval",
+    Declined: "Declined",
+    Cancelled: "Cancelled",
+  } satisfies Record<ProjectStatus, string>),
+);
+export const statusLabel = (status: string) =>
+  statusLabels.get(status) ?? status;
 
 export type JobOrder =
   "Recommended" | "Recent" | "Highest budget" | "Most engaged";
@@ -306,19 +311,21 @@ export const jobOrders: JobOrder[] = [
   "Most engaged",
 ];
 export function orderJobs(jobs: JobPosting[], order: JobOrder) {
-  const score: Record<JobOrder, ((j: JobPosting) => number) | null> = {
-    Recommended: null,
-    Recent: (j) => (j.createdAt ? Date.parse(j.createdAt) : 0),
-    "Highest budget": (j) => j.budget,
-    "Most engaged": (j) => j.upvotes + j.downvotes + j.comments,
+  if (order === "Recommended") return jobs;
+  const score = (job: JobPosting) => {
+    switch (order) {
+      case "Recent":
+        return job.createdAt ? Date.parse(job.createdAt) : 0;
+      case "Highest budget":
+        return job.budget;
+      case "Most engaged":
+        return job.upvotes + job.downvotes + job.comments;
+    }
   };
-  const f = score[order];
-  return f
-    ? jobs
-        .map((j, i) => [j, i] as const)
-        .sort((a, b) => f(b[0]) - f(a[0]) || a[1] - b[1])
-        .map(([j]) => j)
-    : jobs;
+  return jobs
+    .map((job, index) => ({ job, index }))
+    .sort((a, b) => score(b.job) - score(a.job) || a.index - b.index)
+    .map(({ job }) => job);
 }
 export function mergeJobs(existing: JobPosting[], incoming: JobPosting[]) {
   const byId = new Map(existing.map((j) => [j.id, j]));
@@ -327,7 +334,11 @@ export function mergeJobs(existing: JobPosting[], incoming: JobPosting[]) {
     if (!byId.has(j.id)) order.push(j.id);
     byId.set(j.id, j);
   }
-  return order.map((k) => byId.get(k)!);
+  return order.map((id) => {
+    const job = byId.get(id);
+    if (!job) throw Error("Missing merged job");
+    return job;
+  });
 }
 
 // Any script tag opening or closing (stricter than the API, which only rejects complete pairs).
@@ -344,7 +355,7 @@ export type JobForm = {
 export type JobErrors = Partial<Record<keyof JobForm, string>>;
 export function parseMoney(v: string) {
   const s = v.trim().replace(/[$,\s]/g, "");
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  if (!isAsciiDecimal(s)) return null;
   return Number(s);
 }
 export function validateJob(f: JobForm): JobErrors {
@@ -368,7 +379,7 @@ export function jobBody(f: JobForm) {
   return {
     title: f.title.trim(),
     content: f.content.trim(),
-    budget: parseMoney(f.budget)!,
+    budget: parseMoney(f.budget),
     area: f.area.trim() || "Remote",
   };
 }

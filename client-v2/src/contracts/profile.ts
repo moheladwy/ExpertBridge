@@ -1,4 +1,5 @@
 import { entityId } from "./entity";
+import { isAsciiDecimal } from "./decimal";
 
 /**
  * Public profile projection. The API also returns email and phone number on public reads;
@@ -175,12 +176,16 @@ export function skillList(s: string) {
 }
 export function validateProfile(f: ProfileForm): ProfileErrors {
   const e: ProfileErrors = {};
-  for (const k of ["firstName", "lastName"] as const) {
-    const v = f[k].trim();
-    if (!v) e[k] = "Enter a name.";
-    else if (v.length > 256 || !namePattern.test(v))
-      e[k] = "Use English letters, spaces, hyphens and apostrophes.";
-  }
+  const nameError = (value: string) => {
+    const name = value.trim();
+    if (!name) return "Enter a name.";
+    if (name.length > 256 || !namePattern.test(name))
+      return "Use English letters, spaces, hyphens and apostrophes.";
+  };
+  const firstName = nameError(f.firstName);
+  const lastName = nameError(f.lastName);
+  if (firstName) e.firstName = firstName;
+  if (lastName) e.lastName = lastName;
   const u = f.username.trim();
   if (u && (u.length > 256 || !/^[a-zA-Z0-9_.-]+$/.test(u)))
     e.username = "Use letters, numbers, dots, hyphens and underscores.";
@@ -232,7 +237,7 @@ export type JobFilters = {
 export function readJobFilters(p: URLSearchParams): JobFilters {
   const money = (s: string | null) => {
     const t = (s ?? "").trim();
-    return /^\d{1,7}(\.\d{1,2})?$/.test(t) ? t : "";
+    return isAsciiDecimal(t, 7) ? t : "";
   };
   return {
     query: searchQuery(p.get("query")),

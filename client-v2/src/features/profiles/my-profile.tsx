@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import { useCallback, useEffect, useId, useState } from "react";
 import {
   validateProfile,
@@ -35,14 +36,15 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const bioId = useId();
-  const set = (k: keyof ProfileForm) => (e: { target: { value: string } }) =>
+  const set = (k: keyof ProfileForm) => (e: { target: { value: string } }) => {
     setForm({ ...form, [k]: e.target.value });
+  };
   return (
     <form
       className="stack card"
       noValidate
       aria-label="Edit profile"
-      onSubmit={async (e) => {
+      onSubmit={asyncEvent(async (e) => {
         e.preventDefault();
         const next = validateProfile(form);
         setMessage("");
@@ -76,7 +78,7 @@ function Editor({
           );
           setBusy(false);
         }
-      }}
+      })}
     >
       <h2>Edit profile</h2>
       <div className="split">
@@ -139,7 +141,13 @@ function Editor({
         onChange={set("skills")}
       />
       <div className="between divide">
-        <button type="button" className="tool" onClick={() => done(null)}>
+        <button
+          type="button"
+          className="tool"
+          onClick={() => {
+            done(null);
+          }}
+        >
           Cancel
         </button>
         <button
@@ -174,7 +182,9 @@ function Mine({ member }: { member: Member }) {
   }, [member]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => void load());
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [load]);
   if (failed)
     return (
@@ -198,7 +208,10 @@ function Mine({ member }: { member: Member }) {
               <button
                 type="button"
                 className="btn outline"
-                onClick={() => (setEditing(true), setSaved(false))}
+                onClick={() => {
+                  setEditing(true);
+                  setSaved(false);
+                }}
               >
                 Edit profile
               </button>

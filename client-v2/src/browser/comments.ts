@@ -4,7 +4,7 @@ import {
   memberThread,
   projectMemberComment,
 } from "../contracts/discussion";
-import { apiRequest, ApiFailure, json, type Send } from "./api";
+import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
 import type { Session } from "./session";
 
 export type Parent = { kind: "post" | "job"; id: string };
@@ -95,5 +95,6 @@ export async function deleteComment(
     `/api/comments/${seg(id)}`,
     { send },
   );
-  if (!res.ok && res.status !== 404) await json(res);
+  if (res.status === 404) return;
+  requireOk(res);
 }

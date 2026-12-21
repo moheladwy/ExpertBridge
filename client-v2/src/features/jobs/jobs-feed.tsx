@@ -27,7 +27,10 @@ const warm = new Map<string, Warm>();
 const warmFor = 5 * 60_000;
 /** Forget retained pages so a deleted or edited job never reappears from memory (#461). */
 export function forgetJobs(removedId?: string) {
-  if (!removedId) return warm.clear();
+  if (!removedId) {
+    warm.clear();
+    return;
+  }
   for (const [k, w] of warm)
     warm.set(k, { ...w, jobs: w.jobs.filter((j) => j.id !== removedId) });
 }
@@ -129,7 +132,9 @@ function JobsList({ viewer }: { viewer: string }) {
             type="button"
             className={o === order ? "tab selected" : "tab"}
             aria-pressed={o === order}
-            onClick={() => setOrder(o)}
+            onClick={() => {
+              setOrder(o);
+            }}
           >
             {o}
           </button>
@@ -180,7 +185,9 @@ function JobsList({ viewer }: { viewer: string }) {
             <button
               type="button"
               className="btn outline"
-              onClick={() => more(jobs.length ? cursor : null, !jobs.length)}
+              onClick={() => {
+                more(jobs.length ? cursor : null, !jobs.length);
+              }}
             >
               Try again
             </button>
@@ -197,7 +204,9 @@ function JobsList({ viewer }: { viewer: string }) {
         <button
           type="button"
           className="btn outline"
-          onClick={() => more(cursor, false)}
+          onClick={() => {
+            more(cursor, false);
+          }}
         >
           Show more jobs
         </button>

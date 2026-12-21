@@ -102,7 +102,9 @@ export function useAttachments(
                 type="button"
                 className="ico"
                 aria-label={"Remove " + f.name}
-                onClick={() => setFiles((now) => now.filter((x) => x !== f))}
+                onClick={() => {
+                  setFiles((now) => now.filter((x) => x !== f));
+                }}
               >
                 <Icon name="x" />
               </button>
@@ -120,6 +122,8 @@ export function useAttachments(
       files.flatMap((f) =>
         f.state === "ready" && f.key ? [{ key: f.key, type: f.type }] : [],
       ),
-    reset: () => setFiles([]),
+    reset: () => {
+      setFiles([]);
+    },
   };
 }

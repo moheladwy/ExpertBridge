@@ -21,7 +21,14 @@ for (const mode of ["light", "dark"] as const) {
     await page.goto("/", { waitUntil: "networkidle" });
     await page.getByLabel("Theme").selectOption(mode);
     for (const path of ["/", "/components", "/navigation"]) {
-      await page.goto(path, { waitUntil: "networkidle" });
+      const [boot] = await Promise.all([
+        page.waitForResponse((response) =>
+          response.url().endsWith("/span/theme-boot.js"),
+        ),
+        page.goto(path, { waitUntil: "networkidle" }),
+      ]);
+      // A full reload may revalidate the cached static bootstrap.
+      expect([200, 304]).toContain(boot.status());
       await page.evaluate(() => document.fonts.ready);
       expect(
         await page

@@ -14,7 +14,7 @@ import {
   type JobForm,
   type ProjectStatus,
 } from "../contracts/job";
-import { apiRequest, ApiFailure, json, type Send } from "./api";
+import { apiRequest, ApiFailure, json, requireOk, type Send } from "./api";
 import type { Cursor } from "./posts";
 import type { Session } from "./session";
 
@@ -121,7 +121,8 @@ export async function deleteJob(
     `/api/jobpostings/${segment(postingId)}`,
     { send },
   );
-  if (!res.ok && res.status !== 404) await json(res);
+  if (res.status === 404) return;
+  requireOk(res);
 }
 
 export async function apply(
@@ -131,10 +132,12 @@ export async function apply(
   form: ApplyForm,
   send?: Send,
 ) {
-  if (Object.keys(validateApply(form)).length) throw new ApiFailure("invalid");
+  const offeredCost = parseMoney(form.offeredCost);
+  if (offeredCost === null || Object.keys(validateApply(form)).length)
+    throw new ApiFailure("invalid");
   const body = {
     jobPostingId: postingId,
-    offeredCost: parseMoney(form.offeredCost)!,
+    offeredCost,
     ...(form.coverLetter.trim()
       ? { coverLetter: form.coverLetter.trim() }
       : {}),
@@ -146,7 +149,7 @@ export async function apply(
     `/api/jobpostings/${segment(postingId)}/apply`,
     { body, send },
   );
-  if (!res.ok) await json(res);
+  requireOk(res);
 }
 
 export async function applications(
@@ -184,7 +187,7 @@ export async function decideApplication(
     `/api/jobs/applications/${segment(applicationId)}/${decision}`,
     { send },
   );
-  if (!res.ok) await json(res);
+  requireOk(res);
 }
 
 export async function offers(
@@ -237,7 +240,8 @@ export async function withdrawOffer(
     `/api/jobs/offers/${segment(offerId)}`,
     { send },
   );
-  if (!res.ok && res.status !== 404) await json(res);
+  if (res.status === 404) return;
+  requireOk(res);
 }
 
 export async function myProjects(

@@ -207,9 +207,15 @@ export function Tabs({
                 aria-selected={selected === item.id}
                 disabled={unavailable}
                 tabIndex={!unavailable && roving === item.id ? 0 : -1}
-                onFocus={() => setFocusedId(item.id)}
-                onKeyDown={(event) => moveFocus(event, item.id)}
-                onClick={() => activate(item.id)}
+                onFocus={() => {
+                  setFocusedId(item.id);
+                }}
+                onKeyDown={(event) => {
+                  moveFocus(event, item.id);
+                }}
+                onClick={() => {
+                  activate(item.id);
+                }}
               >
                 {item.label}
               </button>
@@ -254,10 +260,13 @@ export function Navigation({
   const opener = React.useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = React.useState(false);
   React.useEffect(() => {
-    const desktop = window.matchMedia?.("(min-width:1024px)");
+    if (typeof window.matchMedia !== "function") return;
+    const desktop = window.matchMedia("(min-width:1024px)");
     const close = () => menu.current?.close();
-    desktop?.addEventListener("change", close);
-    return () => desktop?.removeEventListener("change", close);
+    desktop.addEventListener("change", close);
+    return () => {
+      desktop.removeEventListener("change", close);
+    };
   }, []);
   return (
     <div className="span-nav-shell" data-span="Navigation">

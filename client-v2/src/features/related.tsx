@@ -10,14 +10,16 @@ import {
 } from "@/contracts/related";
 import { useAccess } from "./access";
 
-const titles: Record<RelatedKind, string> = {
-  "similar-posts": "Similar questions",
-  "similar-jobs": "Similar jobs",
-  "suggested-posts": "Suggested questions",
-  "suggested-jobs": "Suggested jobs",
-  "suggested-experts": "Suggested experts",
-  "top-experts": "Top experts",
-};
+const titles = new Map(
+  Object.entries({
+    "similar-posts": "Similar questions",
+    "similar-jobs": "Similar jobs",
+    "suggested-posts": "Suggested questions",
+    "suggested-jobs": "Suggested jobs",
+    "suggested-experts": "Suggested experts",
+    "top-experts": "Top experts",
+  } satisfies Record<RelatedKind, string>),
+);
 
 /** Optional discovery panel; personalised for members, anonymous for guests, hidden when empty or failing. */
 export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
@@ -45,16 +47,21 @@ export function Related({ kind, id }: { kind: RelatedKind; id?: string }) {
           id,
         ),
       )
-      .then((rows) => live && setItems(rows))
-      .catch(() => live && setItems([]));
+      .then((rows) => {
+        if (live) setItems(rows);
+      })
+      .catch(() => {
+        if (live) setItems([]);
+      });
     return () => {
       live = false;
     };
   }, [kind, id, ready, session]);
   if (!items?.length) return null;
+  const title = titles.get(kind);
   return (
-    <section className="stack card" aria-label={titles[kind]}>
-      <h2 className="eb-h3">{titles[kind]}</h2>
+    <section className="stack card" aria-label={title}>
+      <h2 className="eb-h3">{title}</h2>
       {items.map((item) => (
         <div className="stack snug divide" key={item.id}>
           <Link className="topic" href={item.href} dir="auto">

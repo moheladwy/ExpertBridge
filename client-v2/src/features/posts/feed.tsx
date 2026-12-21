@@ -157,7 +157,9 @@ function FeedList({ viewer }: { viewer: string }) {
             type="button"
             className={o === order ? "tab selected" : "tab"}
             aria-pressed={o === order}
-            onClick={() => setOrder(o)}
+            onClick={() => {
+              setOrder(o);
+            }}
           >
             {o}
           </button>
@@ -189,7 +191,9 @@ function FeedList({ viewer }: { viewer: string }) {
             <button
               type="button"
               className="btn outline"
-              onClick={() => more(posts.length ? cursor : null, !posts.length)}
+              onClick={() => {
+                more(posts.length ? cursor : null, !posts.length);
+              }}
             >
               Try again
             </button>
@@ -206,7 +210,9 @@ function FeedList({ viewer }: { viewer: string }) {
         <button
           type="button"
           className="btn outline"
-          onClick={() => more(cursor, false)}
+          onClick={() => {
+            more(cursor, false);
+          }}
         >
           Show more questions
         </button>

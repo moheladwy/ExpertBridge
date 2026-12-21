@@ -60,8 +60,12 @@ export function Search({ kind }: { kind: Kind }) {
                 ),
               },
       )
-      .then((data) => live && setResult({ sig: key, data }))
-      .catch(() => live && setResult({ sig: key, error: true }));
+      .then((data) => {
+        if (live) setResult({ sig: key, data });
+      })
+      .catch(() => {
+        if (live) setResult({ sig: key, error: true });
+      });
     return () => {
       live = false;
     };
@@ -103,12 +107,12 @@ export function Search({ kind }: { kind: Kind }) {
             maxLength={200}
             dir="auto"
             value={f.query}
-            onChange={(e) =>
+            onChange={(e) => {
               setDraft({
                 sig: signature,
                 filters: { ...f, query: e.target.value },
-              })
-            }
+              });
+            }}
           />
           <button type="submit" className="btn">
             <Icon name="search" />
@@ -236,24 +240,24 @@ export function Search({ kind }: { kind: Kind }) {
             <h2 className="eb-h3">Filter jobs</h2>
             {(
               [
-                ["area", "Area", "text"],
-                ["minBudget", "Min. $", "decimal"],
-                ["maxBudget", "Max. $", "decimal"],
+                ["area", "Area", "text", f.area],
+                ["minBudget", "Min. $", "decimal", f.minBudget],
+                ["maxBudget", "Max. $", "decimal", f.maxBudget],
               ] as const
-            ).map(([k, label, mode]) => (
+            ).map(([k, label, mode, value]) => (
               <div className="field" key={k}>
                 <label htmlFor={inputId + k}>{label}</label>
                 <input
                   id={inputId + k}
                   inputMode={mode === "decimal" ? "decimal" : undefined}
                   maxLength={120}
-                  value={f[k]}
-                  onChange={(e) =>
+                  value={value}
+                  onChange={(e) => {
                     setDraft({
                       sig: signature,
                       filters: { ...f, [k]: e.target.value },
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
             ))}
@@ -261,12 +265,12 @@ export function Search({ kind }: { kind: Kind }) {
               <input
                 type="checkbox"
                 checked={f.isRemote}
-                onChange={(e) =>
+                onChange={(e) => {
                   setDraft({
                     sig: signature,
                     filters: { ...f, isRemote: e.target.checked },
-                  })
-                }
+                  });
+                }}
               />
               Remote only
             </label>
@@ -276,15 +280,15 @@ export function Search({ kind }: { kind: Kind }) {
             <button
               type="button"
               className="btn outline"
-              onClick={() =>
+              onClick={() => {
                 go({
                   query: f.query,
                   area: "",
                   minBudget: "",
                   maxBudget: "",
                   isRemote: false,
-                })
-              }
+                });
+              }}
             >
               Clear filters
             </button>

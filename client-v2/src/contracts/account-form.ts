@@ -55,9 +55,9 @@ export function validateSignup(input: SignupInput): SignupErrors {
         ? "Passwords do not match."
         : undefined,
   };
-  for (const key of Object.keys(errors) as (keyof SignupErrors)[])
-    if (!errors[key]) delete errors[key];
-  return errors;
+  return Object.fromEntries(
+    Object.entries(errors).filter(([, error]) => error),
+  );
 }
 
 /** Split a provider display name into API-valid names; omit anything the API would reject. */

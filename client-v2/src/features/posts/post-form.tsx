@@ -141,7 +141,9 @@ export function PostForm({
           value={form.title}
           error={errors.title}
           dir="auto"
-          onChange={(e) => update({ ...form, title: e.target.value })}
+          onChange={(e) => {
+            update({ ...form, title: e.target.value });
+          }}
         />
         <div className="field">
           <label htmlFor={pickerId + "-body"}>Details</label>
@@ -157,7 +159,9 @@ export function PostForm({
               "-hint" +
               (errors.content ? " " + pickerId + "-err" : "")
             }
-            onChange={(e) => update({ ...form, content: e.target.value })}
+            onChange={(e) => {
+              update({ ...form, content: e.target.value });
+            }}
           />
           <small id={pickerId + "-hint"}>
             At least 10 words. Up to 5,000 characters.

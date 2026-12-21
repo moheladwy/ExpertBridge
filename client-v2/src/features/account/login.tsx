@@ -61,7 +61,9 @@ export function LoginForm() {
           inputMode="email"
           aria-required="true"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+          }}
           error={errors.email}
         />
         <FormField

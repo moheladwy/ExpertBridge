@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import { useState } from "react";
 import { Icon } from "@/design-system/identity";
 import { Button } from "@/design-system/controls";
@@ -8,14 +9,14 @@ export function Share({ url }: { url: string }) {
     <div className="share">
       <Button
         variant="secondary"
-        onClick={async () => {
+        onClick={asyncEvent(async () => {
           try {
             await navigator.clipboard.writeText(url);
             set("copied");
           } catch {
             set("manual");
           }
-        }}
+        })}
       >
         <Icon name="link-2" />
         Copy link
@@ -26,7 +27,13 @@ export function Share({ url }: { url: string }) {
         ) : state === "manual" ? (
           <label>
             Copy this link
-            <input readOnly value={url} onFocus={(e) => e.target.select()} />
+            <input
+              readOnly
+              value={url}
+              onFocus={(e) => {
+                e.target.select();
+              }}
+            />
           </label>
         ) : null}
       </span>
@@ -49,20 +56,28 @@ export function ShareTool({
       <button
         type="button"
         className="tool"
-        onClick={async () => {
+        onClick={asyncEvent(async () => {
           const url = new URL(href, location.origin).href;
           setUrl(url);
           try {
-            if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+            if (
+              typeof navigator.share === "function" &&
+              matchMedia("(pointer: coarse)").matches
+            ) {
               await navigator.share({ url, title });
               return;
             }
             await navigator.clipboard.writeText(url);
             set("copied");
           } catch (error) {
-            if ((error as Error)?.name !== "AbortError") set("manual");
+            const aborted =
+              error !== null &&
+              typeof error === "object" &&
+              "name" in error &&
+              error.name === "AbortError";
+            if (!aborted) set("manual");
           }
-        }}
+        })}
       >
         <Icon name="share-2" />
         Share
@@ -73,7 +88,13 @@ export function ShareTool({
         ) : state === "manual" ? (
           <label>
             Copy this link
-            <input readOnly value={url} onFocus={(e) => e.target.select()} />
+            <input
+              readOnly
+              value={url}
+              onFocus={(e) => {
+                e.target.select();
+              }}
+            />
           </label>
         ) : null}
       </span>

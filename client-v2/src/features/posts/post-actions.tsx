@@ -1,4 +1,5 @@
 "use client";
+import { asyncEvent } from "@/features/async-event";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -45,7 +46,9 @@ export function PostActions({
           postId,
         ),
       )
-      .then((p) => live && setPost(p))
+      .then((p) => {
+        if (live) setPost(p);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -129,7 +132,9 @@ export function PostActions({
             <button
               type="button"
               className="tool eb-danger"
-              onClick={() => setConfirming(true)}
+              onClick={() => {
+                setConfirming(true);
+              }}
             >
               <Icon name="trash-2" />
               Delete
@@ -145,7 +150,7 @@ export function PostActions({
               type="button"
               className="btn eb-danger"
               disabled={busy}
-              onClick={async () => {
+              onClick={asyncEvent(async () => {
                 setBusy(true);
                 setNotice("");
                 try {
@@ -164,14 +169,16 @@ export function PostActions({
                   );
                   setBusy(false);
                 }
-              }}
+              })}
             >
               Delete permanently
             </button>
             <button
               type="button"
               className="btn outline"
-              onClick={() => setConfirming(false)}
+              onClick={() => {
+                setConfirming(false);
+              }}
             >
               Keep post
             </button>

@@ -76,7 +76,9 @@ export function PostTools({
             aria-pressed={post.vote === "up"}
             aria-label={`Upvote, ${net} net votes`}
             disabled={busy}
-            onClick={() => onVote("up")}
+            onClick={() => {
+              onVote("up");
+            }}
           >
             <Icon name="arrow-up" />
             {net}
@@ -88,7 +90,9 @@ export function PostTools({
             aria-label="Downvote"
             title="Downvote"
             disabled={busy}
-            onClick={() => onVote("down")}
+            onClick={() => {
+              onVote("down");
+            }}
           >
             <Icon name="arrow-down" />
           </button>

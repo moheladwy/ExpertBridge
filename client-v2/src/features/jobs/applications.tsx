@@ -25,8 +25,10 @@ function Review({ member, id }: { member: Member; id: string }) {
       const jobs = await import("@/browser/jobs");
       const job = await jobs.readJob(member.session, member.origin, id);
       // Only the hirer may see applicants; never request the list for anyone else.
-      if (job.author.profileId !== member.profileId)
-        return set({ kind: "denied" });
+      if (job.author.profileId !== member.profileId) {
+        set({ kind: "denied" });
+        return;
+      }
       set({
         kind: "ok",
         job,
@@ -42,7 +44,9 @@ function Review({ member, id }: { member: Member; id: string }) {
   }, [member, id]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => void load());
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [load]);
 
   async function decide(app: Application, decision: "accept" | "reject") {

@@ -38,7 +38,9 @@ function List({ member }: { member: Member }) {
   }, [member]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => void load());
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [load]);
   const rows =
     state.kind === "ok"
@@ -97,7 +99,7 @@ function List({ member }: { member: Member }) {
               aria-labelledby={"project-" + p.id}
             >
               <div className="between">
-                <span className="chip">{statusLabel[p.status]}</span>
+                <span className="chip">{statusLabel(p.status)}</span>
                 <b className="mono">{formatMoney(p.actualCost)}</b>
               </div>
               <h2 className="eb-h3" id={"project-" + p.id} dir="auto">

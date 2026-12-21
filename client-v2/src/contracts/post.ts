@@ -173,22 +173,29 @@ export function mergePosts(existing: FeedPost[], incoming: FeedPost[]) {
     if (!byId.has(p.id)) order.push(p.id);
     byId.set(p.id, p);
   }
-  return order.map((id) => byId.get(id)!);
+  return order.map((id) => {
+    const post = byId.get(id);
+    if (!post) throw Error("Missing merged post");
+    return post;
+  });
 }
 
 export function orderPosts(posts: FeedPost[], order: FeedOrder) {
-  const score: Record<FeedOrder, ((p: FeedPost) => number) | null> = {
-    Recommended: null,
-    Recent: (p) => (p.createdAt ? Date.parse(p.createdAt) : 0),
-    "Most upvoted": (p) => p.upvotes - p.downvotes,
-    Trending: (p) => p.upvotes + p.downvotes + p.replies,
+  if (order === "Recommended") return posts;
+  const score = (post: FeedPost) => {
+    switch (order) {
+      case "Recent":
+        return post.createdAt ? Date.parse(post.createdAt) : 0;
+      case "Most upvoted":
+        return post.upvotes - post.downvotes;
+      case "Trending":
+        return post.upvotes + post.downvotes + post.replies;
+    }
   };
-  const f = score[order];
-  if (!f) return posts;
   return posts
-    .map((p, i) => [p, i] as const)
-    .sort((a, b) => f(b[0]) - f(a[0]) || a[1] - b[1])
-    .map(([p]) => p);
+    .map((post, index) => ({ post, index }))
+    .sort((a, b) => score(b.post) - score(a.post) || a.index - b.index)
+    .map(({ post }) => post);
 }
 
 /** Apply a vote locally the way the API toggles it, for optimistic display. */

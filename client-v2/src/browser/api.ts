@@ -77,7 +77,10 @@ export class ApiFailure extends Error {
     super(kind);
   }
 }
-export async function json(response: Response) {
+export function requireOk(response: Response) {
   if (!response.ok) throw new ApiFailure(failure(response.status));
+}
+export async function json(response: Response) {
+  requireOk(response);
   return response.json() as Promise<unknown>;
 }

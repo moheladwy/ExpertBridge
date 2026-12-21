@@ -31,6 +31,8 @@ export function observeInbox(
   const api = trustedOrigin(origin);
   const controller = new AbortController();
   const { signal } = controller;
+  // AbortSignal may change across an await even where TS retains its earlier narrowing.
+  const isStopped = () => signal.aborted;
   let revision = 0,
     live = false;
   const pending = new Map<string, Notice>();
@@ -73,7 +75,7 @@ export function observeInbox(
     .withAutomaticReconnect()
     .build();
   function receive(value: unknown) {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     const n = notice(value);
     if (!n) return;
     if (!live) {
@@ -86,7 +88,7 @@ export function observeInbox(
     }
   }
   function offline() {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     revision++;
     live = false;
     rows.clear();
@@ -94,7 +96,7 @@ export function observeInbox(
     update([], "offline");
   }
   async function synchronize() {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     const pass = ++revision;
     live = false;
     update([], "joining");
@@ -107,11 +109,11 @@ export function observeInbox(
     try {
       // ASP.NET dispatches invocations after OnConnectedAsync; that method awaits group membership.
       const confirmed = await hub.invoke<string>("GetConnectionId");
-      if (signal.aborted || pass !== revision) return;
+      if (isStopped() || pass !== revision) return;
       if (!confirmed || confirmed !== hub.connectionId)
         throw Error("Unconfirmed group");
       const bearer = await token();
-      if (pass !== revision || signal.aborted) return;
+      if (pass !== revision || isStopped()) return;
       const reply = await fetch(api + "/api/notifications", {
         headers: { Authorization: "Bearer " + bearer },
         signal,
@@ -122,7 +124,7 @@ export function observeInbox(
       });
       if (!reply.ok) throw Error("Cannot read inbox");
       const all = await reply.json();
-      if (signal.aborted || pass !== revision) return;
+      if (isStopped() || pass !== revision) return;
       if (!Array.isArray(all)) throw Error("Invalid inbox");
       rows = new Map();
       for (const row of all) {
@@ -143,7 +145,7 @@ export function observeInbox(
     }
   }
   function close() {
-    if (signal.aborted) return;
+    if (isStopped()) return;
     controller.abort();
     revision++;
     session.signal.removeEventListener("abort", close);
@@ -155,7 +157,9 @@ export function observeInbox(
   hub.on("ReceiveNotification", receive);
   hub.onreconnecting(offline);
   hub.onclose(offline);
-  hub.onreconnected(synchronize);
+  hub.onreconnected(() => {
+    void synchronize().catch(offline);
+  });
   session.signal.addEventListener("abort", close, { once: true });
   void hub.start().then(synchronize).catch(offline);
   return close;

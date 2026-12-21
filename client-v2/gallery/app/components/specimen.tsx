@@ -184,7 +184,9 @@ export function Playground() {
           e.preventDefault();
           const valid = e.currentTarget.checkValidity();
           // Publish the description before focus moves so it is read once.
-          flushSync(() => setInvalid(!valid));
+          flushSync(() => {
+            setInvalid(!valid);
+          });
           if (valid) setNotice((n) => n + 1);
           else e.currentTarget.querySelector("input")?.focus();
         }}
@@ -195,7 +197,9 @@ export function Playground() {
           required
           defaultValue="noor@example.com"
           error={invalid ? "Enter a valid email address." : undefined}
-          onChange={() => setInvalid(false)}
+          onChange={() => {
+            setInvalid(false);
+          }}
         />
         <Button type="submit">Save changes</Button>
         <Toast
@@ -207,7 +211,12 @@ export function Playground() {
       <div>
         <Dropdown label="Sort by date" options={order} defaultValue="desc" />
         <Tabs label="Search" items={tabs} />
-        <Button variant="destructive" onClick={() => setOpen(true)}>
+        <Button
+          variant="destructive"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
           Delete post
         </Button>
         <Dialog
@@ -215,8 +224,12 @@ export function Playground() {
           destructive
           title="Delete this post?"
           description="It will leave the community feed."
-          onDismiss={() => setOpen(false)}
-          onConfirm={() => setOpen(false)}
+          onDismiss={() => {
+            setOpen(false);
+          }}
+          onConfirm={() => {
+            setOpen(false);
+          }}
           confirmLabel="Delete post"
         />
       </div>
