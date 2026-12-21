@@ -81,34 +81,37 @@ export async function apiRequest(
 }
 
 const bodyReads = [
-  ["json", (r: Response) => r.json],
-  ["text", (r: Response) => r.text],
-  ["arrayBuffer", (r: Response) => r.arrayBuffer],
-  ["blob", (r: Response) => r.blob],
-  ["formData", (r: Response) => r.formData],
-  ["bytes", (r: Response) => r.bytes],
-] satisfies ReadonlyArray<
-  readonly [string, (response: Response) => () => Promise<unknown>]
->;
+  "json",
+  "text",
+  "arrayBuffer",
+  "blob",
+  "formData",
+  "bytes",
+] as const;
 /**
  * The body arrives after the headers. It belongs to the session only if that session is still
  * current once the body has been read, so a late body never reaches the next account.
  */
 function fenceBody(response: Response, session: Session): Response {
-  for (const [name, getRead] of bodyReads) {
-    const read = getRead(response);
+  // Read only these built-in names. Some runtimes omit `bytes`, and the methods need
+  // the original response as their receiver even after we replace them on that instance.
+  for (const name of bodyReads) {
+    const read: unknown = Reflect.get(response, name);
     if (typeof read !== "function") continue;
+    const bound = (read as (this: Response) => Promise<unknown>).bind(response);
     Object.defineProperty(response, name, {
       configurable: true,
-      value: () => owned(session, read.call(response)),
+      value: () => owned(session, bound()),
     });
   }
-  const clone = response.clone;
-  if (typeof clone === "function")
+  const clone: unknown = Reflect.get(response, "clone");
+  if (typeof clone === "function") {
+    const bound = (clone as (this: Response) => Response).bind(response);
     Object.defineProperty(response, "clone", {
       configurable: true,
-      value: () => fenceBody((clone as () => Response).call(response), session),
+      value: () => fenceBody(bound(), session),
     });
+  }
   return response;
 }
 
