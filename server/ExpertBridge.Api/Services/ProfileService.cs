@@ -64,18 +64,17 @@ public sealed partial class ProfileService
     /// <param name="userProfile">The profile to find similar profiles for. Can be null for anonymous discovery.</param>
     /// <param name="limit">The maximum number of similar profiles to return.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A list of similar <see cref="ProfileResponse" /> objects.</returns>
+    /// <returns>A list of similar public profiles (no contact data; banned profiles excluded).</returns>
     /// <exception cref="OperationCanceledException">Thrown when the operation is canceled via the cancellation token.</exception>
     /// <remarks>Uses cosine distance between UserInterestEmbedding vectors. Generates random embedding for anonymous users.</remarks>
-    public async Task<List<ProfileResponse>> GetSimilarProfilesAsync(
+    public async Task<List<PublicProfileResponse>> GetSimilarProfilesAsync(
         Profile? userProfile,
         int limit,
         CancellationToken cancellationToken = default)
     {
         var userEmbedding = userProfile?.UserInterestEmbedding ?? Generator.GenerateRandomVector(1024);
 
-        var query = _dbContext.Profiles
-            .AsNoTracking()
+        var query = _dbContext.PublicProfiles()
             .FullyPopulatedProfileQuery()
             .AsQueryable();
 
@@ -91,7 +90,7 @@ public sealed partial class ProfileService
             .SelectProfileResponseFromProfile()
             .ToListAsync(cancellationToken);
 
-        return suggested;
+        return suggested.Select(PublicProfileResponse.From).ToList();
     }
 
     /// <summary>
@@ -100,15 +99,15 @@ public sealed partial class ProfileService
     /// <param name="userProfile">The current user's profile to exclude from results. Can be null for anonymous browsing.</param>
     /// <param name="limit">The maximum number of top profiles to return.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A list of top <see cref="ProfileResponse" /> objects ordered by reputation score descending.</returns>
+    /// <returns>Top public profiles (no contact data; banned profiles excluded), by reputation descending.</returns>
     /// <exception cref="OperationCanceledException">Thrown when the operation is canceled via the cancellation token.</exception>
     /// <remarks>Reputation is derived from upvotes, completed jobs, ratings, and community contributions.</remarks>
-    public async Task<List<ProfileResponse>> GetTopReputationProfilesAsync(
+    public async Task<List<PublicProfileResponse>> GetTopReputationProfilesAsync(
         Profile? userProfile,
         int limit,
         CancellationToken cancellationToken = default)
     {
-        var query = _dbContext.Profiles
+        var query = _dbContext.PublicProfiles()
             .FullyPopulatedProfileQuery()
             .AsQueryable();
 
@@ -122,7 +121,7 @@ public sealed partial class ProfileService
             .SelectProfileResponseFromProfile()
             .ToListAsync(cancellationToken);
 
-        return topProfiles.OrderByDescending(p => p.Reputation).ToList();
+        return topProfiles.OrderByDescending(p => p.Reputation).Select(PublicProfileResponse.From).ToList();
     }
 
     /// <summary>
@@ -175,6 +174,20 @@ public sealed partial class ProfileService
         }
 
         return await GetProfileResponseFromProfileAsync(profile, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Retrieves the public view of a profile: what anyone, signed in or not, may see.
+    /// </summary>
+    /// <param name="profileId">The Id of the profile to retrieve.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>The profile without contact or account data.</returns>
+    /// <exception cref="ProfileNotFoundException">Thrown when the profile is missing, deleted or banned.</exception>
+    public async Task<PublicProfileResponse> GetPublicProfileResponseByIdAsync(
+        string profileId,
+        CancellationToken cancellationToken = default)
+    {
+        return PublicProfileResponse.From(await GetProfileResponseByIdAsync(profileId, cancellationToken));
     }
 
     /// <summary>

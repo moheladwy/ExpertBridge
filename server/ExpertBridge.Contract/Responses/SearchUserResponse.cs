@@ -8,7 +8,8 @@ namespace ExpertBridge.Contract.Responses;
 /// </summary>
 /// <remarks>
 ///     This DTO is used when returning users from search queries, including relevance ranking
-///     based on semantic similarity and text matching.
+///     based on semantic similarity and text matching. Search is anonymous, so contact data (email, phone number)
+///     is never part of a result.
 /// </remarks>
 public sealed class SearchUserResponse
 {
@@ -18,19 +19,9 @@ public sealed class SearchUserResponse
     public string Id { get; set; }
 
     /// <summary>
-    ///     Gets or sets the user's email address.
-    /// </summary>
-    public string Email { get; set; }
-
-    /// <summary>
     ///     Gets or sets the user's username.
     /// </summary>
     public string? Username { get; set; }
-
-    /// <summary>
-    ///     Gets or sets the user's phone number.
-    /// </summary>
-    public string? PhoneNumber { get; set; }
 
     /// <summary>
     ///     Gets or sets the user's first name.
