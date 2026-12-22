@@ -407,6 +407,35 @@ export function claimDocument(token: string) {
   claimed.add(token);
 }
 
+/**
+ * True from a history traversal (Back, Forward, router.back) until the router's next history
+ * write, which Next.js makes when it commits the restored page (HistoryUpdater's replaceState).
+ * Everything mounted in between is a restoration from the router's caches, whatever its token:
+ * Next.js may restore a payload this tab never committed (a cache entry written after the
+ * visit, or a prefetch), whose token was never claimed. Uses the Navigation API (its `navigate`
+ * event fires for traversals before `popstate`, and for every pushState and replaceState);
+ * without it, token claims alone decide.
+ */
+let traversing = false;
+let watched: EventTarget | null = null;
+function onNavigate(event: Event) {
+  traversing =
+    (event as Event & { navigationType?: string }).navigationType ===
+    "traverse";
+}
+export function historyTraversal() {
+  if (typeof window === "undefined") return false;
+  const nav = (window as unknown as { navigation?: EventTarget }).navigation;
+  if (nav && watched !== nav) {
+    watched?.removeEventListener("navigate", onNavigate);
+    nav.addEventListener("navigate", onNavigate);
+    watched = nav;
+  }
+  return traversing;
+}
+// Listen from the first evaluation in the browser, before any Back can happen.
+historyTraversal();
+
 /** Test isolation only. */
 export function resetVisibility() {
   generation++;
@@ -415,6 +444,7 @@ export function resetVisibility() {
   proofs.clear();
   flights.clear();
   claimed.clear();
+  traversing = false;
   owned.clear();
   queued.length = 0;
   running = 0;

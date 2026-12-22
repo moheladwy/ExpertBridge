@@ -12,6 +12,7 @@ import { Icon } from "@/design-system/identity";
 import {
   claimDocument,
   documentClaimed,
+  historyTraversal,
   proofOf,
   proofPause,
   proveVisible,
@@ -161,8 +162,9 @@ export function useProven(
  * Rows a server render just proved (a detail document, the landing and side-column showcase).
  * The first mount of the render's one-time token shows them without another read, until a newer
  * definitive answer (for example this viewer's thread read returning 403) withholds one; a
- * transient failure after the server's proof does not. A restored mount of the same token (soft
- * Back or forward, the router cache) withholds them until a new check proves each one.
+ * transient failure after the server's proof does not. A restored mount (any mount of a token
+ * already shown, or any mount while a history traversal renders: soft Back or forward, the
+ * router cache) withholds them until a new check proves each one.
  */
 export function useServerProven(
   kind: Visible,
@@ -171,7 +173,9 @@ export function useServerProven(
   priority = 0,
 ) {
   const [restored] = useState(
-    () => typeof window !== "undefined" && documentClaimed(token),
+    () =>
+      typeof window !== "undefined" &&
+      (documentClaimed(token) || historyTraversal()),
   );
   useEffect(() => {
     claimDocument(token);

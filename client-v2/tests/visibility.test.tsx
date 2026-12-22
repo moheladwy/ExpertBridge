@@ -250,4 +250,46 @@ for (const kind of ["job", "post"] as const) {
     await screen.findByText(`Secret ${kind} body`);
     assert.equal(document.title, `Secret ${kind} title · ExpertBridge`);
   });
+
+  // #413 (CI run 50904085006, attempt 2): restoration was decided by the token alone, so a
+  // payload the router restored on Back whose token this tab had never committed (a cache entry
+  // written after the visit) was trusted as the server's fresh proof and shown until a later
+  // denial. Any mount while a history traversal renders is a restoration.
+  test(`${kind}: a document mounted during Back or Forward is re-proven even if its token was never shown`, async () => {
+    const { act, render, screen, cleanup } =
+      await import("@testing-library/react");
+    const v = await import("../src/browser/visibility");
+    const navigation = new window.EventTarget();
+    const go = (navigationType: string) =>
+      navigation.dispatchEvent(
+        Object.assign(new window.Event("navigate"), { navigationType }),
+      );
+    Object.assign(window, { navigation });
+    try {
+      v.historyTraversal();
+      go("traverse");
+      const held = deferred<Answer>();
+      answers.set(comments(kind, id), held.promise);
+      render(await documentFor(kind, id, "never-shown-" + kind));
+      await screen.findByText(`Checking this ${kind}…`);
+      assert.ok(!leaked(kind), "restored payload shown before a new proof");
+      await act(async () => {
+        held.resolve({ status: 403 });
+        await held.promise;
+      });
+      await screen.findByText(`This ${kind} is restricted.`);
+      assert.ok(!leaked(kind));
+      cleanup();
+      // The router commits the restored page with a history write; a later forward navigation
+      // renders the server's fresh proof at once, without another read.
+      go("replace");
+      const before = calls.length;
+      render(await documentFor(kind, id, "forward-" + kind));
+      await screen.findByText(`Secret ${kind} body`);
+      assert.equal(calls.length, before);
+    } finally {
+      delete (window as { navigation?: EventTarget }).navigation;
+      v.historyTraversal();
+    }
+  });
 }
