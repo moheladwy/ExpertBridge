@@ -49,8 +49,11 @@ export function SearchLauncher({
   const [error, setError] = useState("");
   const [recent, setRecent] = useState<RecentSearch[]>([]);
   const id = useId();
+  // Whose history `recent` holds; null while nothing was read (identity unknown at opening).
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const show = () => {
     setRecent(owner ? readRecent(pageStore(), owner) : []);
+    setLoadedFor(owner);
     setError("");
     if (!dialog.current?.open) dialog.current?.showModal();
     setOpen(true);
@@ -84,15 +87,22 @@ export function SearchLauncher({
   // A different person (or a sign-out) never sees the previous owner's typed text or history.
   // While identity is re-checked (owner null) nothing is cleared or shown from storage.
   const [shownFor, setShownFor] = useState(owner);
+  const changedPerson =
+    owner !== null && shownFor !== null && shownFor !== owner;
   if (owner !== null && shownFor !== owner) {
     setShownFor(owner);
-    if (shownFor !== null) {
+    if (changedPerson) {
       setTerm("");
       setRecent([]);
-    } else if (open) {
-      // Opened while identity was still being checked: show this owner's history now.
-      setRecent(readRecent(pageStore(), owner));
+      setLoadedFor(null);
     }
+  }
+  // Opened while identity was being checked (a first check, or a re-check after Back or a tab
+  // switch): once the same or first owner is known, show their history. A different person's
+  // dialog is closed below instead.
+  if (open && owner !== null && !changedPerson && loadedFor !== owner) {
+    setLoadedFor(owner);
+    setRecent(readRecent(pageStore(), owner));
   }
   const lastOwner = useRef(owner);
   useEffect(() => {
