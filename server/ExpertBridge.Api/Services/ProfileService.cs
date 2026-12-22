@@ -83,10 +83,11 @@ public sealed partial class ProfileService
             query = query.Where(p => p.Id != userProfile.Id);
         }
 
+        // Order before taking, so the result is the nearest profiles rather than an arbitrary page of them.
         var suggested = await query
             .Where(p => p.UserInterestEmbedding != null)
-            .Take(limit)
             .OrderBy(p => p.UserInterestEmbedding.CosineDistance(userEmbedding))
+            .Take(limit)
             .SelectProfileResponseFromProfile()
             .ToListAsync(cancellationToken);
 

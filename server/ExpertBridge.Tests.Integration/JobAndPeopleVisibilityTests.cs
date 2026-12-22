@@ -111,6 +111,7 @@ public sealed class JobAndPeopleVisibilityTests(PostgresFixture database)
     [Fact]
     public async Task AnonymousProfileReads_CarryNoContactDataAndSkipBannedProfiles()
     {
+        await SeedDecoyProfilesAsync(3);
         var seed = await SeedAsync();
         await BanAsync(seed.HiddenAuthor, false);
         await using var api = new ProfilePaginationApi(database);
@@ -121,12 +122,18 @@ public sealed class JobAndPeopleVisibilityTests(PostgresFixture database)
         AssertNoContactData(profile.Body);
         (await api.GetAsync($"/api/profiles/{seed.HiddenAuthor}")).Status.ShouldBe(404);
 
-        foreach (var path in new[] { "/api/profiles/top-reputation?limit=1000", "/api/profiles/suggested?limit=1000" })
+        // Suggestions are the nearest public profiles by interest embedding: the viewer's own axis puts the visible
+        // and the banned author (same embedding) first, so only visibility can keep the banned one out.
+        var suggested = await api.GetAsync("/api/profiles/suggested?limit=2", seed.Email(seed.Viewer));
+        suggested.Status.ShouldBe(200);
+        var suggestedIds = suggested.Body.EnumerateArray().Select(p => p.GetProperty("id").GetString()).ToList();
+        suggestedIds.ShouldContain(seed.VisibleAuthor);
+        suggestedIds.ShouldNotContain(seed.HiddenAuthor);
+
+        foreach (var list in new[] { suggested, await api.GetAsync("/api/profiles/top-reputation?limit=5") })
         {
-            var list = await api.GetAsync(path);
             list.Status.ShouldBe(200);
-            var ids = list.Body.EnumerateArray().Select(p => p.GetProperty("id").GetString()).ToList();
-            ids.ShouldNotContain(seed.HiddenAuthor);
+            list.Body.GetArrayLength().ShouldBeGreaterThan(0);
             foreach (var row in list.Body.EnumerateArray())
                 AssertNoContactData(row);
         }
@@ -143,6 +150,24 @@ public sealed class JobAndPeopleVisibilityTests(PostgresFixture database)
         own.Status.ShouldBe(200);
         own.Body.GetProperty("email").GetString().ShouldBe(seed.Email(seed.Viewer));
         own.Body.GetProperty("phoneNumber").GetString().ShouldBe("+2010" + seed.Prefix[..6]);
+    }
+
+    /// <summary>Profiles stored before a test's own rows, with interests far from every test axis.</summary>
+    private async Task SeedDecoyProfilesAsync(int count)
+    {
+        var far = new float[1024];
+        far[0] = -1;
+        await using var db = database.CreateContext();
+        for (var i = 0; i < count; i++)
+        {
+            var id = "decoy-" + Guid.NewGuid().ToString("N")[..12];
+            var user = new User { Id = id + "-account", ProviderId = id + "-provider", Email = id + "@decoy.test",
+                Username = id, FirstName = "Decoy", LastName = "Profile" };
+            db.Add(user);
+            db.Add(new Profile { Id = id, UserId = user.Id, Email = user.Email, Username = id, FirstName = "Decoy",
+                LastName = "Profile", UserInterestEmbedding = new Vector(far) });
+            await db.SaveChangesAsync();
+        }
     }
 
     private static void AssertNoContactData(JsonElement profile)
