@@ -17,11 +17,8 @@ public sealed class EmailVerifiedMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // Allow initial creation for non email-verified users.
-        if (context.Request.Path.HasValue
-            && context.Request.Path.Value
-                .EndsWith("/api/users", StringComparison.InvariantCultureIgnoreCase)
-            && context.Request.Method == "PUT")
+        // Allow initial creation for non email-verified users, and the read-only binding check that confirms it.
+        if (IsAccountBindingRequest(context.Request))
         {
             await _next(context);
         }
@@ -40,5 +37,19 @@ public sealed class EmailVerifiedMiddleware
 
             await _next(context);
         }
+    }
+
+    private static bool IsAccountBindingRequest(HttpRequest request)
+    {
+        var path = request.Path.Value;
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        return (HttpMethods.IsPut(request.Method) &&
+                path.EndsWith("/api/users", StringComparison.OrdinalIgnoreCase)) ||
+            (HttpMethods.IsGet(request.Method) &&
+                path.EndsWith("/api/users/binding", StringComparison.OrdinalIgnoreCase));
     }
 }

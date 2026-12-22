@@ -1,6 +1,7 @@
 ﻿using ExpertBridge.Application.Helpers;
 using ExpertBridge.Contract.Messages;
 using ExpertBridge.Contract.Requests.UpdateUserRequest;
+using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
 using ExpertBridge.Core.Exceptions;
@@ -105,6 +106,19 @@ public sealed class UserService
     }
 
     /// <summary>
+    ///     Reads the caller's account binding without writing anything (<c>GET /api/users/binding</c>), so a client
+    ///     can confirm a binding after a lost <c>PUT /api/users</c> reply instead of replaying the write.
+    /// </summary>
+    /// <returns>The binding, with outcome <c>unchanged</c>.</returns>
+    /// <exception cref="UnauthorizedException">The request is not authenticated.</exception>
+    /// <exception cref="ProfileNotProvisionedException">The session has no bound user with a profile.</exception>
+    internal async Task<UserBindingResponse> GetBindingAsync()
+    {
+        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
+        return UserBindingResult.Bound(user, UserBindingResponse.Unchanged).ToResponse();
+    }
+
+    /// <summary>
     ///     Updates a user entity in the database based on the provided request data.
     /// </summary>
     /// <param name="request">
@@ -113,7 +127,8 @@ public sealed class UserService
     /// <param name="identity">The validated Firebase identity, never request data.</param>
     /// <param name="cancellationToken">The request cancellation token.</param>
     /// <returns>
-    ///     The updated user entity, or null if an ambiguous or unavailable account needs reconciliation.
+    ///     The bound user with what this call did (<c>created</c>, <c>updated</c> or <c>unchanged</c>), or the
+    ///     <see cref="UserBindingProblemCodes" /> code of the refusal when an account needs reconciliation.
     /// </returns>
     /// <exception cref="System.ArgumentNullException">
     ///     Thrown when the provided request is null.
@@ -123,7 +138,7 @@ public sealed class UserService
     /// </exception>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1304:Specify CultureInfo",
         Justification = "EF translates parameterless ToLower to PostgreSQL lower for detecting legacy case variants.")]
-    internal async Task<User?> UpdateUserAsync(UpdateUserRequest request, VerifiedFirebaseIdentity identity,
+    internal async Task<UserBindingResult> UpdateUserAsync(UpdateUserRequest request, VerifiedFirebaseIdentity identity,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -152,20 +167,25 @@ public sealed class UserService
         if (emailMatches.Count != 0)
         {
             var user = emailMatches[0];
-            if (emailMatches.Count != 1 || user.IsDeleted || !string.Equals(user.Email, email, StringComparison.Ordinal))
+            if (emailMatches.Count != 1 || !string.Equals(user.Email, email, StringComparison.Ordinal))
             {
-                return null;
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailAmbiguous);
+            }
+
+            if (user.IsDeleted)
+            {
+                return UserBindingResult.Refused(UserBindingProblemCodes.AccountDeleted);
             }
 
             var binding = user.FirebaseIdentityBinding;
             if (binding != null && (binding.Issuer != identity.FirebaseIssuer || binding.Subject != identity.FirebaseSubject))
             {
-                return null;
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailBoundToOtherIdentity);
             }
 
             if (binding == null && !identity.IsEmailVerified)
             {
-                return null;
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailNotVerified);
             }
 
             // Preserve legacy profile sync with a verified email, but do not change its provider or create a binding.
@@ -209,7 +229,9 @@ public sealed class UserService
             // Concurrent registration or commit retry: resolve only the authenticated pair, never the colliding fields.
             _dbContext.ChangeTracker.Clear();
             existing = await boundUsers.SingleOrDefaultAsync(cancellationToken);
-            return existing == null ? null : await UpdateExistingAsync(existing, request, identity, cancellationToken);
+            return existing == null
+                ? UserBindingResult.Refused(UserBindingProblemCodes.EmailBoundToOtherIdentity)
+                : await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 
         if (string.IsNullOrWhiteSpace(request.ProfilePictureUrl))
@@ -218,15 +240,15 @@ public sealed class UserService
                 cancellationToken);
         }
 
-        return newUser;
+        return UserBindingResult.Bound(newUser, UserBindingResponse.Created);
     }
 
-    private async Task<User?> UpdateExistingAsync(User user, UpdateUserRequest request, VerifiedFirebaseIdentity identity,
-        CancellationToken cancellationToken)
+    private async Task<UserBindingResult> UpdateExistingAsync(User user, UpdateUserRequest request,
+        VerifiedFirebaseIdentity identity, CancellationToken cancellationToken)
     {
         if (user.Profile is null || user.Profile.IsDeleted)
         {
-            return null;
+            return UserBindingResult.Refused(UserBindingProblemCodes.ProfileDeleted);
         }
 
         user.PhoneNumber = request.PhoneNumber ?? user.PhoneNumber;
@@ -238,8 +260,14 @@ public sealed class UserService
             user.Profile.ProfilePictureUrl = request.ProfilePictureUrl;
         }
 
+        // A repeat of the same sync writes nothing and says so.
+        if (!_dbContext.ChangeTracker.HasChanges())
+        {
+            return UserBindingResult.Bound(user, UserBindingResponse.Unchanged);
+        }
+
         await _dbContext.SaveChangesAsync(cancellationToken);
-        return user;
+        return UserBindingResult.Bound(user, UserBindingResponse.Updated);
     }
 
     /// <summary>
