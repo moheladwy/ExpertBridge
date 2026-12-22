@@ -35,7 +35,7 @@ public static class Cors
     ///     - http://localhost:5173 (Vite development server)
     ///     - http://localhost:5174 (Alternative development port)
     ///     - https://expertbridge-web.aladawy.duckdns.org (production web client; it reaches the API on its own origin)
-    ///     - Allows all HTTP methods and headers
+    ///     - Allows all HTTP methods and headers, and exposes <c>Retry-After</c> so browser code can read a 429's wait
     ///     - Enables credentials support for authenticated SignalR connections
     ///     - Required for real-time notification and chat features via SignalR hubs
     ///     Use the policy names from <see cref="CorsPolicyNames" /> when applying policies to controllers or endpoints.
@@ -49,7 +49,8 @@ public static class Cors
             {
                 policy.AllowAnyOrigin()
                     .AllowAnyMethod()
-                    .AllowAnyHeader();
+                    .AllowAnyHeader()
+                    .WithExposedHeaders("Retry-After");
             });
 
             options.AddPolicy(CorsPolicyNames.SignalRClients, policy =>
@@ -63,6 +64,7 @@ public static class Cors
                     )
                     .AllowAnyMethod()
                     .AllowAnyHeader()
+                    .WithExposedHeaders("Retry-After")
                     .AllowCredentials();
             });
         });
