@@ -31,7 +31,7 @@ export function CommunityAside({
         </Link>
       </section>
       <Suspense fallback={null}>
-        <ProvenOpenWork />
+        <ProvenOpenWork exclude={id} />
       </Suspense>
     </aside>
   );
@@ -40,8 +40,11 @@ export function CommunityAside({
 /**
  * Public open work from the anonymous job feed (the post feed is not read here), proven at this
  * render; a restored render proves each row again (#413 L1). Hidden on failure or when empty.
+ * On a job's own document the job itself is left out: it is already the page, and its title
+ * must not travel in the side column's stream (a withheld document carries none of it).
  */
-async function ProvenOpenWork() {
+async function ProvenOpenWork({ exclude }: { exclude?: string }) {
   const jobs = await openWork();
-  return jobs.rows.length > 0 ? <OpenWork jobs={jobs} /> : null;
+  const rows = exclude ? jobs.rows.filter((j) => j.id !== exclude) : jobs.rows;
+  return rows.length > 0 ? <OpenWork jobs={{ ...jobs, rows }} /> : null;
 }

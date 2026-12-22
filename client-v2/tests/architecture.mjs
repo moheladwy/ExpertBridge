@@ -767,6 +767,22 @@ async function revocationFlow() {
       });
       assert.equal(await page.locator("h1").first().innerText(), title, doc);
       assert.match(await page.title(), new RegExp(title.slice(0, 12)), doc);
+      if (doc.includes("/job")) {
+        // The side column's open work never lists the document's own job, so its title does not
+        // travel in the streamed aside (a hidden pending-reveal container on a fast Back).
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        assert.equal(
+          await page.locator(`aside a[href="/job/${k5Job.id}"]`).count(),
+          0,
+          doc + " aside lists the job itself",
+        );
+        const raw = await (await fetch(site + doc)).text();
+        const asideStream = raw.slice(raw.indexOf("More on ExpertBridge"));
+        assert.ok(
+          !asideStream.includes(`href="/job/${k5Job.id}"`),
+          doc + " streamed aside carries the job itself",
+        );
+      }
       await page.evaluate(() => (window.sameDocument = 1));
       await page.locator('header a[href="/AboutUs"]:visible').first().click();
       await page.waitForURL("**/AboutUs");
