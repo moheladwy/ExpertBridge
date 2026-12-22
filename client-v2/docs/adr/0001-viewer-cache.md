@@ -1,6 +1,6 @@
 # ADR 0001: the viewer cache is a per-tree Redux Toolkit slice store, not `createApi`
 
-- Status: **proposed — design exception awaiting the owner's decision** (#413 J10)
+- Status: **accepted** — design exception approved by the owner on 2026-12-22 (#413 J10)
 - Scope: `src/browser/entity-store.ts` (store), `src/features/entities.tsx` (`EntityScope`,
   `useEntityStore`), and their consumers: the post and job feeds, search results, detail pages,
   card actions and discussion scopes.
@@ -110,8 +110,8 @@ in one reducer module, with the same toolkit (`@reduxjs/toolkit` 2.16.0) and ser
 | Generation fencing: an ended store ignores late pages, reads and writes                                  | `tests/entity-store.test.ts` "a store bound to a session generation ignores late pages, reads and writes once it ends"; `tests/viewer-cache.test.tsx` "a fresh same-UID login, an account switch and logout each start empty…"; `tests/k1-k2-fences.test.ts` |
 | Per tree: two trees never share or dispose each other's store; Strict Mode remount keeps it              | `tests/viewer-cache.test.tsx` "two trees in one page each own their store…" and "Strict Mode's simulated remount keeps the store…"                                                                                                                           |
 
-## Decision needed from the owner
+## Owner decision
 
-Accept this as the explicit design exception to the J10 wording ("RTK Query state"), or require
-a migration to `createApi`/`infiniteQuery` that keeps every guarantee in the table above. The
-store has not been migrated pending that decision.
+Accepted as the explicit design exception to the J10 wording ("RTK Query state") when PR #470 was
+approved. Revisit with `infiniteQuery` once the API offers visibility-filtered list endpoints
+(#471).
