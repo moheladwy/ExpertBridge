@@ -3,19 +3,18 @@
 This covers a clean checkout, configuration, fixtures, CI troubleshooting, the draft deployment,
 the production cutover and the restore.
 
-> **Current production (2026-12-22):** the client runs as the standalone Node container
-> (`Dockerfile`) on the API server, at **https://expertbridge.aladawy.duckdns.org**. Caddy sends
-> `/api/*`, `/health`, `/alive` and `/metrics` on that host to the API and everything else to the
-> client, so the browser calls the API on the same origin. Firebase Auth (`expert-bridge`) lists
-> that domain as authorized. The Netlify site `expert-bridge` (`expert-bridge.netlify.app`) was
-> briefly used for the cutover and has been **deleted**; the Netlify sections below are kept as
-> the record of how the release was proven, not as the current procedure. Build and roll steps for
-> the server live with the deployment stack (`expertbridge/CLAUDE.md` in the homelab repo):
-> build `client-v2/Dockerfile` with the `NEXT_PUBLIC_*` arguments from §2 and
-> `NEXT_PUBLIC_API_URL=https://expertbridge.aladawy.duckdns.org`, run it with
-> `SERVER_API_URL=https://expertbridge.aladawy.duckdns.org` and
-> `SITE_ORIGIN=https://expertbridge.aladawy.duckdns.org`, and roll back by starting the previous
-> image tag.
+> **Current production (2026-12-22):** the client is the standalone Node container
+> (`Dockerfile`) on the API server, at **https://expertbridge-web.aladawy.duckdns.org**. Caddy
+> sends `/api/*` on that host to the API and everything else to the client, so the browser calls
+> the API on the same origin (the API itself also stays at `https://expertbridge.aladawy.duckdns.org`).
+> Firebase Auth (`expert-bridge`) lists the web domain as authorized. CI
+> (`.github/workflows/build-web-docker-image.yml`) builds `client-v2` on every push to `main` that
+> touches it and pushes `<dockerhub user>/expert-bridge-web:{latest,<sha>}`; the server's Dockhand
+> auto-update rolls the container (and the API, worker and admin images) when a new `:latest`
+> digest appears. Roll back by running the previous `:<sha>` tag. The Netlify site `expert-bridge`
+> (`expert-bridge.netlify.app`) was briefly used for the cutover and has been **deleted**; the
+> Netlify sections below are kept as the record of how the release was proven, not as the current
+> procedure.
 
 **Status (owner decision, 2026-12-21):** the production host is **not approved**. The next step
 is a **draft on a new Netlify project with its own domain** (§5). The draft uses the isolated

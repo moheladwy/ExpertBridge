@@ -1,7 +1,7 @@
 # P3 release readiness (#413)
 
 > **Outcome (2026-12-22):** released. Production is the self-hosted container at
-> https://expertbridge.aladawy.duckdns.org (API on the same origin under `/api`); the Netlify
+> https://expertbridge-web.aladawy.duckdns.org (API on the same origin under `/api`); the Netlify
 > site used for the cutover was deleted. See `docs/RELEASE.md`.
 
 Status: **changes requested** (third ruling, on `875e9bc2`: L1–L8 and the J29 release gaps);

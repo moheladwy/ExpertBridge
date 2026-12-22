@@ -281,7 +281,7 @@ public static class Cors
                 policy.WithOrigins(
                         "http://localhost:5173",
                         "http://localhost:5174",
-                        "https://expertbridge.aladawy.duckdns.org"
+                        "https://expertbridge-web.aladawy.duckdns.org"
                     )
                     .AllowAnyMethod()
                     .AllowAnyHeader()
