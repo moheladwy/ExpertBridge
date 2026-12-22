@@ -965,7 +965,7 @@ test("renders post title", () => {
 -   Health check on `/health`
 -   Gzip compression enabled
 
-**Netlify:**
+**Netlify (legacy `client/` only, no longer deployed):**
 
 -   `netlify.toml` configured for SPA routing
 -   Environment variables in Netlify dashboard

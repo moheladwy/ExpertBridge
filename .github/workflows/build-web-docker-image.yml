@@ -1,0 +1,71 @@
+name: Build and Push Web Docker Image
+
+# Builds the Next.js client (client-v2) and pushes <user>/expert-bridge-web:{latest,<sha>} to
+# Docker Hub. The server's Dockhand auto-update picks up the new :latest digest.
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "client-v2/**"
+      - ".github/workflows/build-web-docker-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-web-docker-image
+  cancel-in-progress: false
+
+env:
+  WEB_IMAGE_NAME: expert-bridge-web
+  # Public build-time settings; they are compiled into the browser bundle. The site and its API
+  # share one origin (Caddy routes /api/* to the API).
+  NEXT_PUBLIC_API_URL: https://expertbridge-web.aladawy.duckdns.org
+  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: expert-bridge.firebaseapp.com
+  NEXT_PUBLIC_FIREBASE_PROJECT_ID: expert-bridge
+  NEXT_PUBLIC_MEDIA_ORIGIN: https://expert-bridge-media.s3.eu-central-1.amazonaws.com
+  NEXT_PUBLIC_MEDIA_CACHE_CONTROL: public,max-age=31536000
+  NEXT_PUBLIC_MEDIA_MAX_SIZE: "157286400"
+
+jobs:
+  build-and-push:
+    name: Build and push the web image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: client-v2
+          file: client-v2/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.WEB_IMAGE_NAME }}:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.WEB_IMAGE_NAME }}:latest
+          # The release build (EB_RELEASE_BUILD in the Dockerfile) rejects missing or
+          # non-HTTPS settings, so a misconfigured image never reaches Docker Hub.
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_FIREBASE_API_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+            NEXT_PUBLIC_FIREBASE_APP_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+            NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+            NEXT_PUBLIC_FIREBASE_PROJECT_ID=${{ env.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+            NEXT_PUBLIC_MEDIA_ORIGIN=${{ env.NEXT_PUBLIC_MEDIA_ORIGIN }}
+            NEXT_PUBLIC_MEDIA_CACHE_CONTROL=${{ env.NEXT_PUBLIC_MEDIA_CACHE_CONTROL }}
+            NEXT_PUBLIC_MEDIA_MAX_SIZE=${{ env.NEXT_PUBLIC_MEDIA_MAX_SIZE }}
+          cache-from: type=gha,scope=expert-bridge-web
+          cache-to: type=gha,mode=max,scope=expert-bridge-web

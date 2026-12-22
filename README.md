@@ -2,10 +2,12 @@
 
 An enterprise-grade professional networking and knowledge-sharing platform that combines social networking features with a freelance marketplace and advanced AI-powered capabilities. ExpertBridge enables expert professionals to showcase their expertise, connect with opportunities, and engage with a community while leveraging AI for content moderation, semantic search, and intelligent recommendations.
 
+**Live site:** https://expertbridge-web.aladawy.duckdns.org (the Next.js web client in `client-v2/`, with the API on the same origin under `/api`; the API is also served directly at https://expertbridge.aladawy.duckdns.org). The former Netlify site `expert-bridge.netlify.app` has been shut down.
+
 ## Tech Stack Overview
 
 -   **Backend:** .NET 10.0 (Clean Architecture, DDD, EF Core 10, MassTransit/RabbitMQ, SignalR, OpenTelemetry)
--   **Frontend:** React 19 + TypeScript 5.6 (Vite 6, Redux Toolkit + RTK Query, Tailwind CSS v4, shadcn/ui)
+-   **Frontend:** Next.js (App Router) + React 19 + TypeScript in `client-v2/` (production). The legacy Vite SPA in `client/` is kept only until its removal (#486).
 -   **Infrastructure:** PostgreSQL 18 + pgvector, Redis, RabbitMQ, Seq, Prometheus, Grafana, Ollama, Nginx
 -   **AI/ML:** Microsoft.Extensions.AI + Ollama (embeddings), Groq SDK (LLM tasks)
 -   **Auth:** Firebase Auth v11 (frontend), Firebase Admin SDK (backend JWT validation)
@@ -17,7 +19,8 @@ An enterprise-grade professional networking and knowledge-sharing platform that 
 Top-level folders you’ll use the most:
 
 -   `server/` — .NET solution (API, Admin, Worker, Host) and compose files for local dev
--   `client/` — React SPA frontend
+-   `client-v2/` — Next.js web client served at https://expertbridge-web.aladawy.duckdns.org (see `client-v2/README.md` and `client-v2/docs/RELEASE.md`)
+-   `client/` — legacy React SPA (Vite), no longer deployed; scheduled for removal (#486)
 -   `deployment/` — Docker Compose stacks for production-like deployments (API/Admin/Worker, PostgreSQL/pgAdmin, RabbitMQ, Prometheus, Grafana, Nginx Proxy Manager, Ollama)
 -   `docs/` — Documentation links and diagrams (PlantUML/sequence diagrams in subfolders)
 -   `GP_Documentation/` — Class diagrams, ERDs, sequence diagrams, system component diagram

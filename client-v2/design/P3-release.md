@@ -1,5 +1,9 @@
 # P3 release readiness (#413)
 
+> **Outcome (2026-12-22):** released. Production is the self-hosted container at
+> https://expertbridge-web.aladawy.duckdns.org (API on the same origin under `/api`); the Netlify
+> site used for the cutover was deleted. See `docs/RELEASE.md`.
+
 Status: **changes requested** (third ruling, on `875e9bc2`: L1–L8 and the J29 release gaps);
 re-verification pending. The production host is **not approved** (`design/P1-hosting.md`). The
 owner's next step is a draft on a **new Netlify project with its own domain**, against the

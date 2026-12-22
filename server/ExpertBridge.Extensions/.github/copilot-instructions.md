@@ -281,7 +281,7 @@ public static class Cors
                 policy.WithOrigins(
                         "http://localhost:5173",
                         "http://localhost:5174",
-                        "https://expert-bridge.netlify.app"
+                        "https://expertbridge-web.aladawy.duckdns.org"
                     )
                     .AllowAnyMethod()
                     .AllowAnyHeader()

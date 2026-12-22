@@ -34,7 +34,7 @@ public static class Cors
     ///     - Restricts origins to specific allowed URLs:
     ///     - http://localhost:5173 (Vite development server)
     ///     - http://localhost:5174 (Alternative development port)
-    ///     - https://expert-bridge.netlify.app (Production deployment)
+    ///     - https://expertbridge-web.aladawy.duckdns.org (production web client; it reaches the API on its own origin)
     ///     - Allows all HTTP methods and headers
     ///     - Enables credentials support for authenticated SignalR connections
     ///     - Required for real-time notification and chat features via SignalR hubs
@@ -58,7 +58,7 @@ public static class Cors
                         "http://localhost:5173",
                         "http://localhost:3000",
                         "http://localhost:5174",
-                        "https://expert-bridge.netlify.app",
+                        "https://expertbridge-web.aladawy.duckdns.org",
                         "https://khabier.netlify.app"
                     )
                     .AllowAnyMethod()
