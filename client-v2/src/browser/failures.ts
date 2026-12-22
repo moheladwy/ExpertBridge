@@ -1,7 +1,10 @@
 import { ApiFailure, failure, failureCopy } from "./api";
 import type { Session } from "./session";
 
-/** OwnerDeleteContentEndpoint's coded 401: a valid session that resolves to no deletable account. */
+/**
+ * OwnerDeleteContentEndpoint's coded refusal: a valid session that resolves to no deletable
+ * account. The API sends it with 403 (#476); older APIs sent it with 401.
+ */
 export const verificationRequiredCode = "account_verification_required";
 export class VerificationRequired extends ApiFailure {
   constructor() {
@@ -42,7 +45,7 @@ function fieldErrors(problem: unknown) {
 /** Like `requireOk`, but keeps the specific meaning the API puts in failure bodies. */
 export async function settle(response: Response) {
   if (response.ok) return;
-  if (response.status === 401) {
+  if (response.status === 401 || response.status === 403) {
     const problem = await body(response);
     if (
       problem &&
@@ -73,7 +76,8 @@ export function describeFailure(error: unknown) {
 }
 
 /**
- * Bounded recovery for idempotent reads: a 401/419 may be a stale credential or an account that
+ * Bounded recovery for idempotent reads: a 401, or the API's unprovisioned-session answer (419, or
+ * a coded 409 that `accountState` maps to 419), may be a stale credential or an account that
  * is still being provisioned. Refresh the token and retry at most `attempts - 1` times. Writes
  * never use this: a lost reply is reconciled by reading, not by replaying.
  */

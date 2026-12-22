@@ -55,6 +55,57 @@ test("a coded verification 401 is not an expired session, for posts and comments
   }
 });
 
+test("the API's coded 403 (#476) is verification required, not a denial or an expired session", async () => {
+  const f = await failures();
+  if (!f) return assert.fail("no failure mapping module");
+  for (const remove of [deletePost, deleteComment]) {
+    const verify = await remove(
+      session(),
+      api,
+      id,
+      problem(403, { status: 403, code: "account_verification_required" }),
+    ).catch((e: unknown) => e);
+    assert.ok(verify instanceof f.VerificationRequired);
+    assert.equal(f.describeFailure(verify), f.verificationCopy);
+    const denied = await remove(
+      session(),
+      api,
+      id,
+      problem(403, { title: "Forbidden" }),
+    ).catch((e: unknown) => e);
+    assert.ok(!(denied instanceof f.VerificationRequired));
+    assert.ok(denied instanceof ApiFailure && denied.kind === "denied");
+  }
+});
+
+test("reads recover from the API's coded unprovisioned 409 (#476) like 419; other 409s stay conflicts", async () => {
+  const readThread = (
+    comments as unknown as { readThread?: typeof comments.memberComments }
+  ).readThread;
+  if (!readThread) return assert.fail("no thread snapshot read");
+  let calls = 0;
+  const forced: boolean[] = [];
+  const provisioning = async () =>
+    ++calls < 3
+      ? Response.json(
+          { status: 409, code: "profile_not_provisioned" },
+          { status: 409, headers: { "Retry-After": "2" } },
+        )
+      : Response.json([{ id, postId: id, content: "ok", replies: [] }]);
+  await readThread(session(forced), api, { kind: "post", id }, provisioning);
+  assert.equal(calls, 3);
+  assert.equal(forced.filter(Boolean).length, 2, "token refreshed per retry");
+  calls = 0;
+  await assert.rejects(
+    readThread(session(), api, { kind: "post", id }, async () => {
+      calls++;
+      return Response.json({ title: "Conflict" }, { status: 409 });
+    }),
+    (e: unknown) => e instanceof ApiFailure && e.kind === "conflict",
+  );
+  assert.equal(calls, 1, "an uncoded conflict is final");
+});
+
 test("validation problems map to the fields they name", async () => {
   const f = await failures();
   if (!f) return assert.fail("no failure mapping module");

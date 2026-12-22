@@ -37,6 +37,35 @@ export function apiPath(path: string) {
   );
 }
 
+/** Problem `code` of the API's 409 for a valid session that has no provisioned profile yet (#476). */
+export const notProvisionedCode = "profile_not_provisioned";
+/**
+ * The client's one status for "signed in, but the profile is not provisioned yet". The API used
+ * to answer 419 for this state and now answers 409 with {@link notProvisionedCode}; both reach
+ * the rest of the client as this status, so recovery keeps a single path.
+ */
+export const notProvisionedStatus = 419;
+/** Maps the API's coded 409 to {@link notProvisionedStatus}; every other response is unchanged. */
+export async function accountState(response: Response): Promise<Response> {
+  if (response.status !== 409) return response;
+  let code: unknown;
+  try {
+    const problem: unknown = await response.clone().json();
+    code =
+      problem && typeof problem === "object"
+        ? (problem as { code?: unknown }).code
+        : undefined;
+  } catch {
+    return response;
+  }
+  return code === notProvisionedCode
+    ? new Response(null, {
+        status: notProvisionedStatus,
+        headers: response.headers,
+      })
+    : response;
+}
+
 /**
  * One request path for every browser API call: bearer only when a session exists,
  * no cookies, no redirects, bounded time, and the session must still own the result.
@@ -63,17 +92,19 @@ export async function apiRequest(
   const signals = [AbortSignal.timeout(15000)];
   if (session) signals.push(session.signal);
   if (signal) signals.push(signal);
-  const response = await send(
-    new Request(trustedOrigin(apiOrigin) + path, {
-      method,
-      headers,
-      credentials: "omit",
-      cache: "no-store",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.any(signals),
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }),
+  const response = await accountState(
+    await send(
+      new Request(trustedOrigin(apiOrigin) + path, {
+        method,
+        headers,
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.any(signals),
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    ),
   );
   if (!session) return response;
   session.assertCurrent();
@@ -124,7 +155,8 @@ export type Failure =
   | "limited"
   | "unavailable";
 export function failure(status: number): Failure {
-  if (status === 401 || status === 419) return "reauth";
+  // 419 is the client's status for an unprovisioned session (see `accountState`).
+  if (status === 401 || status === notProvisionedStatus) return "reauth";
   if (status === 403) return "denied";
   if (status === 404 || status === 410) return "missing";
   if (status === 400 || status === 422) return "invalid";

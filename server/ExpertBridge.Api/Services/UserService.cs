@@ -249,10 +249,10 @@ public sealed class UserService
     ///     The authenticated user's <see cref="Profile" />.
     /// </returns>
     /// <exception cref="UnauthorizedException">
-    ///     Thrown when the user is not authenticated or has no associated profile.
+    ///     Thrown when the request is not authenticated (answered as a bare 401).
     /// </exception>
-    /// <exception cref="UserNotFoundException">
-    ///     Thrown when the profile is not found in the database (data integrity issue).
+    /// <exception cref="ProfileNotProvisionedException">
+    ///     Thrown when the session is valid but has no bound user with a profile yet (answered as a coded 409).
     /// </exception>
     /// <remarks>
     ///     Use in [Authorize] endpoints requiring guaranteed authentication (e.g., creating posts, updating profile).
@@ -260,28 +260,7 @@ public sealed class UserService
     /// </remarks>
     public async Task<Profile> GetCurrentUserProfileOrThrowAsync()
     {
-        var user = await _authHelper.GetCurrentUserAsync();
-
-        if (user == null)
-        {
-            throw new UnauthorizedException("User is not authenticated.");
-        }
-
-        if (string.IsNullOrEmpty(user.Profile?.Id))
-        {
-            // This case implies a data integrity issue or incomplete user setup
-            // Log this as a server-side issue
-            // Serilog.Log.Error("Authenticated user {UserId} has no associated ProfileId.", user.Id);
-            throw new UnauthorizedException("User profile identifier is missing.");
-        }
-
-        if (user.Profile == null)
-        {
-            // Serilog.Log.Error("Profile not found in database for ProfileId {ProfileId} associated with User {UserId}.", user.Profile.Id, user.Id);
-            throw new UserNotFoundException(
-                $"User profile with id={user.Profile.Id} was not found."); // Or a generic Unauthorized
-        }
-
+        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
         return user.Profile;
     }
 }

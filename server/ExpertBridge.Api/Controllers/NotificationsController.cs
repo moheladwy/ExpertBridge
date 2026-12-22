@@ -45,15 +45,12 @@ public sealed class NotificationsController : ControllerBase
     ///     Retrieves all notifications for the current authenticated user.
     /// </summary>
     /// <returns>A list of notifications for the current user.</returns>
-    /// <exception cref="UnauthorizedException">Thrown when the user is not authenticated or has no profile.</exception>
+    /// <exception cref="UnauthorizedException">Thrown when the user is not authenticated.</exception>
+    /// <exception cref="ProfileNotProvisionedException">Thrown when the session has no provisioned profile yet.</exception>
     [HttpGet]
     public async Task<List<NotificationResponse>> GetAll()
     {
-        var user = await _authHelper.GetCurrentUserAsync();
-        if (user?.Profile == null)
-        {
-            throw new UnauthorizedException();
-        }
+        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
 
         return await _notificationsService.GetAll(user);
     }
@@ -61,7 +58,8 @@ public sealed class NotificationsController : ControllerBase
     /// <summary>
     ///     Marks all unread notifications as read for the current authenticated user.
     /// </summary>
-    /// <exception cref="UnauthorizedException">Thrown when the user is not authenticated or has no profile.</exception>
+    /// <exception cref="UnauthorizedException">Thrown when the user is not authenticated.</exception>
+    /// <exception cref="ProfileNotProvisionedException">Thrown when the session has no provisioned profile yet.</exception>
     /// <exception cref="Microsoft.EntityFrameworkCore.DbUpdateException">
     ///     Thrown when an error is encountered while saving to
     ///     the database.
@@ -73,11 +71,7 @@ public sealed class NotificationsController : ControllerBase
     [HttpPatch]
     public async Task MarkAllRead()
     {
-        var user = await _authHelper.GetCurrentUserAsync();
-        if (user?.Profile == null)
-        {
-            throw new UnauthorizedException();
-        }
+        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
 
         await _notificationsService.MarkAllRead(user);
     }
@@ -86,11 +80,7 @@ public sealed class NotificationsController : ControllerBase
     [HttpPatch("{notificationId}/read")]
     public async Task<IActionResult> MarkRead(string notificationId)
     {
-        var user = await _authHelper.GetCurrentUserAsync();
-        if (user?.Profile == null)
-        {
-            throw new UnauthorizedException();
-        }
+        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
 
         var updated = await _notificationsService.MarkRead(user, notificationId);
         return updated ? NoContent() : NotFound();

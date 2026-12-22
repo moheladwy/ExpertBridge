@@ -39,6 +39,29 @@ for (const [kind, initiate] of [
     assert.match(OWNER_DELETE_UNAUTHORIZED_MESSAGE, /support/i);
   });
 
+  test(`${kind} DELETE rejected with the account-verification code on a 403 (#476) explains it, without retrying`, async () => {
+    setup();
+    const requests = [];
+    globalThis.fetch = async request => {
+      requests.push(`${request.method} ${new URL(request.url).pathname}`);
+      return new Response(JSON.stringify({ status: 403, title: 'Account verification required.', code: 'account_verification_required' }),
+        { status: 403, headers: { 'Content-Type': 'application/problem+json' } });
+    };
+    const result = await store.dispatch(initiate());
+    assert.equal(requests.length, 1, 'a 403 must not be retried');
+    assert.equal(result.error?.status, 403);
+    assert.equal(ownerDeleteErrorMessage(result.error, fallback), OWNER_DELETE_UNAUTHORIZED_MESSAGE);
+  });
+
+  test(`${kind} DELETE rejected with an uncoded 403 keeps the generic message`, async () => {
+    setup();
+    globalThis.fetch = async () => new Response(JSON.stringify({ status: 403, title: 'Forbidden' }),
+      { status: 403, headers: { 'Content-Type': 'application/problem+json' } });
+    const result = await store.dispatch(initiate());
+    assert.equal(result.error?.status, 403);
+    assert.equal(ownerDeleteErrorMessage(result.error, fallback), fallback);
+  });
+
   for (const [label, body, headers] of [
     ['an empty body (expired or invalid token)', null, {}],
     ['a problem without the account code', JSON.stringify({ status: 401, title: 'Unauthorized' }), { 'Content-Type': 'application/problem+json' }],

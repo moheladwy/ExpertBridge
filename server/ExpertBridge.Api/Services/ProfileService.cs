@@ -130,16 +130,12 @@ public sealed partial class ProfileService
     /// </summary>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The <see cref="ProfileResponse" />for the current authenticated user.</returns>
-    /// <exception cref="UnauthorizedGetMyProfileException">Thrown when the profile cannot be found.</exception>
+    /// <exception cref="UnauthorizedException">Thrown when the request is not authenticated.</exception>
+    /// <exception cref="ProfileNotProvisionedException">Thrown when the session has no provisioned profile yet.</exception>
     /// <exception cref="OperationCanceledException">Thrown when the operation is canceled via the cancellation token.</exception>
     public async Task<ProfileResponse> GetCurrentProfileResponseAsync(CancellationToken cancellationToken = default)
     {
-        var user = await _authHelper.GetCurrentUserAsync();
-        if (user == null)
-        {
-            _logger.LogWarning("Unauthorized access attempt to GetCurrentProfileResponseAsync");
-            throw new UnauthorizedGetMyProfileException();
-        }
+        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
 
         _logger.LogInformation("Retrieving profile for user ID: {UserId}", user.Id);
 

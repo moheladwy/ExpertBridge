@@ -2,6 +2,7 @@ import { isCurrent, type Principal, type Session } from "./session";
 import { trustedOrigin } from "../contracts/origin";
 import { providerNames } from "../contracts/account-form";
 import { providerPhoto } from "./provider-photo";
+import { accountState, notProvisionedStatus } from "./api";
 /**
  * What an identity write (PUT /api/users) achieved: `done` only on a 2xx; `refused` for a final
  * 4xx; `uncertain` for outages, throttling, an expired token or a lost reply.
@@ -17,7 +18,7 @@ export type Account =
   | {
       kind: "ready" | "onboarding";
       profileId: string;
-      /** Set when this bootstrap already wrote the identity (419 recovery). */
+      /** Set when this bootstrap already wrote the identity (unprovisioned-session recovery). */
       bound?: Binding;
     }
   | { kind: "verify" | "conflict" | "unavailable" | "denied" | "reauth" };
@@ -64,7 +65,8 @@ export async function bootstrap(
       }),
     );
     session.assertCurrent();
-    return response;
+    // The profile read reports an unprovisioned session as a coded 409 (#476); see `accountState`.
+    return provision ? response : accountState(response);
   }
   try {
     if (!emailVerified) {
@@ -78,7 +80,7 @@ export async function bootstrap(
     // The identity write made here, if any. It carries everything the later identity sync
     // would send, so that sync never repeats it in this session.
     let bound: Binding | undefined;
-    if (result.status === 419) {
+    if (result.status === notProvisionedStatus) {
       // A write can succeed even when its reply is lost. Never replay it here.
       bound = "uncertain";
       try {
@@ -93,7 +95,7 @@ export async function bootstrap(
       result = await request(false);
       session.assertCurrent();
     }
-    if (result.status === 419 || result.status === 409)
+    if (result.status === notProvisionedStatus || result.status === 409)
       return { kind: "conflict" };
     if (result.status === 401) return { kind: "reauth" };
     if (result.status === 403) return { kind: "denied" };
