@@ -1,0 +1,6 @@
+# Keep the pinned handoff's CRLF and original file hashes across platforms.
+design/*.csv -text whitespace=cr-at-eol
+design/*.json -text
+public/span/** -text
+src/design-system/tokens.css -text
+src/design-system/tailwind.css -text

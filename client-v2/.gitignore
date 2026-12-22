@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.netlify/
+*.tsbuildinfo
+next-env.d.ts
+.env*
+!.env.example
+test-results/
+/tests/loopback/bin/
+/tests/loopback/obj/

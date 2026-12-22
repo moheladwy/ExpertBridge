@@ -1,0 +1,250 @@
+[data-span] {
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+}
+.span-ctl-button,
+.span-ctl-dialog-actions button,
+.span-ctl-toast-dismiss,
+.span-rec-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  font-weight: 600;
+  line-height: 1.24;
+  border-radius: var(--radius-12);
+}
+.span-ctl-button,
+.span-ctl-dialog-confirm {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  min-height: 48px;
+}
+.span-ctl-button:enabled:hover,
+.span-ctl-dialog-confirm:enabled:hover {
+  background: var(--primary-hover);
+}
+.span-ctl-button:enabled:active {
+  background: var(--brand-panel);
+  color: var(--brand-on-panel);
+}
+.span-ctl-button[data-variant="secondary"],
+.span-ctl-dialog-cancel:hover,
+.span-ctl-toast-dismiss:enabled:hover {
+  background: var(--secondary);
+  color: var(--primary);
+}
+.span-ctl-button[data-variant="destructive"],
+.span-ctl-dialog[data-destructive] .span-ctl-dialog-confirm {
+  background: var(--error-subtle);
+  color: var(--destructive);
+}
+.span-ctl-button[data-variant="destructive"]:enabled:hover,
+.span-ctl-dialog[data-destructive] .span-ctl-dialog-confirm:enabled:hover {
+  box-shadow: inset 0 0 0 2px var(--destructive);
+}
+.span-ctl-button[data-variant="secondary"]:enabled:hover {
+  background: var(--card);
+  outline: 1px solid var(--primary);
+}
+.span-ctl-button:disabled:not([data-loading]),
+[data-span]:is([data-disabled="true"], [data-state="disabled"]):not(
+    [data-loading]
+  ) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.span-ctl-button:disabled:not([data-loading]) {
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+.span-ctl-field,
+.span-ctl-dropdown,
+.span-ctl-dialog,
+.span-ctl-toast-surface,
+.span-rec-surface {
+  border-radius: var(--radius-12);
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+.span-ctl-field,
+.span-ctl-dropdown {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.span-ctl-field {
+  padding: 8px 16px;
+  min-height: 84px;
+}
+.span-ctl-field-header,
+.span-ctl-dropdown-line,
+.span-ctl-toast-surface {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.span-ctl-field-header,
+.span-ctl-busy-label,
+.span-ctl-field-error,
+.span-ctl-dropdown-value,
+.span-ctl-dialog-description,
+.span-ctl-toast-description {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.span-ctl-field-label {
+  flex: 1;
+}
+.span-ctl-field-input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  font-weight: 600;
+  background: none;
+}
+.span-ctl-field:focus-within {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
+.span-ctl-field-input:focus {
+  outline: none;
+}
+.span-ctl-field[data-invalid],
+.span-ctl-dialog[data-destructive],
+.span-ctl-toast[data-severity="error"] .span-ctl-toast-surface {
+  box-shadow: inset 0 0 0 1px var(--destructive);
+}
+.span-ctl-field[data-invalid] :is(label, .span-ctl-field-error),
+.span-ctl-toast[data-severity="error"] .span-ctl-toast-title {
+  color: var(--destructive);
+}
+.span-ctl-dropdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 8px 8px;
+}
+/* The label spans the first row of the hit area without becoming part of the selected value. */
+.span-ctl-dropdown-line {
+  grid-area: 1 / 1;
+  padding: 12px 8px;
+  pointer-events: none;
+  font-weight: 600;
+}
+.span-ctl-dropdown-trigger {
+  grid-area: 1 / 1 / 3;
+  display: grid;
+  grid-template-rows: subgrid;
+  text-align: start;
+  padding: 0 8px;
+  width: 100%;
+  min-height: 48px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+.span-ctl-dropdown-line > [aria-hidden] {
+  width: 30px;
+  text-align: center;
+  margin-inline-end: 4px;
+}
+.span-ctl-dropdown-value {
+  grid-row: 2;
+  padding-top: 20px;
+  font-weight: 400;
+}
+.span-ctl-dropdown-list {
+  max-height: 17rem;
+  overflow: auto;
+}
+.span-ctl-dropdown-option {
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.span-ctl-dropdown-option[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--primary);
+}
+.span-ctl-dropdown-option:is([data-active], :hover) {
+  background: var(--secondary);
+}
+.span-ctl-dropdown-option[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.span-ctl-dialog {
+  padding: 18px 16px;
+  min-height: 172px;
+}
+.span-ctl-dialog:not(dialog),
+dialog.span-ctl-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+dialog.span-ctl-dialog {
+  width: min(420px, calc(100% - 32px));
+  margin: auto;
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+}
+.span-ctl-dialog::backdrop,
+.span-nav-drawer::backdrop {
+  background: color-mix(in srgb, var(--span-ink) 68%, transparent);
+}
+.span-ctl-dialog-title {
+  letter-spacing: -0.05em;
+  font-size: 1.25rem;
+}
+.span-ctl-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: auto;
+}
+.span-ctl-dialog-cancel {
+  padding-inline: 4px;
+  justify-content: flex-start;
+}
+.span-ctl-dialog-actions {
+  justify-content: space-between;
+}
+.span-ctl-dialog-actions .span-ctl-dialog-confirm {
+  min-height: 48px;
+  border-radius: 8px;
+  flex: 0 1 158px;
+}
+.span-ctl-toast-surface {
+  min-height: 72px;
+  padding: 12px 8px 12px 16px;
+  flex-wrap: wrap;
+}
+.span-ctl-toast-copy {
+  flex: 1 1 124px;
+}
+.span-ctl-toast-title {
+  font-weight: 600;
+}
+.span-ctl-toast-dismiss {
+  color: var(--primary);
+}
+.span-ctl-live,
+.span-rec-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.span-ctl-field:hover:not([data-disabled]),
+.span-ctl-dropdown:hover:not([data-disabled]) {
+  background: var(--secondary);
+}

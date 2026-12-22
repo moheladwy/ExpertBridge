@@ -1,0 +1,27 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@custom-variant dark (&:where(.dark, .dark *));
+@theme inline {
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary: var(--secondary);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-error-subtle: var(--error-subtle);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-brand-panel: var(--brand-panel);
+  --color-brand-on-panel: var(--brand-on-panel);
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-data);
+  --radius-control: var(--radius-12);
+  --radius-panel: var(--radius-16);
+}

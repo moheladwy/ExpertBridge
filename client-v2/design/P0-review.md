@@ -1,0 +1,18 @@
+# Span · P0 verification for #413
+
+Scope: shared components only, not the product. Node 22.24.0, npm 10.9.4, Next 16.5.3, Playwright Chromium on Linux. Reproduction commands and component API: [README](../README.md).
+
+## Design comparison
+
+- Source: handoff `2433227641823907119`, matching `design/span-manifest.json` and approved archive SHA-256. A fresh desktop Figma read provided the 12 sets and 154 individual PNGs. The set, child ID, theme and state tuples agreed exactly with the checked-in child inventory. This reconciliation is not an independent version-history export.
+- Compared every fixture to its own node, at device scale 1, 1280 px viewport, local fonts loaded, animations reduced, 320 CSS px artboards. Each state maps 1:1 to its named component and theme in `variants.json`. Hover, focus and press are pinned on inert samples; the playground separately tests real keyboard, pointer, touch and modal behavior. All root dimensions matched. Reviewed comparison sheets and interior positions including skeleton widths, dialog actions, cards, media and notification spacing.
+- Mean absolute RGB-channel difference per variant, averaged equally on a 0–255 scale, fell from 9.12 to 5.80. This is a diagnostic, not pixel parity. The gallery keeps stronger field and dropdown borders, an offset 3 px keyboard outline (outside the comparison crop), and room for both the editable value and its validation message. Text shaping and antialiasing vary. Device-specific tables restack. The shelves are a two-theme gallery illustration, not a production image.
+- #402: compact Tide or Sun-on-Ink mark and menu under 768 px, 288 px primary rail plus menu through 1023 px, full links above. The header stayed one row at normal zoom on 320, 375, 767, 768, 799, 800, 1023, 1024 and 1280 px. No fixed 800 px minimum or width animation. Repeat with signed-in product links in P1/P2.
+
+## Checks
+
+- Type generation, TypeScript, ESLint, optimized gallery build, 31 unit/contract tests and nine Chromium tests passed. The browser suite requests all 58 original SVGs; it checks both themes, both breakpoint edges, Arabic direction, reduced motion, enlarged text, menu/drawer, tab selection, validation and modal return focus. Axe checks use the gallery pages at 375, 768 and 1280 in light and dark. Inert samples are not a substitute for testing the interactive components.
+- Focus inspection: selected the header theme, email, submit, sort, active tab and destructive trigger in both themes. Browser-computed foreground/surface samples gave minimum 6.17:1 text and 5.95:1 outline contrast. Field boundary minimum 4.32:1; sampled controls at least 44 px each way. Ink uses #9FBFFF. Dark confirm dialog opened on Cancel with visible outline; Escape restored the trigger. Desktop browser zoom at 200% showed no document, sandbox or specimen horizontal overflow.
+- Screen reader smoke: Orca 46.1 on an isolated Linux display, Chromium with renderer accessibility enabled, using the built gallery HTML and chunks. Manually reviewed generated speech output (not an audio listening study). The initial invalid email was announced twice. Removed the redundant live region and rendered the description before refocusing. The repeat run announced “invalid entry” and “Enter a valid email address.” once, then “Sort by date combo box”, “Newest first”, “Posts page tab”, “Delete this post? dialog It will leave the community feed.” and “Cancel push button.” Escape returned to the Delete post trigger. No data was deleted.
+
+This is the engineering review of shared controls. It does not certify WCAG conformance, product screens, staging or deployment.

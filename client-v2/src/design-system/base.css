@@ -1,0 +1,134 @@
+@import "./tailwind.css";
+/* Faces come from next/font (fonts.ts); the Span token names keep their meaning. */
+html:root {
+  --font-heading: var(--eb-font-heading), Manrope, sans-serif;
+  --font-body: var(--eb-font-body), "Source Sans 3", sans-serif;
+  --font-data: var(--eb-font-data), "IBM Plex Mono", monospace;
+  --font-arabic: var(--eb-font-arabic), "Noto Sans Arabic", sans-serif;
+}
+:root {
+  color-scheme: light;
+  --span-ink: #102f3a;
+  --span-paper: #fff;
+}
+.dark {
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  color: var(--foreground);
+  background: var(--background);
+  /* Arabic glyphs in user content fall through to Noto Sans Arabic before the generic family. */
+  font:
+    400 1rem/1.48 var(--eb-font-body),
+    "Source Sans 3",
+    var(--eb-font-arabic),
+    "Noto Sans Arabic",
+    sans-serif;
+}
+:lang(ar) {
+  font-family: var(--font-arabic);
+  line-height: 1.75;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--font-heading);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.22;
+}
+h1 {
+  font-size: clamp(1.75rem, 4vw, 2.25rem);
+}
+h2 {
+  font-size: 1.5rem;
+}
+h3 {
+  font-size: 1.25rem;
+}
+button:enabled,
+summary,
+select:enabled {
+  cursor: pointer;
+}
+.span-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+  forced-color-adjust: none;
+}
+.span-brand {
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+  padding: 9px;
+  align-items: center;
+}
+.span-paper {
+  background: var(--span-paper);
+}
+.span-ink {
+  background: var(--span-ink);
+}
+@media (forced-colors: active) {
+  .span-icon {
+    color: CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.span-theme {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.span-theme select {
+  background: var(--span-ink);
+  color: var(--span-paper);
+  border: 1px solid currentColor;
+  min-height: 44px;
+  padding-inline: 8px;
+  border-radius: var(--radius-8);
+}
+
+.span-nav-brand {
+  display: inline-flex;
+}
+.span-nav-brand > .span-brand {
+  display: none;
+}
+@media (width < 768px) {
+  :root:not(.dark) .span-nav-brand > [data-artwork="Mark-Tide"],
+  :root.dark .span-nav-brand > [data-artwork="Mark-Sun"] {
+    display: inline-flex;
+  }
+  .span-nav-header .span-theme {
+    font-size: 0;
+    gap: 0;
+  }
+  .span-nav-header .span-theme select {
+    font-size: 1rem;
+  }
+}
+@media (width >= 768px) {
+  :root:not(.dark) .span-nav-brand > [data-artwork="Lockup"],
+  :root.dark .span-nav-brand > [data-artwork="Reverse"] {
+    display: inline-flex;
+  }
+}

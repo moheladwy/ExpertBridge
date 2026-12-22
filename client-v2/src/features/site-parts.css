@@ -1,0 +1,143 @@
+/* Site chrome additions: header search, theme menu, password reveal, profile media. */
+.eb-site .eb-theme {
+  position: relative;
+  display: inline-flex;
+}
+.eb-site .eb-theme-panel {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  min-inline-size: 160px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 10px 30px rgba(7, 27, 35, 0.18);
+}
+.eb-site .eb-theme-panel[hidden] {
+  display: none;
+}
+.eb-site .eb-theme-panel .menuitem,
+.eb-site .eb-search-list .menuitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  text-align: start;
+}
+.eb-site .eb-search-dialog {
+  border: 0;
+  padding: 0;
+  width: min(560px, 94vw);
+  max-height: 90dvh;
+  border-radius: 18px;
+  color: var(--foreground);
+  background: var(--card);
+}
+.eb-site .eb-search-dialog::backdrop {
+  background: rgba(7, 27, 35, 0.667);
+}
+.eb-site .eb-search-dialog > .stack {
+  padding: 18px;
+}
+.eb-site .eb-search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.eb-site .eb-search-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.eb-site .eb-search-kinds legend {
+  padding: 0;
+  margin-block-end: 6px;
+  font-size: 14px;
+  color: var(--muted-foreground);
+}
+.eb-site .eb-search-kinds label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 40px;
+  cursor: pointer;
+}
+.eb-site .eb-search-kinds label:has(input:focus-visible) {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
+}
+.eb-site .eb-search-kinds input {
+  margin: 0;
+}
+.eb-site .eb-header-alert {
+  margin: 0 0 8px;
+}
+
+/* Password reveal (account/field.tsx) */
+.eb-site .eb-reveal {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.eb-site .eb-reveal input {
+  flex: 1;
+  min-inline-size: 0;
+}
+.eb-site .eb-reveal button {
+  flex-shrink: 0;
+  min-inline-size: 64px;
+  justify-content: center;
+}
+
+/* Profile photos, stats and skills (profiles/) */
+.eb-site .avatar[data-photo] {
+  overflow: hidden;
+  padding: 0;
+}
+.eb-site .avatar .eb-avatar-photo {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.eb-site .eb-stats.eb-stats-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@container eb-site (max-width: 740px) {
+  .eb-site .eb-stats.eb-stats-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.eb-site .eb-skill-editor {
+  display: grid;
+  gap: 8px;
+}
+.eb-site .eb-skill-editor .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.eb-site .eb-skill-editor .chip button {
+  min-block-size: 32px;
+  min-inline-size: 32px;
+}
+.eb-site .eb-skill-add {
+  display: flex;
+  gap: 8px;
+}
+.eb-site .eb-skill-add input {
+  flex: 1;
+  min-inline-size: 0;
+}

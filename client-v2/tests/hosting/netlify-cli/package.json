@@ -1,0 +1,8 @@
+{
+  "name": "eb-netlify-rehearsal-cli",
+  "private": true,
+  "description": "netlify-cli for tests/hosting/netlify-rehearse.mjs, installed from this lockfile with npm ci (#413 L6).",
+  "dependencies": {
+    "netlify-cli": "27.31.0"
+  }
+}

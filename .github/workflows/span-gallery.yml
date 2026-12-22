@@ -1,0 +1,130 @@
+name: Span design system
+on:
+  pull_request:
+    branches: [main, testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gallery:
+    name: Client v2 / Span gallery
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run gallery:build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: span-chromium
+          path: client-v2/test-results/
+          retention-days: 7
+  hosting:
+    name: Client v2 / Offline TLS restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - run: npm ci --engine-strict
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: bash tests/hosting/clean-proof.sh
+  netlify:
+    name: Client v2 / Netlify artifact (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            client-v2/package-lock.json
+            client-v2/tests/hosting/netlify-cli/package-lock.json
+      - run: npm ci --engine-strict
+      # netlify-cli and its whole dependency tree come from a lockfile (#413 L6): a floating
+      # global install resolved a dependency published seconds earlier and failed with E404.
+      # Installed outside client-v2 so its node_modules never joins the app's typecheck.
+      - name: Install netlify-cli from tests/hosting/netlify-cli/package-lock.json
+        run: |
+          cli="$RUNNER_TEMP/netlify-cli"
+          mkdir -p "$cli"
+          cp tests/hosting/netlify-cli/package.json tests/hosting/netlify-cli/package-lock.json "$cli/"
+          npm ci --prefix "$cli" --no-audit --no-fund
+          echo "NETLIFY_CLI=$cli/node_modules/.bin/netlify" >> "$GITHUB_ENV"
+      # Edge functions (the proxy) run on a global Deno in ^2.4.2; --offline does not download one.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.9
+      # Builds client-v2/netlify.toml with the pinned adapter and serves it offline: no site,
+      # login or deploy. Checks runtime settings, statuses, robots, the proxy and asset caching.
+      - run: node tests/hosting/netlify-rehearse.mjs
+  architecture:
+    name: Client v2 / Next routes and SignalR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      W1_SCREENSHOTS: test-results/w1
+    defaults:
+      run:
+        working-directory: client-v2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: client-v2/.nvmrc
+          cache: npm
+          cache-dependency-path: client-v2/package-lock.json
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: npm ci --engine-strict
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm run test:boundaries
+      - run: npm run test:e2e
+      - run: npm run test:loopback
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: client-v2-w1
+          path: client-v2/test-results/w1/
+          retention-days: 7

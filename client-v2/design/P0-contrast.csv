@@ -1,0 +1,13 @@
+mode,selector,text_ratio,ring_ratio,ring_width,height,width,field_boundary_ratio
+light,.bar select,14.096,7.633,3px,44,87,
+light,.sandbox input,14.096,5.952,3px,44,371,4.322
+light,.sandbox button[type=submit],6.941,5.952,3px,48,124,
+light,.sandbox [role=combobox],14.096,5.952,3px,88,387,
+light,.sandbox [role=tab]:first-child,6.941,5.952,3px,56,96,
+light,.sandbox [data-variant=destructive],6.166,5.952,3px,48,110,
+dark,.bar select,14.096,7.633,3px,44,87,
+dark,.sandbox input,14.093,8.105,3px,44,371,5.748
+dark,.sandbox button[type=submit],9.626,8.105,3px,48,124,
+dark,.sandbox [role=combobox],14.093,8.105,3px,88,387,
+dark,.sandbox [role=tab]:first-child,9.588,8.105,3px,56,96,
+dark,.sandbox [data-variant=destructive],6.335,8.105,3px,48,110,

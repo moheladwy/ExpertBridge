@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <Hubs>../../../server/ExpertBridge.Notifications</Hubs>
+    <Server>../../../server</Server>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Hubs)/NotificationsHub.cs;$(Hubs)/Messaging/MessagingHub.cs;$(Hubs)/INotificationProfileGroupResolver.cs;$(Hubs)/Models/Message.cs;$(Hubs)/Models/NotificationResponse.cs" />
+    <!-- The API's own presigner: signed header names and values come from the deployed code. -->
+    <Compile Include="$(Server)/ExpertBridge.Application/Services/S3Service.cs;$(Server)/ExpertBridge.Extensions/AWS/AwsSettings.cs;$(Server)/ExpertBridge.Core/Entities/FileMetadata.cs;$(Server)/ExpertBridge.Contract/Responses/PresignedUrlResponse.cs;$(Server)/ExpertBridge.Contract/Responses/UploadFileResponse.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Same version as server/Directory.Packages.props. -->
+    <PackageReference Include="AWSSDK.S3" Version="4.0.24.1" />
+  </ItemGroup>
+</Project>

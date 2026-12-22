@@ -1,0 +1,133 @@
+.reading,
+.notice {
+  max-inline-size: 800px;
+  margin-inline: auto;
+  display: grid;
+  gap: var(--space-24);
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.notice,
+.paper {
+  padding: clamp(16px, 3vw, 36px);
+  background: var(--card);
+  border-radius: var(--radius-16);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.notice {
+  max-inline-size: 34rem;
+  margin: 10vh auto;
+  justify-items: start;
+  gap: 16px;
+}
+.kicker {
+  font: 500 0.8125rem/1.5 var(--font-data);
+  text-transform: uppercase;
+  letter-spacing: 0.065em;
+  color: var(--primary);
+  margin-bottom: 20px;
+}
+.paper h1 {
+  margin-block: 20px 12px;
+  text-wrap: balance;
+}
+.prose {
+  white-space: pre-wrap;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+.by,
+.engagement,
+.share,
+.engagement > span,
+.engagement a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 600;
+  min-width: 0;
+}
+.by span {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  background: var(--secondary);
+  color: var(--primary);
+}
+.engagement {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  gap: 8px 20px;
+}
+.engagement a,
+.notice a,
+.paper a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  min-height: 44px;
+}
+.share input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--input);
+}
+.reply {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.reply .prose {
+  margin-top: 8px;
+}
+.nested {
+  margin: 18px 0 0 16px;
+  padding-inline-start: 16px;
+  border-inline-start: 3px solid var(--secondary);
+}
+.sign-in,
+.conversation,
+.conversation form,
+.conversation ol {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.sign-in {
+  max-inline-size: 30rem;
+  width: 100%;
+  margin-inline: auto;
+}
+.conversation .eb-chat-log {
+  max-block-size: min(60vh, 36rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.conversation li {
+  justify-self: start;
+  max-inline-size: 85%;
+  border-radius: 16px 16px 16px 4px;
+  padding: 12px 16px;
+  background: var(--background);
+}
+.conversation li[data-own="true"] {
+  justify-self: end;
+  background: var(--secondary);
+  border-radius: 16px 16px 4px 16px;
+}
+.conversation li p {
+  white-space: pre-wrap;
+}
+.conversation li strong {
+  font-size: 0.875rem;
+  color: var(--primary);
+}
+.conversation button {
+  justify-self: end;
+}
