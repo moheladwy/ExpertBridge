@@ -93,6 +93,51 @@ const job = {
 };
 // A browser flow may answer the Next server's reads itself (tests/visibility-browser.mjs).
 let serverHook = null;
+// Local iteration switches; CI sets neither and runs every section unthrottled.
+//   W1_ONLY=project,revocation   run only the named sections (names: widths, project, account,
+//                                posts, jobs, profiles, notifications, parity, continuity,
+//                                return-here, media, feed, fragments, revocation, visibility);
+//                                the server checks, guest HTML and documents always run.
+//   W1_CPU_THROTTLE=6            slow every page's main thread by that factor (CDP), which
+//                                reproduces the timing of a busy 2-vCPU CI runner.
+//   W1_REPEAT=20                 repeat the project flow and the revocation soft-Back checks
+//                                that many times in one server, to measure a flake's rate.
+const repeat = Number(process.env.W1_REPEAT ?? 1);
+const only = process.env.W1_ONLY
+  ? new Set(process.env.W1_ONLY.split(","))
+  : null;
+const wants = (name) => !only || only.has(name);
+const fixture = (name) => process.env.W1_FIXTURES === "1" && wants(name);
+/** Applies W1_CPU_THROTTLE to every page the flows open, before their first navigation. */
+function throttled(browser) {
+  const rate = Number(process.env.W1_CPU_THROTTLE ?? 1);
+  if (!(rate > 1)) return browser;
+  const slow = async (page) =>
+    (await page.context().newCDPSession(page)).send(
+      "Emulation.setCPUThrottlingRate",
+      { rate },
+    );
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const ctx = await newContext(...args);
+    const newPage = ctx.newPage.bind(ctx);
+    ctx.newPage = async () => {
+      const page = await newPage();
+      await slow(page);
+      return page;
+    };
+    // Pages the site opens itself (popups) are slowed as they appear.
+    ctx.on("page", (page) => void slow(page).catch(() => {}));
+    return ctx;
+  };
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (...args) => {
+    const page = await newPage(...args);
+    await slow(page);
+    return page;
+  };
+  return browser;
+}
 const api = createServer((req, res) => {
   requests.push({ url: req.url, headers: req.headers });
   if (serverHook?.(req, res)) return;
@@ -214,7 +259,7 @@ try {
       await delay(200);
     }
   }
-  browser = await chromium.launch();
+  browser = throttled(await chromium.launch());
   // J23: built without SERVER_API_URL, configured at start. Repeated requests render the
   // showcase from the runtime API every time and never log a static-to-dynamic failure.
   for (let i = 0; i < 3; i++)
@@ -388,6 +433,7 @@ try {
     [path, post.title],
     [projectPath, "Project chat"],
   ]) {
+    if (!wants("widths")) break;
     await ui.goto(site + route, { waitUntil: "load" });
     // Prefetches of routes delivered in W3–W5 return a streamed 404 that never idles; wait for load instead.
     assert.equal(await ui.locator("h1").innerText(), title);
@@ -418,53 +464,54 @@ try {
   console.log(
     "PASS C01, C02, C04, C07, C15, C21–C25 at seven widths in two themes",
   );
-  if (process.env.W1_FIXTURES === "1")
-    await (
-      await import("./project-browser.mjs")
-    ).projectFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("project"))
+    for (let i = 0; i < repeat; i++)
+      await (
+        await import("./project-browser.mjs")
+      ).projectFlow(browser, site, origin, id);
+  if (fixture("account"))
     await (
       await import("./account-browser.mjs")
     ).accountFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("posts"))
     await (
       await import("./posts-browser.mjs")
     ).postsFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("jobs"))
     await (
       await import("./jobs-browser.mjs")
     ).jobsFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("profiles"))
     await (
       await import("./profiles-browser.mjs")
     ).profilesFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("notifications"))
     await (
       await import("./notifications-browser.mjs")
     ).notificationsFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("parity"))
     await (
       await import("./parity-browser.mjs")
     ).parityFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("continuity"))
     await (
       await import("./continuity-browser.mjs")
     ).continuityFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("return-here"))
     await (
       await import("./return-here-browser.mjs")
     ).returnHereFlow(browser, site, origin, id);
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("media"))
     await (
       await import("./media-browser.mjs")
     ).mediaFlow(browser, site, origin, overrides);
-  if (process.env.W1_FIXTURES === "1") {
+  if (fixture("feed")) {
     const flows = await import("./feed-continuity-browser.mjs");
     await flows.continuityFlow(browser, site, origin, id);
     await flows.discussionFlow(browser, site, origin, id);
     await flows.searchFlow(browser, site, origin, id);
   }
-  if (process.env.W1_FIXTURES === "1")
+  if (fixture("fragments"))
     await (
       await import("./fragments-browser.mjs")
     ).fragmentsFlow(browser, site, origin, id);
@@ -589,16 +636,19 @@ try {
   console.log(
     "PASS job visibility: denied, throttled, malformed, offline and missing checks withhold HTML, Flight, metadata and Back",
   );
-  await revocationFlow();
-  console.log(
-    "PASS K5 revocation: soft Back (both job and post aliases), cold HTML/Flight, jobs feed, post feed Back, job search, discovery and showcase",
-  );
-  await visibilityFlow({
-    browser,
-    site,
-    origin,
-    setServer: (hook) => (serverHook = hook),
-  });
+  if (wants("revocation")) {
+    await revocationFlow();
+    console.log(
+      "PASS K5 revocation: soft Back (both job and post aliases), cold HTML/Flight, jobs feed, post feed Back, job search, discovery and showcase",
+    );
+  }
+  if (wants("visibility"))
+    await visibilityFlow({
+      browser,
+      site,
+      origin,
+      setServer: (hook) => (serverHook = hook),
+    });
 } finally {
   next.kill();
   api.close();
@@ -612,6 +662,45 @@ async function rendered(page) {
     const copy = document.documentElement.cloneNode(true);
     for (const script of copy.querySelectorAll("script")) script.remove();
     return copy.outerHTML;
+  });
+}
+
+/**
+ * In the page: records every DOM commit (a mutation batch) in which `text` is in the rendered
+ * body, the document title or a meta tag, so a flash that a later snapshot misses still fails.
+ * Inline Flight scripts of the original document are not rendered content and are skipped.
+ */
+function watchFor(text) {
+  window.leaks = [];
+  const shown = () => {
+    const where = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode())
+      if (
+        !node.parentElement?.closest("script,style,template") &&
+        node.data.includes(text)
+      ) {
+        where.push("body");
+        break;
+      }
+    if (document.title.includes(text)) where.push("title");
+    for (const meta of document.querySelectorAll("meta"))
+      if (meta.content?.includes(text)) where.push("meta");
+    return where;
+  };
+  new MutationObserver(() => {
+    const where = shown();
+    if (where.length)
+      window.leaks.push(
+        `${where.join("+")} at ${location.pathname}` +
+          (document.getElementById("gone-title") ? " (thread denial)" : "") +
+          (document.getElementById("proof-title") ? " (proof gate)" : ""),
+      );
+  }).observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
   });
 }
 
@@ -665,12 +754,13 @@ async function revocationFlow() {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     // Soft Back to a detail document restored from the router cache, on every alias.
-    for (const [doc, title] of [
+    const aliases = [
       ["/job/" + k5Job.id, k5Job.title],
       ["/jobs/" + k5Job.id, k5Job.title],
       ["/posts/" + k5Post.id, k5Post.title],
       ["/feed/" + k5Post.id, k5Post.title],
-    ]) {
+    ];
+    for (const [doc, title] of Array(repeat).fill(aliases).flat()) {
       k5Public = true;
       await page.goto(site + doc + "?ref=mail#questions", {
         waitUntil: "load",
@@ -681,12 +771,23 @@ async function revocationFlow() {
       await page.locator('header a[href="/AboutUs"]:visible').first().click();
       await page.waitForURL("**/AboutUs");
       k5Public = false;
+      // Every committed DOM state from here on, not only the last one, is checked.
+      await page.evaluate(watchFor, title);
       await page.goBack();
-      await page.getByText(/is restricted\./).waitFor();
+      // The denial is the gate's, replacing the whole document (never one inside it).
+      await page
+        .locator('section[aria-labelledby="proof-title"]')
+        .getByText(/is restricted\./)
+        .waitFor();
       assert.equal(
         await page.evaluate(() => window.sameDocument),
         1,
         doc + " soft",
+      );
+      assert.deepEqual(
+        await page.evaluate(() => window.leaks),
+        [],
+        doc + " showed restored content before a fresh proof",
       );
       const html = await rendered(page);
       assert.ok(!html.includes(title), doc + " restored body or metadata");
@@ -701,6 +802,7 @@ async function revocationFlow() {
       assert.ok(!(await cold.text()).includes(title), doc + " cold HTML");
       const flight = await fetch(site + doc, { headers: { RSC: "1" } });
       assert.ok(!(await flight.text()).includes(title), doc + " Flight");
+      if (repeat > 1) console.log("ok K5 soft Back " + doc);
     }
     // Lists: a positive control first, then the same rows after revocation.
     const list = async (route, title, visible) => {
