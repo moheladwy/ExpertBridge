@@ -248,6 +248,19 @@ export async function headerFlow(browser, site, origin) {
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto(site + "/home?ref=mail");
     const menuButton = page.getByRole("button", { name: "Menu", exact: true });
+    // The server-rendered button opens the menu once React has attached its handler (like
+    // every client control; the legacy client rendered nothing before its JavaScript ran).
+    // On a slow main thread, wait for that instead of tapping an inert button.
+    await menuButton.evaluate(
+      (button) =>
+        new Promise((resolve) => {
+          const ready = () =>
+            Object.keys(button).some((k) => k.startsWith("__reactProps$"))
+              ? resolve(undefined)
+              : requestAnimationFrame(ready);
+          ready();
+        }),
+    );
     for (const name of ["Community", "Community"]) {
       await menuButton.click();
       await until(() => dialogOpen(page, "dialog.eb-menu"), "menu opens");
