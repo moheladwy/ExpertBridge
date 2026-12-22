@@ -296,11 +296,51 @@ export async function visibilityFlow({ browser, site, origin, setServer }) {
 
     // L2: a guest thread denial on the hydrated document (judge surfaces.log:15) on both job
     // aliases; a transient failure is not a denial; checking again recovers.
+    // #413 (CI run 50904085006): the denial must replace the whole document in one commit. It
+    // once rendered inside it first, beside the still-present heading, title and metadata.
+    // Every DOM state from the first byte on is checked, not only the settled one.
+    await page.addInitScript((title) => {
+      window.denialInside = [];
+      new MutationObserver(() => {
+        if (!document.body) return;
+        // Rendered text only: the document's inline Flight scripts are not on screen.
+        let text = "";
+        const walk = document.createTreeWalker(
+          document.body,
+          NodeFilter.SHOW_TEXT,
+        );
+        for (let node = walk.nextNode(); node; node = walk.nextNode())
+          if (!node.parentElement?.closest("script,style,template"))
+            text += node.data + "\n";
+        if (!text.includes("is restricted.")) return;
+        const where = [
+          text.includes(title) && "body",
+          document.title.includes(title) && "title",
+          [...document.querySelectorAll("meta")].some((m) =>
+            m.content?.includes(title),
+          ) && "meta",
+        ].filter(Boolean);
+        if (where.length) window.denialInside.push(where.join("+"));
+      }).observe(document, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+    }, jobA.title);
     for (const doc of ["/job/" + jobA.id, "/jobs/" + jobA.id]) {
       server.public = true;
       proof = () => ({ status: 403 });
       await page.goto(site + doc, { waitUntil: "load" });
-      await page.getByText("This job is restricted.").waitFor();
+      await page
+        .locator('section[aria-labelledby="proof-title"]')
+        .getByText("This job is restricted.")
+        .waitFor();
+      assert.deepEqual(
+        await page.evaluate(() => window.denialInside),
+        [],
+        doc + " denial rendered inside the document",
+      );
       await page.waitForFunction(
         () => document.title === "Job unavailable · ExpertBridge",
       );

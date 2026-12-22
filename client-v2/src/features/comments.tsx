@@ -31,6 +31,7 @@ import { useEntityStore, useViewer } from "./entities";
 import { countReplies } from "./posts/mutations";
 import { editDraftOf, rebase } from "@/browser/drafts";
 import { isCurrent, owned } from "@/browser/session";
+import { observeVerdict } from "@/browser/visibility";
 import {
   ConfirmDiscard,
   draftNote,
@@ -180,6 +181,12 @@ export function CommentScope({
         const { describeFailure } = await import("@/browser/failures");
         if (!live) return;
         const kind = error instanceof ApiFailure ? error.kind : "unavailable";
+        // The thread read is the API's public-visibility read: its 404 or 403 is newer than the
+        // server's proof (#413 L2). Recorded before this scope's own state, so the document's
+        // gate (features/visibility ProofGate) replaces the whole document, title and metadata
+        // in the first commit that knows of it; the denial never renders inside the document.
+        if (kind === "missing" || kind === "denied")
+          observeVerdict(parentKind, parentId, kind);
         setView((now) => ({
           key,
           status: kind === "missing" || kind === "denied" ? kind : "failed",

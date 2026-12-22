@@ -1,5 +1,7 @@
 "use client";
 import {
+  createContext,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -22,7 +24,7 @@ import {
   type Verdict,
   type Visible,
 } from "@/browser/visibility";
-import { useViewer } from "./entities";
+import { useEntityStore, useStoreState, useViewer } from "./entities";
 
 /** Rows a list shows per step: about one viewport of cards. */
 export const proofPage = 10;
@@ -243,11 +245,18 @@ type Gate = {
   children: ReactNode;
 };
 
+const Gated = createContext(false);
+/** True inside a ProofGate: the gate, not the caller, shows a denial of the document. */
+export function useProofGated() {
+  return useContext(Gated);
+}
+
 /**
  * A server-rendered post or job document. The first mount of its one-time token shows what the
- * server just proved; a newer definitive denial or absence (this viewer's thread read, another
- * surface's check) replaces the body and its title. A restoration of the same payload (soft Back
- * or forward, the router cache) withholds the body and its title until a new anonymous check
+ * server just proved; a newer definitive denial or absence (this viewer's thread read or its read
+ * of the item, another surface's check) replaces the whole document (body, title and metadata)
+ * in the first commit that knows of it, never inside it. A restoration of the same payload (soft
+ * Back or forward, the router cache) withholds the body and its title until a new anonymous check
  * proves the item is still public. `frame` wraps the withheld view (app/_public/proven-document
  * adds the route chrome).
  */
@@ -260,8 +269,16 @@ export function ProofGate({
   frame = (c) => c,
 }: Gate & { frame?: (children: ReactNode) => ReactNode }) {
   const gate = useServerProven(kind, [id], token);
-  const verdict = gate.verdict(id);
-  if (verdict === "visible") return <>{children}</>;
+  // This viewer's own read of the item (features/entities) answering 404 or 403 is newer than the
+  // server's proof and as definitive as a thread denial: read here, in the same render, so the
+  // document is replaced whole instead of a child printing the denial inside it.
+  const store = useEntityStore();
+  useStoreState(store);
+  const read = store?.snapshot(kind, id)?.status;
+  const viewer = read === "missing" || read === "denied" ? read : null;
+  const verdict = viewer ?? gate.verdict(id);
+  if (verdict === "visible")
+    return <Gated.Provider value>{children}</Gated.Provider>;
   const noun = kind === "post" ? "Post" : "Job";
   return frame(
     <>
@@ -289,16 +306,19 @@ export function ProofGate({
         </p>
         {verdict !== "pending" && (
           <div className="actions">
-            <button
-              type="button"
-              className={verdict === "unknown" ? "btn" : "btn outline"}
-              aria-busy={gate.waiting > 0 || undefined}
-              onClick={() => {
-                gate.check(id);
-              }}
-            >
-              {verdict === "unknown" ? "Try again" : "Check again"}
-            </button>
+            {/* A public check cannot lift this viewer's own 404 or 403 for the item. */}
+            {!viewer && (
+              <button
+                type="button"
+                className={verdict === "unknown" ? "btn" : "btn outline"}
+                aria-busy={gate.waiting > 0 || undefined}
+                onClick={() => {
+                  gate.check(id);
+                }}
+              >
+                {verdict === "unknown" ? "Try again" : "Check again"}
+              </button>
+            )}
             <a className="action" href={kind === "post" ? "/home" : "/jobs"}>
               {kind === "post" ? "Back to the community" : "Browse jobs"}
             </a>

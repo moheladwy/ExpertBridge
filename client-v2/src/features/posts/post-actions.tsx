@@ -1,9 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import { observeVerdict } from "@/browser/visibility";
+import { useState, type ReactNode } from "react";
 import { Icon } from "@/design-system/identity";
+import { useProofGated } from "../visibility";
 import { SignInHere } from "../return-here";
 import { threadSize } from "@/contracts/discussion";
 import { useAccess } from "../access";
@@ -15,8 +15,10 @@ import { OwnerTools } from "./owner-tools";
 import { removePost, votePost } from "./mutations";
 
 /**
- * Replaces stale server-rendered content when this viewer's read proves the post or job is
- * gone or no longer visible: a 404/403 for the resource overrides the server snapshot.
+ * Replaces stale content when this viewer's read proves the post or job is gone or no longer
+ * visible: a 404/403 for the resource or its thread overrides the server snapshot. Inside a
+ * server-proven document (features/visibility ProofGate) the gate itself replaces the whole
+ * document, title and metadata in the same commit, so this renders no second, nested denial.
  */
 export function Unavailable({
   kind,
@@ -30,9 +32,11 @@ export function Unavailable({
   children: ReactNode;
 }) {
   const { snapshot } = useEntity(kind, id);
+  const gated = useProofGated();
   // The thread read is the API's public-visibility read: its 403 or 404 is newer than the
   // server's proof and withholds the item on every surface (document body and title through
-  // features/visibility ProofGate, cards and panels). A transient failure hides just the thread.
+  // ProofGate, cards and panels); CommentScope records it before its own state changes. A
+  // transient failure hides just the thread.
   const scope = useThreadScope();
   const thread =
     scope?.parent.kind === kind &&
@@ -40,14 +44,11 @@ export function Unavailable({
     (scope.status === "missing" || scope.status === "denied")
       ? scope.status
       : null;
-  useEffect(() => {
-    if (thread) observeVerdict(kind, id, thread);
-  }, [thread, kind, id]);
   const gone =
     snapshot.status === "missing" || snapshot.status === "denied"
       ? snapshot.status
       : thread;
-  if (!gone) return <>{children}</>;
+  if (!gone || gated) return <>{children}</>;
   return (
     <section className="stack card" aria-labelledby="gone-title">
       <Icon name="circle-alert" />

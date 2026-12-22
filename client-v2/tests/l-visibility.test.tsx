@@ -303,6 +303,137 @@ for (const kind of ["job", "post"] as const) {
   });
 }
 
+/**
+ * Records every DOM state in which `text` is still on the page, by where it is: body text, the
+ * document title or a meta tag. States are sampled after every React commit (`commit`, for a
+ * Profiler's onRender, which runs once the commit's DOM changes are applied) and after every
+ * mutation batch, so a state that lasts a single commit is seen even when the next commit
+ * follows within the same task.
+ */
+function watchFor(text: string) {
+  const states: string[] = [];
+  const check = () => {
+    const where: string[] = [];
+    if (document.body.textContent?.includes(text)) where.push("body");
+    if (document.title.includes(text)) where.push("title");
+    for (const meta of document.querySelectorAll("meta"))
+      if (meta.getAttribute("content")?.includes(text)) where.push("meta");
+    if (where.length)
+      states.push(
+        where.join("+") +
+          (/is restricted\.|no longer exists\./.test(
+            document.body.textContent ?? "",
+          )
+            ? " beside the denial"
+            : ""),
+      );
+  };
+  const observer = new window.MutationObserver(check);
+  observer.observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  });
+  return {
+    states,
+    commit: check,
+    stop: () => {
+      check();
+      observer.disconnect();
+    },
+  };
+}
+
+// #413 (CI run 50904085006, attempt 2): a definitive answer newer than the server's proof
+// replaced only the thread section first (post-actions Unavailable), so for at least one
+// committed frame "This job is restricted." stood inside the document while its heading,
+// title and description were still on the page (for this viewer's own 404/403 of the item, for
+// good). The gate must replace the whole document in the first commit that shows the denial.
+for (const kind of ["job", "post"] as const) {
+  for (const [source, status] of [
+    ["thread", 403],
+    ["thread", 404],
+    ["item", 403],
+    ["item", 404],
+  ] as const) {
+    test(`L2: a ${status} ${source} read replaces the whole hydrated ${kind} document at once, never inside it`, async () => {
+      const { render, screen, waitFor } =
+        await import("@testing-library/react");
+      const Tree = await guestTree();
+      const { ProofGate } = await import("../src/features/visibility");
+      const { CommentScope } = await import("../src/features/comments");
+      const { Unavailable } =
+        await import("../src/features/posts/post-actions");
+      const id = kind === "job" ? job : post;
+      const title = `Secret ${kind} title`;
+      // Either the thread (the public-visibility read) or this viewer's read of the item itself
+      // answers 403 or 404; the other read succeeds.
+      const item = {
+        id,
+        title,
+        content: "x",
+        upvotes: 0,
+        downvotes: 0,
+        comments: 0,
+        budget: 1,
+        area: "Maadi",
+      };
+      route = (call) => {
+        if (call.path === proofPath(kind, id))
+          return source === "thread" ? json({}, status) : json([]);
+        if (
+          call.path === `/api/${kind === "job" ? "jobpostings" : "posts"}/${id}`
+        )
+          return source === "item" ? json({}, status) : json(item);
+        return json([], 404);
+      };
+      const watch = watchFor("Secret");
+      render(
+        <React.Profiler id="document" onRender={watch.commit}>
+          <Tree>
+            <ProofGate
+              kind={kind}
+              id={id}
+              token={`whole-${kind}-${source}-${status}`}
+              self={`/${kind}/${id}`}
+            >
+              <title>{`${title} · ExpertBridge`}</title>
+              <meta name="description" content={`Secret ${kind} description`} />
+              <CommentScope
+                parent={{ kind, id }}
+                self={`/${kind}/${id}`}
+                served={[]}
+              >
+                <Unavailable kind={kind} id={id} noun={kind}>
+                  <h1>{title}</h1>
+                </Unavailable>
+              </CommentScope>
+            </ProofGate>
+          </Tree>
+        </React.Profiler>,
+      );
+      await screen.findByText(
+        status === 403
+          ? `This ${kind} is restricted.`
+          : `This ${kind} no longer exists.`,
+      );
+      await waitFor(() =>
+        assert.ok(!document.documentElement.outerHTML.includes("Secret")),
+      );
+      watch.stop();
+      assert.deepEqual(
+        watch.states.filter((s) => s.endsWith("beside the denial")),
+        [],
+        "the denial rendered inside the still-visible document",
+      );
+      // Exactly one denial view: the gate's, never a nested one.
+      assert.equal(document.querySelectorAll("#gone-title").length, 0);
+      assert.equal(document.querySelectorAll("#proof-title").length, 1);
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // L1: every result attempt and every restoration needs a fresh proof; no stale flash.
 
