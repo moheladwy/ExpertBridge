@@ -268,11 +268,27 @@ export async function projectFlow(browser, site, origin, id) {
       "legacy-unowned-sentinel",
     );
     await page.getByRole("button", { name: "Sign out" }).click();
-    await page.getByLabel("Email address").waitFor();
+    // J20: signing out replaces the private page with sign-in, keeping the project as returnTo.
+    // The project's own guest form renders first, until that replacement commits (a few
+    // milliseconds, or hundreds on a slow CPU); typing into it races the swap and can leave
+    // the login form empty. Act only once the login page has replaced the project.
+    await page.waitForURL(
+      site + "/login?returnTo=" + encodeURIComponent("/my-jobs/" + id),
+    );
+    await page
+      .getByRole("heading", { level: 1, name: "Welcome back" })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Sign in to your project" })
+        .count(),
+      0,
+    );
     assert.ok(!(await page.content()).includes(message.content));
     outsider = true;
     calls.length = 0;
     await login();
+    await page.waitForURL(site + "/my-jobs/" + id);
     await page.getByText("Project not found or no longer available.").waitFor();
     // Only the shell's session-owned inbox reads accompany the denied project read.
     assert.deepEqual(
