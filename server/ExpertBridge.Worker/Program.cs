@@ -57,6 +57,10 @@ builder.Services.AddBackgroundServices(builder.Configuration);
 builder.Services.AddModerationNotificationDispatch(builder.Configuration);
 builder.Services.AddAuditedPostEnrichment(builder.Configuration);
 
+// Google profile photos are fetched without following redirects (the URL's host is checked first).
+builder.Services.AddHttpClient(ExpertBridge.Contract.Messages.GooglePhotoUrl.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+
 var host = builder.Build();
 
 await host.VerifyContentSchemaAtStartupAsync();
