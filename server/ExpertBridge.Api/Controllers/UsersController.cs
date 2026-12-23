@@ -90,7 +90,16 @@ public sealed class UsersController : ControllerBase
     /// <remarks>Exempt from the email-verified gate, like the <c>PUT</c>.</remarks>
     [HttpGet("binding")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<UserBindingResponse> GetBinding() => await _userService.GetBindingAsync();
+    public async Task<ActionResult<UserBindingResponse>> GetBinding()
+    {
+        var identity = VerifiedFirebaseIdentity.FromPrincipal(User);
+        if (identity is null)
+        {
+            return Unauthorized();
+        }
+
+        return await _userService.GetBindingAsync(identity);
+    }
 
     private static string RefusalDetail(string code) => code switch
     {
