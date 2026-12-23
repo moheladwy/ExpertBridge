@@ -4,6 +4,7 @@
 using System.Text.RegularExpressions;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.Comments;
+using ExpertBridge.Contract.Requests.MediaObject;
 using FluentValidation;
 
 namespace ExpertBridge.Contract.Requests.CreateComment;
@@ -61,6 +62,11 @@ public partial class CreateCommentRequestValidator : AbstractValidator<CreateCom
                 .WithMessage(
                     $"ParentCommentId cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters");
         });
+
+        // Attachments follow the shared upload policy, as for posts (#477).
+        RuleForEach(x => x.Media)
+            .SetValidator(new MediaObjectRequestValidator())
+            .When(x => x.Media != null && x.Media.Count > 0);
     }
 
     /// <summary>

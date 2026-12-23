@@ -4,6 +4,7 @@
 using System.Text.RegularExpressions;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.JobPostings;
+using ExpertBridge.Contract.Requests.MediaObject;
 using FluentValidation;
 
 namespace ExpertBridge.Contract.Requests.CreateJobPosting;
@@ -54,6 +55,11 @@ public partial class CreateJobPostingRequestValidator : AbstractValidator<Create
             .WithMessage($"Budget must be greater than or equal to {JobPostingEntityConstraints.MinBudget}")
             .LessThanOrEqualTo(1000000m)
             .WithMessage("Budget must be less than or equal to 1,000,000");
+
+        // Attachments follow the shared upload policy, as for posts (#477).
+        RuleForEach(x => x.Media)
+            .SetValidator(new MediaObjectRequestValidator())
+            .When(x => x.Media != null && x.Media.Count > 0);
     }
 
     /// <summary>

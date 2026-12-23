@@ -22,6 +22,7 @@ public static class ProfileHistoryQueries
             Language = p.Language,
             CreatedAt = p.CreatedAt,
             LastModified = p.UpdatedAt,
+            EditedAt = p.UpdatedAt,
             Author = new AuthorResponse
             {
                 Id = p.Author.Id,

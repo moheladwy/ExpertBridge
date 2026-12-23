@@ -34,6 +34,13 @@ public static class MediaUploadPolicy
         return type == "image/jpg" ? "image/jpeg" : type;
     }
 
-    /// <summary>Whether a content type (in any accepted spelling) can be uploaded and attached.</summary>
+    /// <summary>Whether a content type (in any accepted spelling, including <c>image/jpg</c>) can be uploaded.</summary>
     public static bool IsAttachable(string? contentType) => Attachable.Contains(Normalize(contentType));
+
+    /// <summary>
+    ///     Whether a stored attachment type is canonical. Attach requests store the type as sent, so they must use the
+    ///     canonical spelling (case-insensitive, as before): no alias and no surrounding whitespace.
+    /// </summary>
+    public static bool IsCanonicalAttachable(string? contentType) =>
+        contentType != null && Attachable.Contains(contentType.ToLowerInvariant());
 }

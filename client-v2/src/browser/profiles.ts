@@ -52,13 +52,14 @@ export async function updateProfile(
   api: string,
   form: ProfileForm,
   send?: Send,
+  base?: ProfileForm,
 ) {
   if (Object.keys(validateProfile(form)).length)
     throw new ApiFailure("invalid");
   return projectOwnProfile(
     await json(
       await apiRequest(session, api, "PUT", "/api/profiles", {
-        body: profileBody(form),
+        body: profileBody(form, base),
         send,
       }),
     ),

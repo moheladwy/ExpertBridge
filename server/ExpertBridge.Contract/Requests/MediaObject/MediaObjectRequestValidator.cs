@@ -14,7 +14,7 @@ public class MediaObjectRequestValidator : AbstractValidator<MediaObjectRequest>
     {
         RuleFor(x => x.Type)
             .NotEmpty().WithMessage("Media type is required")
-            .Must(MediaUploadPolicy.IsAttachable).WithMessage(MediaUploadPolicy.UnsupportedTypeMessage);
+            .Must(MediaUploadPolicy.IsCanonicalAttachable).WithMessage(MediaUploadPolicy.UnsupportedTypeMessage);
 
         RuleFor(x => x.Key)
             .NotEmpty().WithMessage("Media key is required")
