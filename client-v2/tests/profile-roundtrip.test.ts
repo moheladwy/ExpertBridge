@@ -139,17 +139,43 @@ test("J14: history pages append once, in order, and page 1 replaces", () => {
   );
 });
 
-test("J32: clearing a field the API cannot clear is stopped and explained", () => {
+test("J32: only the username can't be cleared; clearing job title or bio sends an empty string (#472)", () => {
   const own = contract.projectOwnProfile(stored);
   const base = contract.toProfileForm(own);
-  for (const k of ["username", "jobTitle", "bio"] as const) {
-    const errors = contract.validateProfile({ ...base, [k]: "  " }, own);
-    assert.match(errors[k] ?? "", /can’t be removed/, k);
+  const errors = contract.validateProfile({ ...base, username: "  " }, own);
+  assert.match(errors.username ?? "", /can’t be removed/);
+  for (const k of ["jobTitle", "bio"] as const) {
+    const cleared = { ...base, [k]: "  " };
+    assert.deepEqual(contract.validateProfile(cleared, own), {}, k);
+    // The API clears a field sent as "" and keeps one that is left out.
+    assert.equal(contract.profileBody(cleared)[k], "", k);
   }
-  // Without a stored value, leaving the field blank is fine and it is omitted.
-  const blank = { ...base, bio: "" };
-  assert.deepEqual(contract.validateProfile(blank, { ...own, bio: "" }), {});
-  assert.equal(Object.hasOwn(contract.profileBody(blank), "bio"), false);
+  const body = contract.profileBody({ ...base, username: "" });
+  assert.equal(Object.hasOwn(body, "username"), false);
+});
+
+test("untouched job title and bio are left out, so a newer value saved elsewhere survives (#472)", () => {
+  const own = contract.projectOwnProfile(stored);
+  const base = contract.toProfileForm({ ...own, bio: "", jobTitle: "" });
+  const untouched = contract.profileBody(
+    { ...base, firstName: "Renamed" },
+    base,
+  );
+  assert.equal(Object.hasOwn(untouched, "bio"), false);
+  assert.equal(Object.hasOwn(untouched, "jobTitle"), false);
+  const edited = contract.profileBody({ ...base, bio: "New bio" }, base);
+  assert.equal(edited.bio, "New bio");
+  const filled = contract.toProfileForm(own);
+  assert.equal(contract.profileBody({ ...filled, bio: " " }, filled).bio, "");
+  // Left-out fields aren't reported as unsaved whatever the readback holds.
+  assert.deepEqual(
+    contract.unsavedFields(
+      { ...base, firstName: "Renamed" },
+      { ...own, firstName: "Renamed" },
+      base,
+    ),
+    [],
+  );
 });
 
 test("J32: a readback that ignored a change is reported, not called saved", () => {

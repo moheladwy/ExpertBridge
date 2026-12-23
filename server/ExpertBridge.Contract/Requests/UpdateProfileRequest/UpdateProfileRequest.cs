@@ -7,8 +7,10 @@ namespace ExpertBridge.Contract.Requests.UpdateProfileRequest;
 ///     Represents a request to update user profile information.
 /// </summary>
 /// <remarks>
-///     All properties are optional. Only provided properties will be updated.
-///     Skills are replaced entirely if provided.
+///     All properties are optional. A property that is omitted or <see langword="null" /> keeps its stored value.
+///     An empty or whitespace string clears <see cref="JobTitle" />, <see cref="Bio" /> and <see cref="PhoneNumber" />;
+///     <see cref="FirstName" />, <see cref="LastName" /> and <see cref="Username" /> can't be cleared (400).
+///     <see cref="Skills" /> is replaced entirely when provided; an empty list removes all skills.
 /// </remarks>
 public sealed class UpdateProfileRequest
 {
@@ -46,10 +48,8 @@ public sealed class UpdateProfileRequest
     public string? PhoneNumber { get; set; }
 
     /// <summary>
-    ///     Gets or sets the collection of skill IDs to associate with the profile.
+    ///     Gets or sets the full list of skill names. Omitted or <see langword="null" /> keeps the stored skills; an empty
+    ///     list removes them all; a list replaces them. Names are stored trimmed and lowercased, at most 256 characters.
     /// </summary>
-    /// <remarks>
-    ///     This replaces all existing skills. Pass an empty list to remove all skills.
-    /// </remarks>
-    public List<string> Skills { get; set; } = [];
+    public List<string>? Skills { get; set; }
 }

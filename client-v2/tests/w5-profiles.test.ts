@@ -91,7 +91,8 @@ test("profile validation mirrors the API", () => {
   };
   assert.deepEqual(validateProfile(ok), {});
   assert.deepEqual(profileBody(ok).skills, ["Oak", "Interiors"]);
-  assert.equal("bio" in profileBody(ok), false);
+  // A blank bio is sent as "" so the API clears it (#472).
+  assert.equal(profileBody(ok).bio, "");
   assert.equal("phoneNumber" in profileBody(ok), false);
   const bad = validateProfile({
     ...ok,

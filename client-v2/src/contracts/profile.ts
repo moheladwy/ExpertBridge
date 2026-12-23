@@ -249,12 +249,9 @@ export function addSkill(
     return { error: "That skill is already listed." };
   return { skills: [...skills, name] };
 }
-// The API ignores blank values for these fields instead of clearing them.
-const keptWhenBlank = {
-  username: "Your username can’t be removed. Enter a new one or keep",
-  jobTitle: "Your job title can’t be removed. Enter a new one or keep",
-  bio: "Your bio can’t be removed. Write new text or keep",
-} as const;
+// The username is the one optional field the API can't clear (#472); job title and bio clear
+// when sent as an empty string.
+const usernameKept = "Your username can’t be removed. Enter a new one or keep";
 const quote = (s: string) => `“${s.length > 40 ? s.slice(0, 40) + "…" : s}”.`;
 export function validateProfile(
   f: ProfileForm,
@@ -293,18 +290,9 @@ export function validateProfile(
       e.username,
       current.username,
       f.username,
-      keptWhenBlank.username,
+      usernameKept,
     );
-    const jobTitle = keep(
-      e.jobTitle,
-      current.jobTitle,
-      f.jobTitle,
-      keptWhenBlank.jobTitle,
-    );
-    const bio = keep(e.bio, current.bio, f.bio, keptWhenBlank.bio);
     if (username) e.username = username;
-    if (jobTitle) e.jobTitle = jobTitle;
-    if (bio) e.bio = bio;
   }
   if (f.skills.some((s) => !s.trim() || s.trim().length > maxSkillLength))
     e.skills = `Keep each skill to ${maxSkillLength} characters.`;
@@ -314,20 +302,26 @@ export type ProfileBody = {
   firstName: string;
   lastName: string;
   username?: string;
+  /** "" clears the stored value; the API keeps a field that is left out. */
   jobTitle?: string;
   bio?: string;
   skills: string[];
 };
-/** PUT /api/profiles body. Blank optional fields are omitted; phoneNumber is never sent. */
-export function profileBody(f: ProfileForm): ProfileBody {
+/**
+ * PUT /api/profiles body. Job title and bio are always sent, "" clearing them; a blank username
+ * is omitted (it can't be cleared); phoneNumber is never sent.
+ */
+export function profileBody(f: ProfileForm, base?: ProfileForm): ProfileBody {
   const body: ProfileBody = {
     firstName: f.firstName.trim(),
     lastName: f.lastName.trim(),
     skills: [],
   };
+  // Send job title and bio only when edited (relative to `base`, the form as opened), so an
+  // untouched field never overwrites a value saved meanwhile elsewhere.
+  for (const k of ["jobTitle", "bio"] as const)
+    if (!base || f[k].trim() !== base[k].trim()) body[k] = f[k].trim();
   if (f.username.trim()) body.username = f.username.trim();
-  if (f.jobTitle.trim()) body.jobTitle = f.jobTitle.trim();
-  if (f.bio.trim()) body.bio = f.bio.trim();
   const seen = new Set<string>();
   for (const s of f.skills) {
     const name = s.trim();
@@ -350,8 +344,12 @@ const fieldLabels = {
  * Fields whose saved value (the PUT readback) differs from what was sent, so success is never
  * reported for a change the API ignored. Skills compare as the API stores them.
  */
-export function unsavedFields(sent: ProfileForm, saved: OwnProfile): string[] {
-  const body = profileBody(sent);
+export function unsavedFields(
+  sent: ProfileForm,
+  saved: OwnProfile,
+  base?: ProfileForm,
+): string[] {
+  const body = profileBody(sent, base);
   const out: string[] = [];
   for (const [label, wanted, actual] of [
     [fieldLabels.firstName, body.firstName, saved.firstName],
@@ -359,8 +357,12 @@ export function unsavedFields(sent: ProfileForm, saved: OwnProfile): string[] {
     [fieldLabels.username, body.username, saved.username],
     [fieldLabels.jobTitle, body.jobTitle, saved.jobTitle],
     [fieldLabels.bio, body.bio, saved.bio],
-  ] as const)
-    if ((wanted ?? "") !== actual) out.push(label);
+  ] as const) {
+    const leftOut =
+      wanted === undefined &&
+      (label === fieldLabels.jobTitle || label === fieldLabels.bio);
+    if (!leftOut && (wanted ?? "") !== actual) out.push(label);
+  }
   const want = body.skills.map(skillKey).sort();
   const got = saved.skills.map(skillKey).sort();
   if (want.length !== got.length || want.some((s, i) => s !== got.at(i)))

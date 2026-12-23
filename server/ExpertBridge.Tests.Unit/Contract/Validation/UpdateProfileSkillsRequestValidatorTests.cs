@@ -84,7 +84,7 @@ public sealed class UpdateProfileSkillsRequestValidatorTests
     public async Task Should_Pass_When_Skill_ID_Has_Max_Length()
     {
         // Arrange
-        var maxLengthSkill = new string('a', GlobalEntitiesConstraints.MaxIdLength);
+        var maxLengthSkill = new string('a', ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength);
         var request = new UpdateProfileSkillsRequest { Skills = [maxLengthSkill] };
 
         // Act
@@ -123,7 +123,7 @@ public sealed class UpdateProfileSkillsRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor("Skills[0]")
-            .WithErrorMessage("Skill ID cannot be null");
+            .WithErrorMessage("Skill name cannot be null");
     }
 
     [Fact]
@@ -137,14 +137,14 @@ public sealed class UpdateProfileSkillsRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor("Skills[0]")
-            .WithErrorMessage("Skill ID cannot be empty");
+            .WithErrorMessage("Skill name cannot be empty");
     }
 
     [Fact]
     public async Task Should_Fail_When_Skill_Exceeds_Max_Length()
     {
         // Arrange
-        var tooLongSkill = new string('a', GlobalEntitiesConstraints.MaxIdLength + 1);
+        var tooLongSkill = new string('a', ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength + 1);
         var request = new UpdateProfileSkillsRequest { Skills = [tooLongSkill] };
 
         // Act
@@ -152,7 +152,7 @@ public sealed class UpdateProfileSkillsRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor("Skills[0]")
-            .WithErrorMessage($"Skill ID cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters");
+            .WithErrorMessage($"Each skill name cannot be longer than {ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength} characters");
     }
 
     [Fact]
@@ -161,7 +161,7 @@ public sealed class UpdateProfileSkillsRequestValidatorTests
         // Arrange
         var request = new UpdateProfileSkillsRequest
         {
-            Skills = ["", null!, new string('a', GlobalEntitiesConstraints.MaxIdLength + 1)]
+            Skills = ["", null!, new string('a', ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength + 1)]
         };
 
         // Act

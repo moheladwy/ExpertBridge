@@ -121,7 +121,7 @@ public sealed class UpdateProfileRequestValidatorTests
             LastName = new string('L', UserEntityConstraints.MaxNameLength),
             Username = new string('u', UserEntityConstraints.MaxUsernameLength),
             PhoneNumber = "+1234567890123456", // 17 chars
-            Skills = [new string('s', GlobalEntitiesConstraints.MaxIdLength)]
+            Skills = [new string('s', ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength)]
         };
 
         // Act
@@ -162,7 +162,7 @@ public sealed class UpdateProfileRequestValidatorTests
     }
 
     [Fact]
-    public async Task Should_Fail_When_JobTitle_Is_Empty()
+    public async Task Should_Pass_When_JobTitle_Is_Empty_To_Clear_It()
     {
         // Arrange
         var request = new UpdateProfileRequest { JobTitle = string.Empty };
@@ -171,8 +171,8 @@ public sealed class UpdateProfileRequestValidatorTests
         var result = await _validator.TestValidateAsync(request);
 
         // Assert
-        result.ShouldHaveValidationErrorFor(x => x.JobTitle)
-            .WithErrorMessage("Job title cannot be empty when provided");
+        // An empty string clears the field (#472).
+        result.ShouldNotHaveValidationErrorFor(x => x.JobTitle);
     }
 
     [Fact]
@@ -267,7 +267,7 @@ public sealed class UpdateProfileRequestValidatorTests
     }
 
     [Fact]
-    public async Task Should_Fail_When_Bio_Is_Empty()
+    public async Task Should_Pass_When_Bio_Is_Empty_To_Clear_It()
     {
         // Arrange
         var request = new UpdateProfileRequest { Bio = string.Empty };
@@ -276,8 +276,8 @@ public sealed class UpdateProfileRequestValidatorTests
         var result = await _validator.TestValidateAsync(request);
 
         // Assert
-        result.ShouldHaveValidationErrorFor(x => x.Bio)
-            .WithErrorMessage("Bio cannot be empty when provided");
+        // An empty string clears the field (#472).
+        result.ShouldNotHaveValidationErrorFor(x => x.Bio);
     }
 
     [Fact]
@@ -524,7 +524,7 @@ public sealed class UpdateProfileRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor(x => x.Username)
-            .WithErrorMessage("Username cannot be empty when provided");
+            .WithErrorMessage("Your username can't be removed. Send a new username or leave the field out.");
     }
 
     [Fact]
@@ -590,7 +590,7 @@ public sealed class UpdateProfileRequestValidatorTests
     }
 
     [Fact]
-    public async Task Should_Fail_When_PhoneNumber_Is_Empty()
+    public async Task Should_Pass_When_PhoneNumber_Is_Empty_To_Clear_It()
     {
         // Arrange
         var request = new UpdateProfileRequest { PhoneNumber = string.Empty };
@@ -599,8 +599,8 @@ public sealed class UpdateProfileRequestValidatorTests
         var result = await _validator.TestValidateAsync(request);
 
         // Assert
-        result.ShouldHaveValidationErrorFor(x => x.PhoneNumber)
-            .WithErrorMessage("Phone number cannot be empty when provided");
+        // An empty string clears the field (#472).
+        result.ShouldNotHaveValidationErrorFor(x => x.PhoneNumber);
     }
 
     [Fact]
@@ -639,6 +639,32 @@ public sealed class UpdateProfileRequestValidatorTests
 
     #region Skills Validation Tests (Optional Collection)
 
+    [Theory]
+    [InlineData(256, true)]
+    [InlineData(257, false)]
+    [InlineData(450, false)]
+    public async Task Skill_Names_Are_Limited_To_The_Stored_Column_Length(int length, bool valid)
+    {
+        // Skill names are stored in a 256-character column, not checked against the 450-character ID length (#473).
+        var request = new UpdateProfileRequest { Skills = [new string('s', length)] };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        if (valid)
+            result.ShouldNotHaveValidationErrorFor(x => x.Skills);
+        else
+            result.ShouldHaveValidationErrorFor("Skills[0]")
+                .WithErrorMessage($"Each skill name cannot be longer than {ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength} characters");
+    }
+
+    [Fact]
+    public async Task Should_Pass_When_Bio_Is_Whitespace_To_Clear_It()
+    {
+        var result = await _validator.TestValidateAsync(new UpdateProfileRequest { Bio = "   " });
+
+        result.ShouldNotHaveValidationErrorFor(x => x.Bio);
+    }
+
     [Fact]
     public async Task Should_Pass_When_Skills_Is_Null()
     {
@@ -674,7 +700,7 @@ public sealed class UpdateProfileRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor(x => x.Skills)
-            .WithErrorMessage("Skill ID cannot be null");
+            .WithErrorMessage("Skill name cannot be null");
     }
 
     [Fact]
@@ -688,7 +714,7 @@ public sealed class UpdateProfileRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor(x => x.Skills)
-            .WithErrorMessage("Skill ID cannot be empty");
+            .WithErrorMessage("Skill name cannot be empty");
     }
 
     [Fact]
@@ -697,7 +723,7 @@ public sealed class UpdateProfileRequestValidatorTests
         // Arrange
         var request = new UpdateProfileRequest
         {
-            Skills = [new string('s', GlobalEntitiesConstraints.MaxIdLength + 1)]
+            Skills = [new string('s', ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength + 1)]
         };
 
         // Act
@@ -706,7 +732,7 @@ public sealed class UpdateProfileRequestValidatorTests
         // Assert
         result.ShouldHaveValidationErrorFor(x => x.Skills)
             .WithErrorMessage(
-                $"Each skill ID cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters");
+                $"Each skill name cannot be longer than {ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength} characters");
     }
 
     [Fact]
@@ -715,7 +741,7 @@ public sealed class UpdateProfileRequestValidatorTests
         // Arrange
         var request = new UpdateProfileRequest
         {
-            Skills = [string.Empty, new string('s', GlobalEntitiesConstraints.MaxIdLength + 1)]
+            Skills = [string.Empty, new string('s', ExpertBridge.Core.Entities.Skills.SkillEntityConstraints.MaxNameLength + 1)]
         };
 
         // Act
@@ -814,12 +840,13 @@ public sealed class UpdateProfileRequestValidatorTests
         // Arrange
         var request = new UpdateProfileRequest
         {
-            JobTitle = string.Empty,
-            Bio = string.Empty,
+            // Empty job title, bio and phone number now clear those fields (#472), so they fail on content instead.
+            JobTitle = "<script>alert(1)</script>",
+            Bio = "javascript:alert(1)",
             FirstName = "John123",
             LastName = string.Empty,
             Username = "user name",
-            PhoneNumber = string.Empty,
+            PhoneNumber = "not-a-phone",
             Skills = [string.Empty]
         };
 

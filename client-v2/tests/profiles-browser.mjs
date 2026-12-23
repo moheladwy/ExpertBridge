@@ -210,9 +210,12 @@ export async function profilesFlow(browser, site, origin, postId) {
       if (url.pathname === "/api/profiles" && req.method() === "GET")
         return reply(mine);
       if (url.pathname === "/api/profiles" && req.method() === "PUT") {
-        // Like ProfileService: omitted or blank fields keep their stored values.
-        for (const [k, v] of Object.entries(body))
-          if (v && !control.ignore.includes(k)) mine[k] = v;
+        // Like ProfileService (#472): omitted fields keep their values, "" clears job title and bio.
+        for (const [k, v] of Object.entries(body)) {
+          if (control.ignore.includes(k)) continue;
+          if (v === "" && (k === "jobTitle" || k === "bio")) mine[k] = null;
+          else if (v) mine[k] = v;
+        }
         return reply(mine);
       }
       if (url.pathname === "/api/profiles/is-username-available/taken")
@@ -376,12 +379,11 @@ export async function profilesFlow(browser, site, origin, postId) {
       "Marketing, Sales",
       long64,
     ]);
-    // J32: clearing a field the API cannot clear is stopped and explained.
-    await page.getByLabel("Bio").fill("");
+    // J32: the username is the one field the API can't clear; that is stopped and explained.
+    await page.getByLabel("Username").fill("");
     await page.getByRole("button", { name: "Save profile" }).click();
-    await page.getByText(/Your bio can’t be removed/).waitFor();
+    await page.getByText(/Your username can’t be removed/).waitFor();
     assert.ok(!calls.some((c) => c.m === "PUT" && c.path === "/api/profiles"));
-    await page.getByLabel("Bio").fill(expertProfile.bio);
     // J14: a failed username lookup is not availability.
     await page.getByLabel("Username").fill("broken");
     await page.getByRole("button", { name: "Save profile" }).click();
