@@ -68,6 +68,74 @@ public sealed class UserBindingContractTests(PostgresFixture database)
         status.GetProperty("userId").GetString().ShouldBe(created.GetProperty("userId").GetString());
         status.GetProperty("isEmailVerified").GetBoolean().ShouldBeFalse();
         (await LastModifiedAsync(created.GetProperty("userId").GetString()!)).ShouldBe(before);
+
+        // The same action with a trailing slash is exempt from the email-verified gate too.
+        using var slash = await api.SendAsync(HttpMethod.Get, "/api/users/binding/", unverified);
+        (await ReadAsync(slash, HttpStatusCode.OK)).GetProperty("outcome").GetString().ShouldBe("unchanged");
+    }
+
+    [Fact]
+    public async Task BindingStatus_IsNotProvisioned_ForAnUnboundLegacyAccountThatOnlySharesTheEmail()
+    {
+        // GET resolves by the session's issuer and subject only: an unbound legacy account with the same verified
+        // email (which PUT may still refuse, for example as email_ambiguous) is not a binding.
+        await using var api = await OwnerDeleteApi.StartAsync(database);
+        var (subject, email) = NewAccount();
+        await SeedLegacyUserAsync(email);
+
+        using var status = await api.SendAsync(HttpMethod.Get, "/api/users/binding", api.Token(subject, email));
+
+        (await ReadAsync(status, HttpStatusCode.Conflict)).GetProperty("code").GetString()
+            .ShouldBe("profile_not_provisioned");
+    }
+
+    [Fact]
+    public async Task ADeletedAccountBoundToThisIdentity_IsAccountDeleted_EvenAfterAnEmailChange()
+    {
+        await using var api = await OwnerDeleteApi.StartAsync(database);
+        var (subject, email) = NewAccount();
+        var created = await ReadAsync(await api.PutUserAsync(api.Token(subject, email), email, subject),
+            HttpStatusCode.OK);
+        await using (var db = database.CreateContext())
+            (await db.Users.Where(u => u.Id == created.GetProperty("userId").GetString())
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsDeleted, true))).ShouldBe(1);
+        var changed = "changed-" + email;
+
+        using var refused = await api.PutUserAsync(api.Token(subject, changed), changed, subject);
+
+        (await ReadAsync(refused, HttpStatusCode.Conflict)).GetProperty("code").GetString().ShouldBe("account_deleted");
+    }
+
+    [Theory]
+    [InlineData("email_bound_to_other_identity")]
+    [InlineData("email_ambiguous")]
+    [InlineData("account_deleted")]
+    public async Task AnUnverifiedCaller_LearnsNothingAboutAnotherAccountsState(string state)
+    {
+        // Until the caller proves the address, every email-matched refusal is the same email_not_verified.
+        await using var api = await OwnerDeleteApi.StartAsync(database);
+        var (subject, email) = NewAccount();
+        switch (state)
+        {
+            case "email_bound_to_other_identity":
+                var (owner, _) = NewAccount();
+                using (var first = await api.PutUserAsync(api.Token(owner, email), email, owner))
+                    first.StatusCode.ShouldBe(HttpStatusCode.OK);
+                break;
+            case "email_ambiguous":
+                await SeedLegacyUserAsync(email);
+                await SeedLegacyUserAsync(email.ToUpperInvariant());
+                break;
+            default:
+                await SeedLegacyUserAsync(email, deleted: true);
+                break;
+        }
+
+        using var refused = await api.PutUserAsync(api.Token(subject, email, emailVerified: false), email, subject,
+            emailVerified: false);
+
+        (await ReadAsync(refused, HttpStatusCode.Conflict)).GetProperty("code").GetString()
+            .ShouldBe("email_not_verified");
     }
 
     [Theory]
