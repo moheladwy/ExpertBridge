@@ -118,12 +118,9 @@ if (app.Environment.IsProduction())
 
 
 app.UseRouting();
-app.UseRateLimiter();
 // app.UseRequestLocalization();
-app.UseCors(CorsPolicyNames.SignalRClients);
-
-app.UseAuthentication();
-app.UseAuthorization();
+// CORS, authentication, rate limiter, authorization: see RateLimiting.UseApiRequestGates for why in this order.
+app.UseApiRequestGates();
 
 app.UseMiddleware<EmailVerifiedMiddleware>();
 
