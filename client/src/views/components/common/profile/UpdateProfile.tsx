@@ -35,11 +35,9 @@ const profileSchema = z.object({
 		.max(256, "Last name must be less than 256 characters"),
 	jobTitle: z
 		.string()
-		.min(1, "Job title is required")
 		.max(256, "Job title must be less than 256 characters"),
 	bio: z
 		.string()
-		.min(1, "Bio is required")
 		.max(5000, "Bio must be less than 5000 characters"),
 	username: z
 		.string()

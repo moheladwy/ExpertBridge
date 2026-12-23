@@ -96,6 +96,10 @@ public sealed class JobServiceTests
         offerResponse.IsAccepted.ShouldBeTrue();
         offerResponse.IsDeclined.ShouldBeFalse();
         offerResponse.JobId.ShouldBe(firstResult.Id);
+        // The hirer's sent list keeps the accepted offer with the same project.
+        var sent = (await service.GetMyOffersAsync(hirer)).Single(o => o.Id == offer.Id);
+        sent.IsAccepted.ShouldBeTrue();
+        sent.JobId.ShouldBe(firstResult.Id);
         db.ChangeTracker.Clear();
         var persistedOffer = await db.JobOffers.SingleAsync(o => o.Id == offer.Id);
         persistedOffer.IsAccepted.ShouldBeTrue();

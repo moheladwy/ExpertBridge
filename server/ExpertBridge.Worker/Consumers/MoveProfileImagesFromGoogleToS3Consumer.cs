@@ -115,7 +115,8 @@ public sealed class MoveProfileImagesFromGoogleToS3Consumer : IConsumer<MoveProf
                 return;
             }
 
-            if (!pictureUrl.Contains("googleusercontent.com", StringComparison.OrdinalIgnoreCase))
+            // The exact host rule, checked on the URL about to be downloaded (not text anywhere in it).
+            if (!GooglePhotoUrl.IsGooglePhoto(pictureUrl))
             {
                 _logger.LogInformation("Profile image for ProfileId: {ProfileId} is not hosted on Google. Skipping.",
                     message.ProfileId);
@@ -124,7 +125,8 @@ public sealed class MoveProfileImagesFromGoogleToS3Consumer : IConsumer<MoveProf
 
             // Download image from Google
             _logger.LogInformation("Downloading image from Google for ProfileId: {ProfileId}", message.ProfileId);
-            using var httpClient = _httpClientFactory.CreateClient();
+            // Redirects are not followed, so the download can't be sent off Google's host.
+            using var httpClient = _httpClientFactory.CreateClient(GooglePhotoUrl.HttpClientName);
             var imageResponse = await httpClient.GetAsync(new Uri(pictureUrl));
 
             if (!imageResponse.IsSuccessStatusCode)
