@@ -279,6 +279,15 @@ public sealed class MediaObjectRequestValidatorTests
     }
 
     [Fact]
+    public async Task Should_Pass_With_The_Jpg_Alias()
+    {
+        // The presign validator accepts image/jpg as an alias of image/jpeg, so attaching it must work too (#477).
+        var result = await _validator.TestValidateAsync(new MediaObjectRequest { Key = "k", Type = "image/jpg" });
+
+        result.ShouldNotHaveValidationErrorFor(x => x.Type);
+    }
+
+    [Fact]
     public async Task Should_Fail_When_Type_Is_Unsupported_Video_Format()
     {
         // Arrange - video/quicktime is not in allowed types

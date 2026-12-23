@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Text.RegularExpressions;
+using ExpertBridge.Contract.Requests.MediaObject;
 using FluentValidation;
 
 namespace ExpertBridge.Contract.Requests.GeneratePresignedUrls;
@@ -11,41 +12,11 @@ namespace ExpertBridge.Contract.Requests.GeneratePresignedUrls;
 /// </summary>
 /// <remarks>
 ///     Validates that Files collection is provided and contains valid file metadata.
-///     Includes file type validation, size limits, and path traversal prevention.
+///     Content types and the size limit come from <see cref="MediaUploadPolicy" />, shared with the attach
+///     validator and the presigner. Also prevents path traversal.
 /// </remarks>
 public partial class GeneratePresignedUrlsRequestValidator : AbstractValidator<GeneratePresignedUrlsRequest>
 {
-    private const long MaxFileSizeBytes = 100 * 1024 * 1024; // 100 MB
-
-    private static readonly HashSet<string> AllowedImageTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "image/jpeg",
-        "image/jpg",
-        "image/png",
-        "image/gif",
-        "image/webp",
-        "image/svg+xml"
-    };
-
-    private static readonly HashSet<string> AllowedVideoTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "video/mp4",
-        "video/mpeg",
-        "video/quicktime",
-        "video/webm",
-        "video/x-msvideo"
-    };
-
-    private static readonly HashSet<string> AllowedDocumentTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.ms-excel",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "text/plain"
-    };
-
     /// <summary>
     ///     Initializes a new instance of the GeneratePresignedUrlsRequestValidator with validation rules.
     /// </summary>
@@ -63,8 +34,9 @@ public partial class GeneratePresignedUrlsRequestValidator : AbstractValidator<G
                 file.RuleFor(f => f.ContentType)
                     .NotNull().WithMessage("ContentType cannot be null")
                     .NotEmpty().WithMessage("ContentType cannot be empty")
-                    .Must(IsAllowedContentType)
-                    .WithMessage("ContentType is not allowed. Only images, videos, and documents are supported.");
+                    // Only what can be attached later, so an upload is never orphaned (#477).
+                    .Must(MediaUploadPolicy.IsAttachable)
+                    .WithMessage(MediaUploadPolicy.UnsupportedTypeMessage);
 
                 file.RuleFor(f => f.Type)
                     .NotNull().WithMessage("Type cannot be null")
@@ -78,8 +50,8 @@ public partial class GeneratePresignedUrlsRequestValidator : AbstractValidator<G
 
                 file.RuleFor(f => f.Size)
                     .GreaterThan(0).WithMessage("Size must be greater than 0")
-                    .LessThanOrEqualTo(MaxFileSizeBytes)
-                    .WithMessage($"File size cannot exceed {MaxFileSizeBytes / (1024 * 1024)} MB");
+                    .LessThanOrEqualTo(MediaUploadPolicy.MaxFileSizeBytes)
+                    .WithMessage($"File size cannot exceed {MediaUploadPolicy.MaxFileSizeBytes / (1024 * 1024)} MB");
 
                 file.RuleFor(f => f.Extension)
                     .NotNull().WithMessage("Extension cannot be null")
@@ -87,16 +59,6 @@ public partial class GeneratePresignedUrlsRequestValidator : AbstractValidator<G
                     .Must(ext => !PathTraversalRegex().IsMatch(ext))
                     .WithMessage("Extension contains invalid characters");
             });
-    }
-
-    /// <summary>
-    ///     Validates that the content type is in the allowed list.
-    /// </summary>
-    private static bool IsAllowedContentType(string contentType)
-    {
-        return AllowedImageTypes.Contains(contentType) ||
-               AllowedVideoTypes.Contains(contentType) ||
-               AllowedDocumentTypes.Contains(contentType);
     }
 
     /// <summary>

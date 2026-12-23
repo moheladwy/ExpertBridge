@@ -2,6 +2,7 @@ import { entityId } from "../contracts/entity";
 import { trustedOrigin } from "../contracts/origin";
 import {
   attachmentList,
+  headerValue,
   presignValidatorMaxBytes,
   uploadType,
 } from "../contracts/media";
@@ -21,9 +22,9 @@ export function mediaBody(media: { key: string; type: string }[]) {
 export type UploadTarget = {
   api: string;
   storage: string;
-  /** Exact AwsS3__CacheControl: signed as Cache-Control and x-amz-meta-cache-control. */
+  /** Fallback for an API that doesn't return signed headers: exact AwsS3__CacheControl. */
   cacheControl?: string;
-  /** Exact AwsS3__MaxFileSize, signed as x-amz-meta-max-size. Never used as a local limit. */
+  /** Fallback for an API that doesn't return signed headers: the signed x-amz-meta-max-size. */
   signedMaxSize?: string;
   /** Local upload limit in bytes, checked before anything is sent. */
   maxFileSize?: number;
@@ -120,8 +121,22 @@ export async function upload(
   )
     throw Error("Unexpected storage target");
   const headers = new Headers({ "Content-Type": type });
-  // Header names come from the presigner; values only from our own validated inputs, so a
-  // value the signer used but this build does not know fails here instead of as an S3 403.
+  // The API returns the exact values it signed (#477); echo those. Any returned value must be a
+  // safe header value, or nothing is sent.
+  const returned = new Map<string, string>();
+  const sent: unknown = result[0].headers;
+  if (sent != null) {
+    if (typeof sent !== "object" || Array.isArray(sent))
+      throw Error("Invalid upload response");
+    for (const [name, value] of Object.entries(sent)) {
+      if (typeof value !== "string" || !headerValue(value))
+        throw Error("Invalid signed header value");
+      returned.set(name.toLowerCase(), value);
+    }
+  }
+  // Without returned values: header names come from the presigner and values only from our own
+  // validated inputs, so a value the signer used but this build doesn't know fails here, not as
+  // an S3 403.
   const allowed = new Map<string, string | undefined>([
     ["cache-control", cacheControl],
     ["x-amz-meta-file-name", metadata.name],
@@ -136,7 +151,7 @@ export async function upload(
   if (signed !== null) {
     for (const name of signed.split(";")) {
       if (name === "host" || name === "content-type") continue;
-      const value = allowed.get(name);
+      const value = returned.get(name) ?? allowed.get(name);
       if (!value) throw Error("Missing or unsupported signed header");
       headers.set(name, value);
     }

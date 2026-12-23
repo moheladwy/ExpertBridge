@@ -1,3 +1,5 @@
+using ExpertBridge.Contract.Requests.MediaObject;
+
 namespace ExpertBridge.Tests.Unit.Contract.Validation;
 
 /// <summary>
@@ -142,7 +144,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
     public async Task Should_Pass_With_All_Allowed_Image_Types()
     {
         // Arrange
-        var allowedTypes = new[] { "image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/svg+xml" };
+        var allowedTypes = new[] { "image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp" };
 
         foreach (var contentType in allowedTypes)
         {
@@ -173,7 +175,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
     public async Task Should_Pass_With_All_Allowed_Video_Types()
     {
         // Arrange
-        var allowedTypes = new[] { "video/mp4", "video/mpeg", "video/quicktime", "video/webm", "video/x-msvideo" };
+        var allowedTypes = new[] { "video/mp4", "video/webm" };
 
         foreach (var contentType in allowedTypes)
         {
@@ -204,12 +206,8 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
     public async Task Should_Pass_With_All_Allowed_Document_Types()
     {
         // Arrange
-        var allowedTypes = new[]
-        {
-            "application/pdf", "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/plain"
-        };
+        // Only what a post, job posting or comment can attach (#477).
+        var allowedTypes = new[] { "application/pdf" };
 
         foreach (var contentType in allowedTypes)
         {
@@ -249,7 +247,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
                     ContentType = "video/mp4",
                     Type = "video",
                     Name = "large.mp4",
-                    Size = 100 * 1024 * 1024, // Exactly 100 MB
+                    Size = 150 * 1024 * 1024, // Exactly 150 MiB, the signed x-amz-meta-max-size
                     Extension = ".mp4"
                 }
             }
@@ -413,8 +411,32 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
 
             // Assert
             result.ShouldHaveValidationErrorFor("Files[0].ContentType")
-                .WithErrorMessage("ContentType is not allowed. Only images, videos, and documents are supported.");
+                .WithErrorMessage(MediaUploadPolicy.UnsupportedTypeMessage);
         }
+    }
+
+    [Theory]
+    [InlineData("image/svg+xml")]
+    [InlineData("video/mpeg")]
+    [InlineData("video/quicktime")]
+    [InlineData("video/x-msvideo")]
+    [InlineData("video/ogg")]
+    [InlineData("application/msword")]
+    [InlineData("application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
+    [InlineData("application/vnd.ms-excel")]
+    [InlineData("text/plain")]
+    public async Task Should_Fail_At_Presign_For_A_Type_That_Cannot_Be_Attached(string contentType)
+    {
+        // These used to presign, then fail when attached, leaving an orphaned object (#477).
+        var request = new GeneratePresignedUrlsRequest
+        {
+            Files = [new() { ContentType = contentType, Type = "file", Name = "f.bin", Size = 1024, Extension = ".bin" }]
+        };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        result.ShouldHaveValidationErrorFor("Files[0].ContentType")
+            .WithErrorMessage(MediaUploadPolicy.UnsupportedTypeMessage);
     }
 
     [Fact]
@@ -658,7 +680,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
     }
 
     [Fact]
-    public async Task Should_Fail_When_Size_Exceeds_100MB_Limit()
+    public async Task Should_Fail_When_Size_Exceeds_150MB_Limit()
     {
         // Arrange
         var request = new GeneratePresignedUrlsRequest
@@ -670,7 +692,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
                     ContentType = "video/mp4",
                     Type = "video",
                     Name = "huge.mp4",
-                    Size = 100 * 1024 * 1024 + 1, // 100 MB + 1 byte
+                    Size = 150 * 1024 * 1024 + 1, // 150 MiB + 1 byte
                     Extension = ".mp4"
                 }
             }
@@ -681,7 +703,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor("Files[0].Size")
-            .WithErrorMessage("File size cannot exceed 100 MB");
+            .WithErrorMessage("File size cannot exceed 150 MB");
     }
 
     #endregion
@@ -783,7 +805,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
 
         // Assert
         result.ShouldHaveValidationErrorFor("Files[1].ContentType")
-            .WithErrorMessage("ContentType is not allowed. Only images, videos, and documents are supported.");
+            .WithErrorMessage(MediaUploadPolicy.UnsupportedTypeMessage);
     }
 
     [Fact]
@@ -815,7 +837,7 @@ public sealed class GeneratePresignedUrlsRequestValidatorTests
                     ContentType = "video/mp4",
                     Type = "video",
                     Name = "huge.mp4",
-                    Size = 100 * 1024 * 1024 + 1, // Exceeds limit
+                    Size = 150 * 1024 * 1024 + 1, // Exceeds limit
                     Extension = ".mp4"
                 }
             }

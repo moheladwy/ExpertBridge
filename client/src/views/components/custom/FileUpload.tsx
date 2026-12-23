@@ -290,7 +290,7 @@ const FileUpload: React.FC<FileUploadProps> = ({
 								ref={ref}
 								onChange={onFileDrop}
 								multiple={multiple}
-								accept="image/jpg, image/jpeg, image/png, video/mp4, video/webm, video/ogg"
+								accept="image/jpg, image/jpeg, image/png, video/mp4, video/webm"
 								className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
 								aria-label="File upload"
 							/>

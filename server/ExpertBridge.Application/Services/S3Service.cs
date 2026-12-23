@@ -1,5 +1,7 @@
 using Amazon.S3;
 using Amazon.S3.Model;
+using System.Globalization;
+using ExpertBridge.Contract.Requests.MediaObject;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Extensions.AWS;
@@ -67,11 +69,11 @@ public sealed class S3Service
     {
         ArgumentNullException.ThrowIfNull(file);
 
-        if (file.Size > _awsSettings.MaxFileSize)
+        // One limit for the validator, this check and the signed max-size (#477).
+        if (file.Size > MediaUploadPolicy.MaxFileSizeBytes)
         {
-            // TODO: consider using a custom exception type for better error handling
             throw new InvalidOperationException(
-                $"File size exceeds the maximum allowed size of {_awsSettings.MaxFileSize} bytes."
+                $"File size exceeds the maximum allowed size of {MediaUploadPolicy.MaxFileSizeBytes} bytes."
             );
         }
 
@@ -84,18 +86,33 @@ public sealed class S3Service
             Headers = { ["Cache-Control"] = _awsSettings.CacheControl },
         };
 
-        request.Metadata.Add("file-name", file.Name);
-        request.Metadata.Add("file-size", file.Size.ToString());
-        request.Metadata.Add("file-type", file.Type);
-        request.Metadata.Add("file-extension", file.Extension);
-        request.Metadata.Add("file-key", request.Key);
-        request.Metadata.Add("max-size", _awsSettings.MaxFileSize.ToString());
-        request.Metadata.Add("cache-control", _awsSettings.CacheControl);
+        var metadata = new Dictionary<string, string>
+        {
+            ["file-name"] = file.Name,
+            ["file-size"] = file.Size.ToString(CultureInfo.InvariantCulture),
+            ["file-type"] = file.Type,
+            ["file-extension"] = file.Extension,
+            ["file-key"] = request.Key,
+            ["max-size"] = MediaUploadPolicy.MaxFileSizeBytes.ToString(CultureInfo.InvariantCulture),
+            ["cache-control"] = _awsSettings.CacheControl,
+        };
+        foreach (var (name, value) in metadata)
+        {
+            request.Metadata.Add(name, value);
+        }
+
+        // Everything signed apart from host, so clients echo these values instead of hard-coding them.
+        var headers = new Dictionary<string, string> { ["Cache-Control"] = _awsSettings.CacheControl };
+        foreach (var (name, value) in metadata)
+        {
+            headers["x-amz-meta-" + name] = value;
+        }
 
         return new PresignedUrlResponse
         {
             Url = await _s3Client.GetPreSignedURLAsync(request),
             Key = request.Key,
+            Headers = headers,
         };
     }
 

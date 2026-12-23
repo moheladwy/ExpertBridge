@@ -62,6 +62,7 @@ function probe(
   names: string,
   settings: Omit<UploadTarget, "api" | "storage">,
   input = file,
+  returned?: Record<string, unknown>,
 ) {
   const s = new SessionOwner().begin({
     uid: "test",
@@ -86,6 +87,7 @@ function probe(
                 key +
                 "?X-Amz-SignedHeaders=" +
                 encodeURIComponent(names),
+              ...(returned ? { headers: returned } : {}),
             },
           ])
         : new Response(null, { status: 200 });
@@ -110,8 +112,8 @@ test("the signed max-size is the signer's value, never the local upload limit", 
   const result = mediaPolicy(deployed);
   assert.ok(result.ok);
   assert.equal(result.policy.signedMaxSize, "157286400");
-  // GeneratePresignedUrlsRequestValidator caps files at 100 MiB even though the signer allows 150.
-  assert.equal(result.policy.maxFileSize, 100 * 1024 * 1024);
+  // MediaUploadPolicy (#477): the presign validator and the signer share one 150 MiB limit.
+  assert.equal(result.policy.maxFileSize, 150 * 1024 * 1024);
   const smaller = mediaPolicy({ ...deployed, maxSize: "1048576" });
   assert.ok(smaller.ok);
   assert.equal(smaller.policy.maxFileSize, 1048576);
@@ -121,10 +123,47 @@ test("files over the local limit are refused before presign, whatever the signer
   const big = {
     name: "big.mp4",
     type: "video/mp4",
-    size: 100 * 1024 * 1024 + 1,
+    size: 150 * 1024 * 1024 + 1,
   } as File;
   await assert.rejects(probe(calls, signed, shipped(), big));
   assert.equal(calls.length, 0);
+});
+test("signed values the API returns are echoed verbatim, whatever this build was configured with (#477)", async () => {
+  const calls: Request[] = [];
+  const returned = {
+    ...Object.fromEntries(
+      Object.entries(expected).map(([k, v]) => [
+        k === "cache-control" ? "Cache-Control" : k,
+        v,
+      ]),
+    ),
+    "Cache-Control": "public,max-age=600",
+    "x-amz-meta-cache-control": "public,max-age=600",
+    "x-amz-meta-max-size": "209715200",
+  };
+  // No signed settings at all: the response alone is enough.
+  assert.equal(
+    await probe(calls, signed, { maxFileSize: 1024 }, file, returned),
+    key,
+  );
+  assert.equal(calls[1].headers.get("cache-control"), "public,max-age=600");
+  assert.equal(
+    calls[1].headers.get("x-amz-meta-cache-control"),
+    "public,max-age=600",
+  );
+  assert.equal(calls[1].headers.get("x-amz-meta-max-size"), "209715200");
+  assert.equal(calls[1].headers.get("x-amz-meta-file-key"), key);
+});
+test("an unsafe or missing returned header value fails closed before the PUT", async () => {
+  for (const returned of [
+    { "Cache-Control": "public\r\nx: y", "x-amz-meta-max-size": "1" },
+    { "Cache-Control": "a".repeat(257), "x-amz-meta-max-size": "1" },
+    { "Cache-Control": 5, "x-amz-meta-max-size": "1" },
+  ]) {
+    const calls: Request[] = [];
+    await assert.rejects(probe(calls, signed, {}, file, returned));
+    assert.equal(calls.length, 1, JSON.stringify(returned));
+  }
 });
 test("image/jpg is sent as image/jpeg, which both API validators accept", async () => {
   const calls: Request[] = [];
