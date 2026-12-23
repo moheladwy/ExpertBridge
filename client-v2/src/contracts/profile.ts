@@ -249,12 +249,9 @@ export function addSkill(
     return { error: "That skill is already listed." };
   return { skills: [...skills, name] };
 }
-// The API ignores blank values for these fields instead of clearing them.
-const keptWhenBlank = {
-  username: "Your username can’t be removed. Enter a new one or keep",
-  jobTitle: "Your job title can’t be removed. Enter a new one or keep",
-  bio: "Your bio can’t be removed. Write new text or keep",
-} as const;
+// The username is the one optional field the API can't clear (#472); job title and bio clear
+// when sent as an empty string.
+const usernameKept = "Your username can’t be removed. Enter a new one or keep";
 const quote = (s: string) => `“${s.length > 40 ? s.slice(0, 40) + "…" : s}”.`;
 export function validateProfile(
   f: ProfileForm,
@@ -293,18 +290,9 @@ export function validateProfile(
       e.username,
       current.username,
       f.username,
-      keptWhenBlank.username,
+      usernameKept,
     );
-    const jobTitle = keep(
-      e.jobTitle,
-      current.jobTitle,
-      f.jobTitle,
-      keptWhenBlank.jobTitle,
-    );
-    const bio = keep(e.bio, current.bio, f.bio, keptWhenBlank.bio);
     if (username) e.username = username;
-    if (jobTitle) e.jobTitle = jobTitle;
-    if (bio) e.bio = bio;
   }
   if (f.skills.some((s) => !s.trim() || s.trim().length > maxSkillLength))
     e.skills = `Keep each skill to ${maxSkillLength} characters.`;
@@ -314,20 +302,24 @@ export type ProfileBody = {
   firstName: string;
   lastName: string;
   username?: string;
-  jobTitle?: string;
-  bio?: string;
+  /** "" clears the stored value; the API keeps a field that is left out. */
+  jobTitle: string;
+  bio: string;
   skills: string[];
 };
-/** PUT /api/profiles body. Blank optional fields are omitted; phoneNumber is never sent. */
+/**
+ * PUT /api/profiles body. Job title and bio are always sent, "" clearing them; a blank username
+ * is omitted (it can't be cleared); phoneNumber is never sent.
+ */
 export function profileBody(f: ProfileForm): ProfileBody {
   const body: ProfileBody = {
     firstName: f.firstName.trim(),
     lastName: f.lastName.trim(),
+    jobTitle: f.jobTitle.trim(),
+    bio: f.bio.trim(),
     skills: [],
   };
   if (f.username.trim()) body.username = f.username.trim();
-  if (f.jobTitle.trim()) body.jobTitle = f.jobTitle.trim();
-  if (f.bio.trim()) body.bio = f.bio.trim();
   const seen = new Set<string>();
   for (const s of f.skills) {
     const name = s.trim();

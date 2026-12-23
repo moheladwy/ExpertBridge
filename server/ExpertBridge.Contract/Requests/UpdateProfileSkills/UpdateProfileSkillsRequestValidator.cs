@@ -4,6 +4,8 @@
 using ExpertBridge.Core.Entities;
 using FluentValidation;
 
+using ExpertBridge.Core.Entities.Skills;
+
 namespace ExpertBridge.Contract.Requests.UpdateProfileSkills;
 
 /// <summary>
@@ -23,9 +25,9 @@ public class UpdateProfileSkillsRequestValidator : AbstractValidator<UpdateProfi
             .NotNull().WithMessage("Skills cannot be null");
 
         RuleForEach(x => x.Skills)
-            .NotNull().WithMessage("Skill ID cannot be null")
-            .NotEmpty().WithMessage("Skill ID cannot be empty")
-            .MaximumLength(GlobalEntitiesConstraints.MaxIdLength)
-            .WithMessage($"Skill ID cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters");
+            .NotNull().WithMessage("Skill name cannot be null")
+            .NotEmpty().WithMessage("Skill name cannot be empty")
+            .MaximumLength(SkillEntityConstraints.MaxNameLength)
+            .WithMessage($"Each skill name cannot be longer than {SkillEntityConstraints.MaxNameLength} characters");
     }
 }

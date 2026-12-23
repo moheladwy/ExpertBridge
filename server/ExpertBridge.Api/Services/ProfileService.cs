@@ -446,14 +446,18 @@ public sealed partial class ProfileService
                     cancellationToken);
             if (isUsernameExists)
             {
-                throw new ProfileUserNameAlreadyExistsException($"Username '{user.Profile.Username}' already exists.");
+                throw new ProfileUserNameAlreadyExistsException($"Username '{request.Username}' already exists.");
             }
 
             profile.Username = request.Username;
         }
 
-        if (!string.IsNullOrEmpty(request.PhoneNumber) &&
-            request.PhoneNumber != user.Profile.PhoneNumber)
+        // Omitted (null) keeps a field; an empty or whitespace string clears an optional one (#472).
+        if (request.PhoneNumber != null && string.IsNullOrWhiteSpace(request.PhoneNumber))
+        {
+            profile.PhoneNumber = null;
+        }
+        else if (request.PhoneNumber != null && request.PhoneNumber != user.Profile.PhoneNumber)
         {
             var isPhoneNumberExisting = await _dbContext.Profiles
                 .AsNoTracking()
@@ -479,20 +483,24 @@ public sealed partial class ProfileService
             profile.LastName = request.LastName;
         }
 
-        if (!string.IsNullOrEmpty(request.Bio) && request.Bio != user.Profile.Bio)
+        if (request.Bio != null)
         {
-            profile.Bio = request.Bio;
+            profile.Bio = string.IsNullOrWhiteSpace(request.Bio) ? null : request.Bio;
         }
 
-        if (!string.IsNullOrEmpty(request.JobTitle) && request.JobTitle != user.Profile.JobTitle)
+        if (request.JobTitle != null)
         {
-            profile.JobTitle = request.JobTitle;
+            profile.JobTitle = string.IsNullOrWhiteSpace(request.JobTitle) ? null : request.JobTitle;
         }
 
-        await UpdateProfileSkillsAsync(
-            profile,
-            new UpdateProfileSkillsRequest { Skills = request.Skills },
-            cancellationToken);
+        // Skills are replaced only when sent: omitted or null keeps them, [] removes them all.
+        if (request.Skills != null)
+        {
+            await UpdateProfileSkillsAsync(
+                profile,
+                new UpdateProfileSkillsRequest { Skills = request.Skills },
+                cancellationToken);
+        }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 

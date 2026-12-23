@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Text.RegularExpressions;
+using ExpertBridge.Core.Entities.Skills;
 using ExpertBridge.Core.Entities;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
@@ -26,10 +27,10 @@ public partial class UpdateProfileRequestValidator : AbstractValidator<UpdatePro
     /// </summary>
     public UpdateProfileRequestValidator()
     {
-        When(x => x.JobTitle != null, () =>
+        // An empty or whitespace job title, bio or phone number clears the field (#472), so only real values are checked.
+        When(x => !string.IsNullOrWhiteSpace(x.JobTitle), () =>
         {
             RuleFor(x => x.JobTitle)
-                .NotEmpty().WithMessage("Job title cannot be empty when provided")
                 .MaximumLength(ProfileEntityConstraints.JobTitleMaxLength)
                 .WithMessage(
                     $"Job title cannot be longer than {ProfileEntityConstraints.JobTitleMaxLength} characters")
@@ -39,10 +40,9 @@ public partial class UpdateProfileRequestValidator : AbstractValidator<UpdatePro
                 .WithMessage("Job title contains potentially dangerous content");
         });
 
-        When(x => x.Bio != null, () =>
+        When(x => !string.IsNullOrWhiteSpace(x.Bio), () =>
         {
             RuleFor(x => x.Bio)
-                .NotEmpty().WithMessage("Bio cannot be empty when provided")
                 .MaximumLength(ProfileEntityConstraints.BioMaxLength)
                 .WithMessage($"Bio cannot be longer than {ProfileEntityConstraints.BioMaxLength} characters")
                 .Must(bio => !ScriptTagRegex().IsMatch(bio))
@@ -74,17 +74,16 @@ public partial class UpdateProfileRequestValidator : AbstractValidator<UpdatePro
         When(x => x.Username != null, () =>
         {
             RuleFor(x => x.Username)
-                .NotEmpty().WithMessage("Username cannot be empty when provided")
+                .NotEmpty().WithMessage("Your username can't be removed. Send a new username or leave the field out.")
                 .MaximumLength(UserEntityConstraints.MaxUsernameLength)
                 .WithMessage($"Username cannot be longer than {UserEntityConstraints.MaxUsernameLength} characters")
                 .Matches(@"^[a-zA-Z0-9_.-]+$")
                 .WithMessage("Username can only contain letters, numbers, periods, hyphens, and underscores");
         });
 
-        When(x => x.PhoneNumber != null, () =>
+        When(x => !string.IsNullOrWhiteSpace(x.PhoneNumber), () =>
         {
             RuleFor(x => x.PhoneNumber)
-                .NotEmpty().WithMessage("Phone number cannot be empty when provided")
                 .MaximumLength(UserEntityConstraints.MaxPhoneNumberLength)
                 .WithMessage(
                     $"Phone number cannot be longer than {UserEntityConstraints.MaxPhoneNumberLength} characters")
@@ -98,10 +97,10 @@ public partial class UpdateProfileRequestValidator : AbstractValidator<UpdatePro
                 .NotNull().WithMessage("Skills cannot be null");
 
             RuleForEach(x => x.Skills)
-                .NotNull().WithMessage("Skill ID cannot be null")
-                .NotEmpty().WithMessage("Skill ID cannot be empty")
-                .MaximumLength(GlobalEntitiesConstraints.MaxIdLength)
-                .WithMessage($"Each skill ID cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters");
+                .NotNull().WithMessage("Skill name cannot be null")
+                .NotEmpty().WithMessage("Skill name cannot be empty")
+                .MaximumLength(SkillEntityConstraints.MaxNameLength)
+                .WithMessage($"Each skill name cannot be longer than {SkillEntityConstraints.MaxNameLength} characters");
         });
     }
 
