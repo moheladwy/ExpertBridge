@@ -31,7 +31,7 @@ public sealed class CommentNotificationLinkTests
 
         await facade.NotifyNewCommentAsync(Comment(onJobPosting));
 
-        published().ShouldAllBe(n => n.ActionUrl == expected);
+        published().ShouldHaveSingleItem().ActionUrl.ShouldBe(expected);
     }
 
     [Theory]
