@@ -303,22 +303,24 @@ export type ProfileBody = {
   lastName: string;
   username?: string;
   /** "" clears the stored value; the API keeps a field that is left out. */
-  jobTitle: string;
-  bio: string;
+  jobTitle?: string;
+  bio?: string;
   skills: string[];
 };
 /**
  * PUT /api/profiles body. Job title and bio are always sent, "" clearing them; a blank username
  * is omitted (it can't be cleared); phoneNumber is never sent.
  */
-export function profileBody(f: ProfileForm): ProfileBody {
+export function profileBody(f: ProfileForm, base?: ProfileForm): ProfileBody {
   const body: ProfileBody = {
     firstName: f.firstName.trim(),
     lastName: f.lastName.trim(),
-    jobTitle: f.jobTitle.trim(),
-    bio: f.bio.trim(),
     skills: [],
   };
+  // Send job title and bio only when edited (relative to `base`, the form as opened), so an
+  // untouched field never overwrites a value saved meanwhile elsewhere.
+  for (const k of ["jobTitle", "bio"] as const)
+    if (!base || f[k].trim() !== base[k].trim()) body[k] = f[k].trim();
   if (f.username.trim()) body.username = f.username.trim();
   const seen = new Set<string>();
   for (const s of f.skills) {
@@ -342,8 +344,12 @@ const fieldLabels = {
  * Fields whose saved value (the PUT readback) differs from what was sent, so success is never
  * reported for a change the API ignored. Skills compare as the API stores them.
  */
-export function unsavedFields(sent: ProfileForm, saved: OwnProfile): string[] {
-  const body = profileBody(sent);
+export function unsavedFields(
+  sent: ProfileForm,
+  saved: OwnProfile,
+  base?: ProfileForm,
+): string[] {
+  const body = profileBody(sent, base);
   const out: string[] = [];
   for (const [label, wanted, actual] of [
     [fieldLabels.firstName, body.firstName, saved.firstName],
@@ -351,8 +357,12 @@ export function unsavedFields(sent: ProfileForm, saved: OwnProfile): string[] {
     [fieldLabels.username, body.username, saved.username],
     [fieldLabels.jobTitle, body.jobTitle, saved.jobTitle],
     [fieldLabels.bio, body.bio, saved.bio],
-  ] as const)
-    if ((wanted ?? "") !== actual) out.push(label);
+  ] as const) {
+    const leftOut =
+      wanted === undefined &&
+      (label === fieldLabels.jobTitle || label === fieldLabels.bio);
+    if (!leftOut && (wanted ?? "") !== actual) out.push(label);
+  }
   const want = body.skills.map(skillKey).sort();
   const got = saved.skills.map(skillKey).sort();
   if (want.length !== got.length || want.some((s, i) => s !== got.at(i)))

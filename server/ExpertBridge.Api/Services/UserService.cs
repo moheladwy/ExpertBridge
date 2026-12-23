@@ -265,7 +265,7 @@ public sealed class UserService
         }
 
         // Copy a Google photo into our bucket now rather than at the next 10-hour sweep (#474).
-        if (IsGooglePhoto(request.ProfilePictureUrl))
+        if (GooglePhotoUrl.IsGooglePhoto(request.ProfilePictureUrl))
         {
             await _publishEndpoint.Publish(new MoveProfileImageFromGoogleToS3Message { ProfileId = profile.Id },
                 cancellationToken);
@@ -290,7 +290,7 @@ public sealed class UserService
         if (string.IsNullOrWhiteSpace(user.Profile.ProfilePictureUrl))
         {
             user.Profile.ProfilePictureUrl = request.ProfilePictureUrl;
-            filledGooglePhoto = IsGooglePhoto(request.ProfilePictureUrl);
+            filledGooglePhoto = GooglePhotoUrl.IsGooglePhoto(request.ProfilePictureUrl);
         }
 
         // A repeat of the same sync writes nothing and says so.
@@ -309,12 +309,6 @@ public sealed class UserService
         return UserBindingResult.Bound(user, UserBindingResponse.Updated);
     }
 
-    /// <summary>An https URL on Google's photo host, which the worker copies into the platform bucket.</summary>
-    private static bool IsGooglePhoto(string? url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-        uri.Scheme == Uri.UriSchemeHttps &&
-        (uri.Host.Equals("googleusercontent.com", StringComparison.OrdinalIgnoreCase) ||
-            uri.Host.EndsWith(".googleusercontent.com", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     ///     Retrieves the Profile of the current authenticated user, throwing an exception if not authenticated.
