@@ -278,13 +278,15 @@ public sealed class MediaObjectRequestValidatorTests
         pdfResult.ShouldNotHaveAnyValidationErrors();
     }
 
-    [Fact]
-    public async Task Should_Pass_With_The_Jpg_Alias()
+    [Theory]
+    [InlineData("image/jpg")]
+    [InlineData(" video/mp4 ")]
+    public async Task Should_Fail_For_A_Non_Canonical_Spelling_Because_The_Type_Is_Stored_As_Sent(string type)
     {
-        // The presign validator accepts image/jpg as an alias of image/jpeg, so attaching it must work too (#477).
-        var result = await _validator.TestValidateAsync(new MediaObjectRequest { Key = "k", Type = "image/jpg" });
+        // Presign normalises image/jpg, but an attachment stores its type verbatim, so it must be canonical (#477).
+        var result = await _validator.TestValidateAsync(new MediaObjectRequest { Key = "k", Type = type });
 
-        result.ShouldNotHaveValidationErrorFor(x => x.Type);
+        result.ShouldHaveValidationErrorFor(x => x.Type).WithErrorMessage(MediaUploadPolicy.UnsupportedTypeMessage);
     }
 
     [Fact]

@@ -154,10 +154,35 @@ test("signed values the API returns are echoed verbatim, whatever this build was
   assert.equal(calls[1].headers.get("x-amz-meta-max-size"), "209715200");
   assert.equal(calls[1].headers.get("x-amz-meta-file-key"), key);
 });
+test("a long international file name is echoed from the response (#477)", async () => {
+  const calls: Request[] = [];
+  const input = new File(["test"], "ر".repeat(90) + ".png", {
+    type: "image/png",
+  });
+  const name = encodeURIComponent(input.name);
+  assert.ok(name.length > 256);
+  const returned = {
+    ...Object.fromEntries(
+      Object.entries(expected).map(([k, v]) => [
+        k === "cache-control" ? "Cache-Control" : k,
+        v,
+      ]),
+    ),
+    "x-amz-meta-file-name": name,
+  };
+  assert.equal(await probe(calls, signed, {}, input, returned), key);
+  assert.equal(calls[1].headers.get("x-amz-meta-file-name"), name);
+});
+test("a partial returned map never mixes in build settings", async () => {
+  const calls: Request[] = [];
+  const partial = { "x-amz-meta-max-size": "157286400" };
+  await assert.rejects(probe(calls, signed, shipped(), file, partial));
+  assert.equal(calls.length, 1);
+});
 test("an unsafe or missing returned header value fails closed before the PUT", async () => {
   for (const returned of [
     { "Cache-Control": "public\r\nx: y", "x-amz-meta-max-size": "1" },
-    { "Cache-Control": "a".repeat(257), "x-amz-meta-max-size": "1" },
+    { "Cache-Control": "a".repeat(2049), "x-amz-meta-max-size": "1" },
     { "Cache-Control": 5, "x-amz-meta-max-size": "1" },
   ]) {
     const calls: Request[] = [];
