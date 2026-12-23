@@ -112,9 +112,20 @@ public sealed class UserService
     /// <returns>The binding, with outcome <c>unchanged</c>.</returns>
     /// <exception cref="UnauthorizedException">The request is not authenticated.</exception>
     /// <exception cref="ProfileNotProvisionedException">The session has no bound user with a profile.</exception>
-    internal async Task<UserBindingResponse> GetBindingAsync()
+    internal async Task<UserBindingResponse> GetBindingAsync(VerifiedFirebaseIdentity identity)
     {
-        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
+        ArgumentNullException.ThrowIfNull(identity);
+
+        // Only the exact issuer and subject: an unbound legacy account that merely shares the email is not a binding.
+        var user = await AuthorizationHelper.UsersBoundTo(_dbContext, identity)
+            .AsNoTracking()
+            .Include(u => u.Profile)
+            .FirstOrDefaultAsync();
+        if (user?.Profile == null)
+        {
+            throw new ProfileNotProvisionedException();
+        }
+
         return UserBindingResult.Bound(user, UserBindingResponse.Unchanged).ToResponse();
     }
 

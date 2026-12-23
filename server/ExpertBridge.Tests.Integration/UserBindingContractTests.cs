@@ -70,6 +70,21 @@ public sealed class UserBindingContractTests(PostgresFixture database)
         (await LastModifiedAsync(created.GetProperty("userId").GetString()!)).ShouldBe(before);
     }
 
+    [Fact]
+    public async Task BindingStatus_IsNotProvisioned_ForAnUnboundLegacyAccountThatOnlySharesTheEmail()
+    {
+        // GET resolves by the session's issuer and subject only: an unbound legacy account with the same verified
+        // email (which PUT may still refuse, for example as email_ambiguous) is not a binding.
+        await using var api = await OwnerDeleteApi.StartAsync(database);
+        var (subject, email) = NewAccount();
+        await SeedLegacyUserAsync(email);
+
+        using var status = await api.SendAsync(HttpMethod.Get, "/api/users/binding", api.Token(subject, email));
+
+        (await ReadAsync(status, HttpStatusCode.Conflict)).GetProperty("code").GetString()
+            .ShouldBe("profile_not_provisioned");
+    }
+
     [Theory]
     [InlineData("email_bound_to_other_identity")]
     [InlineData("email_ambiguous")]
