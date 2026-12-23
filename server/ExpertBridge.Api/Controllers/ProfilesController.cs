@@ -59,7 +59,10 @@ public sealed class ProfilesController : ControllerBase
     /// </summary>
     /// <param name="id">The ID of the profile to retrieve.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The <see cref="ProfileResponse" /> for the specified profile ID.</returns>
+    /// <returns>
+    ///     The public view of the profile (<see cref="PublicProfileResponse" />): no email, phone number or user ID.
+    ///     The owner reads their own contact data from <c>GET /api/profiles</c>.
+    /// </returns>
     /// <response code="200">Returns the profile with the specified ID.</response>
     /// <response code="404">If the profile is not found.</response>
     /// <exception cref="ArgumentException">Thrown when profileId is null or empty.</exception>
@@ -68,11 +71,11 @@ public sealed class ProfilesController : ControllerBase
     [AllowAnonymous]
     [HttpGet("{id}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<ProfileResponse> GetProfile(
+    public async Task<PublicProfileResponse> GetProfile(
         [FromRoute] string id,
         CancellationToken cancellationToken = default)
     {
-        return await _profileService.GetProfileResponseByIdAsync(id, cancellationToken);
+        return await _profileService.GetPublicProfileResponseByIdAsync(id, cancellationToken);
     }
 
     /// <summary>Gets a page of public posts by profile ID. Defaults to page 1, 20 items, createdAt descending.</summary>
@@ -197,7 +200,7 @@ public sealed class ProfilesController : ControllerBase
     /// </summary>
     /// <param name="limit">The maximum number of profiles to return. Defaults to 5 if not specified.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A list of suggested <see cref="ProfileResponse" /> objects.</returns>
+    /// <returns>A list of suggested public profiles (<see cref="PublicProfileResponse" />).</returns>
     /// <response code="200">Returns a list of suggested profiles.</response>
     /// <remarks>
     ///     Uses cosine distance between UserInterestEmbedding vectors for authenticated users.
@@ -205,7 +208,7 @@ public sealed class ProfilesController : ControllerBase
     /// </remarks>
     [AllowAnonymous]
     [HttpGet("suggested")]
-    public async Task<List<ProfileResponse>> GetSuggestedProfiles(
+    public async Task<List<PublicProfileResponse>> GetSuggestedProfiles(
         [FromQuery] int? limit,
         CancellationToken cancellationToken = default)
     {
@@ -225,7 +228,7 @@ public sealed class ProfilesController : ControllerBase
     /// </summary>
     /// <param name="limit">The maximum number of profiles to return. Defaults to 5 if not specified.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A list of top <see cref="ProfileResponse" /> objects ordered by reputation score descending.</returns>
+    /// <returns>Top public profiles (<see cref="PublicProfileResponse" />) ordered by reputation score descending.</returns>
     /// <response code="200">Returns a list of top reputation profiles.</response>
     /// <remarks>
     ///     Reputation is derived from upvotes, completed jobs, ratings, and community contributions.
@@ -233,7 +236,7 @@ public sealed class ProfilesController : ControllerBase
     /// </remarks>
     [AllowAnonymous]
     [HttpGet("top-reputation")]
-    public async Task<List<ProfileResponse>> GetTopReputationProfiles(
+    public async Task<List<PublicProfileResponse>> GetTopReputationProfiles(
         [FromQuery] int? limit,
         CancellationToken cancellationToken = default)
     {

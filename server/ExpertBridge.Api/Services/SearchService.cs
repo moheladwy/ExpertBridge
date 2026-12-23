@@ -183,20 +183,18 @@ public sealed class SearchService
 
         var normalizedQuery = request.Query.ToLower(CultureInfo.CurrentCulture).Trim();
 
-        var users = await _dbContext.Profiles
-            .AsNoTracking()
+        // Public profiles only, matched on name and username. Contact data is neither returned nor a search key,
+        // so anonymous callers cannot probe for members by email.
+        var users = await _dbContext.PublicProfiles()
             .Where(p =>
                 EF.Functions.ToTsVector("english", p.FirstName + " " + p.LastName)
                     .Matches(EF.Functions.PhraseToTsQuery("english", request.Query)) ||
-                p.Email.Contains(normalizedQuery) ||
                 (p.Username != null && p.Username.Contains(normalizedQuery)))
             .Take(request.Limit ?? _defaultLimit)
             .Select(p => new SearchUserResponse
             {
                 Id = p.Id,
-                Email = p.Email,
                 Username = p.Username,
-                PhoneNumber = p.PhoneNumber,
                 FirstName = p.FirstName,
                 LastName = p.LastName,
                 ProfilePictureUrl = p.ProfilePictureUrl,
@@ -248,8 +246,7 @@ public sealed class SearchService
 
         var queryEmbedding = await _embeddingService.GenerateEmbedding(request.Query);
 
-        var query = _dbContext.JobPostings
-            .AsNoTracking()
+        var query = _dbContext.PublicJobPostings()
             .FullyPopulatedJobPostingQuery()
             .AsQueryable();
 

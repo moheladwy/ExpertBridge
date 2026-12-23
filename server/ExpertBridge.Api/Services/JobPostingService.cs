@@ -396,9 +396,8 @@ public sealed class JobPostingService
             }
         }
 
-        // 2. Build the query for posts
-        var query = _dbContext.JobPostings
-                .AsNoTracking()
+        // 2. Build the query for public job postings (authors that are not banned or deleted)
+        var query = _dbContext.PublicJobPostings()
                 .FullyPopulatedJobPostingQuery()
                 .AsQueryable()
             ;
@@ -450,117 +449,118 @@ public sealed class JobPostingService
     {
         ArgumentException.ThrowIfNullOrEmpty(postingId);
 
-        var posting = await _dbContext.JobPostings
+        var posting = await _dbContext.PublicJobPostings()
             .FullyPopulatedJobPostingQuery(p => p.Id == postingId)
             .SelectJopPostingResponseFromFullJobPosting(currentMaybeUserProfileId) // This does the mapping
             .FirstOrDefaultAsync();
 
-        return posting; // Null if not found, controller handles 404
+        return posting; // Null if not found or not public (banned/deleted author); the controller answers 404
     }
 
+    /// <summary>
+    ///     Retrieves the public job postings most similar to a public job posting.
+    /// </summary>
+    /// <remarks>
+    ///     HybridCache stores only ranked IDs and scores. Content and visibility are read fresh on every call, so a job
+    ///     whose author is banned or deleted disappears immediately, as similar posts do.
+    /// </remarks>
     public async Task<List<SimilarJobsResponse>> GetSimilarJobsAsync(
         string postingId,
         int? limit = 5,
         CancellationToken cancellationToken = default)
     {
-        var cacheKey = $"SimilarJobs_{postingId}_{limit}";
-
-        var similarPosts = await _cache.GetOrCreateAsync<List<SimilarJobsResponse>>(
+        var cacheKey = $"SimilarJobRanks_v1_{postingId}_{limit}";
+        var ranking = await _cache.GetOrCreateAsync<List<JobRank>>(
             cacheKey,
-            async entry =>
+            async ct =>
             {
-                var currentPostEmbeddings = await _dbContext.JobPostings
+                var embedding = await _dbContext.PublicJobPostings()
                     .Where(p => p.Id == postingId && p.Embedding != null)
                     .Select(p => p.Embedding)
-                    .FirstOrDefaultAsync(entry);
+                    .FirstOrDefaultAsync(ct);
 
-                if (currentPostEmbeddings == null)
+                if (embedding == null)
                 {
                     _logger.LogWarning("No embeddings found for job posting {PostingId} when fetching similar posts.",
                         postingId);
-                    return []; // Return empty list if no embeddings found
+                    return [];
                 }
 
-                var similarJobsQuery = await _dbContext.JobPostings
-                    .AsNoTracking()
-                    .Where(p => p.Id != postingId && p.Embedding != null)
-                    .OrderBy(p => p.Embedding.CosineDistance(currentPostEmbeddings))
-                    .Take(limit ?? 5) // Limit to the specified number of similar posts or default to 5
-                    .Include(p => p.Author) // Include author for response mapping
-                    .Select(p => new SimilarJobsResponse
-                    {
-                        JobPostingId = p.Id,
-                        Title = p.Title,
-                        Content = p.Content,
-                        AuthorName = $"{p.Author.FirstName} {p.Author.LastName}",
-                        CreatedAt = p.CreatedAt,
-                        RelevanceScore = p.Embedding.CosineDistance(currentPostEmbeddings)
-                    })
-                    .ToListAsync(entry);
-
-                return similarJobsQuery;
+                return await RankJobsAsync(_dbContext.PublicJobPostings().Where(p => p.Id != postingId), embedding,
+                    limit ?? 5, ct);
             },
             cancellationToken: cancellationToken);
 
-        return similarPosts;
+        // A warm ranking is never proof that the source or a candidate is still public.
+        var visible = _dbContext.PublicJobPostings();
+        return await ProjectVisibleJobRanksAsync(ranking,
+            visible.Where(_ => visible.Any(source => source.Id == postingId && source.Embedding != null)),
+            cancellationToken);
     }
 
     /// <summary>
-    ///     Retrieves personalized job suggestions based on user's interest embedding (cached).
+    ///     Retrieves personalized job suggestions based on user's interest embedding (cached ranking).
     /// </summary>
-    /// <param name="profileId">The user profile ID for personalized suggestions.</param>
-    /// <param name="take">Number of suggestions to return (default 10).</param>
-    /// <returns>List of suggested jobs with relevance scores, ordered by match quality.</returns>
+    /// <param name="userProfile">The user profile for personalized suggestions, or null for anonymous discovery.</param>
+    /// <param name="limit">Number of suggestions to return.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>List of suggested public jobs with relevance scores, ordered by match quality.</returns>
     /// <remarks>
-    ///     Uses HybridCache with profile-specific key. Compares user_interest_embedding against job_description_embedding.
-    ///     Returns empty list if user has no embedding. Cache expires after 30 minutes.
+    ///     HybridCache stores only ranked IDs and scores per profile; content and visibility are read fresh.
+    ///     The user's own postings are excluded.
     /// </remarks>
     public async Task<List<SimilarJobsResponse>> GetSuggestedJobsAsync(
         Profile? userProfile,
         int limit,
         CancellationToken cancellationToken = default)
     {
-        var cacheKey = $"SuggestedJobs_{userProfile?.Id ?? "Anonymous"}_{limit}";
-
-        var similarJobs = await _cache.GetOrCreateAsync<List<SimilarJobsResponse>>(
+        var cacheKey = $"SuggestedJobRanks_v1_{userProfile?.Id ?? "Anonymous"}_{limit}";
+        var ranking = await _cache.GetOrCreateAsync<List<JobRank>>(
             cacheKey,
-            async entry =>
-            {
-                var query = _dbContext.JobPostings
-                    .AsNoTracking()
-                    .AsQueryable();
-
-                var userEmbedding = userProfile?.UserInterestEmbedding ?? Generator.GenerateRandomVector(1024);
-
-                if (userProfile != null)
-                {
-                    query = query.Where(p => p.AuthorId != userProfile.Id); // Exclude posts by the current user
-                }
-
-                var similarJobsQuery = await query
-                    .Where(p => p.Embedding != null)
-                    .OrderBy(p => p.Embedding.CosineDistance(userEmbedding))
-                    .Take(limit) // Limit to the specified number of similar posts or default to 5
-                    .Include(p => p.Author) // Include author for response mapping
-                    .Select(p => new SimilarJobsResponse
-                    {
-                        JobPostingId = p.Id,
-                        Title = p.Title,
-                        Content = p.Content,
-                        AuthorName = $"{p.Author.FirstName} {p.Author.LastName}",
-                        CreatedAt = p.CreatedAt,
-                        Area = p.Area,
-                        Budget = p.Budget,
-                        RelevanceScore = p.Embedding.CosineDistance(userEmbedding)
-                    })
-                    .ToListAsync(entry);
-
-                return similarJobsQuery;
-            },
+            ct => new ValueTask<List<JobRank>>(RankJobsAsync(
+                _dbContext.PublicJobPostings().Where(p => userProfile == null || p.AuthorId != userProfile.Id),
+                userProfile?.UserInterestEmbedding ?? Generator.GenerateRandomVector(1024), limit, ct)),
             cancellationToken: cancellationToken);
 
-        return similarJobs;
+        return await ProjectVisibleJobRanksAsync(ranking, _dbContext.PublicJobPostings(), cancellationToken);
     }
+
+    private static Task<List<JobRank>> RankJobsAsync(IQueryable<JobPosting> visible, Vector embedding, int limit,
+        CancellationToken cancellationToken) => visible.Where(p => p.Embedding != null)
+        .OrderBy(p => p.Embedding.CosineDistance(embedding))
+        .Take(limit)
+        .Select(p => new JobRank(p.Id, p.Embedding.CosineDistance(embedding)))
+        .ToListAsync(cancellationToken);
+
+    private static async Task<List<SimilarJobsResponse>> ProjectVisibleJobRanksAsync(List<JobRank> ranking,
+        IQueryable<JobPosting> visible, CancellationToken cancellationToken)
+    {
+        if (ranking.Count == 0) return [];
+
+        var ids = ranking.Select(rank => rank.JobPostingId).ToArray();
+        var current = await visible.Where(p => ids.Contains(p.Id) && p.Embedding != null)
+            .Select(p => new SimilarJobsResponse
+            {
+                JobPostingId = p.Id,
+                Title = p.Title,
+                Content = p.Content,
+                AuthorName = $"{p.Author.FirstName} {p.Author.LastName}",
+                CreatedAt = p.CreatedAt,
+                Area = p.Area,
+                Budget = p.Budget
+            }).ToDictionaryAsync(p => p.JobPostingId, cancellationToken);
+        var results = new List<SimilarJobsResponse>(current.Count);
+        foreach (var rank in ranking)
+        {
+            if (!current.TryGetValue(rank.JobPostingId, out var job)) continue;
+            job.RelevanceScore = rank.Score;
+            results.Add(job);
+        }
+
+        return results;
+    }
+
+    private sealed record JobRank(string JobPostingId, double Score);
 
     public async Task<JobPostingResponse> EditJopPostingAsync(
         string postingId,
@@ -703,11 +703,13 @@ public sealed class JobPostingService
         ArgumentException.ThrowIfNullOrEmpty(postingId);
         ArgumentNullException.ThrowIfNull(voterProfile);
 
+        // A job whose author is banned or deleted is not public: refuse the vote as a missing job, as posts do.
         var jobPosting = await _dbContext.JobPostings
             .Include(p => p.Author) // For notification to post author
             .Include(p => p.JobPostingTags) // Include tags for tagging service
             .ThenInclude(pt => pt.Tag)
-            .FirstOrDefaultAsync(p => p.Id == postingId);
+            .FirstOrDefaultAsync(p => p.Id == postingId &&
+                _dbContext.PublicJobPostings().Any(visible => visible.Id == p.Id));
 
         if (jobPosting == null)
         {
@@ -792,11 +794,13 @@ public sealed class JobPostingService
             throw new ValidationException(validationResult.Errors);
         }
 
+        // Only a public job (author not banned or deleted) accepts applications.
         var jobPosting = await _dbContext.JobPostings
             .Include(p => p.Author) // For notification to post author
             .Include(p => p.JobPostingTags)
             .ThenInclude(pt => pt.Tag) // Include tags for tagging service
-            .FirstOrDefaultAsync(p => p.Id == postingId);
+            .FirstOrDefaultAsync(p => p.Id == postingId &&
+                _dbContext.PublicJobPostings().Any(visible => visible.Id == p.Id));
 
         if (jobPosting == null)
         {
