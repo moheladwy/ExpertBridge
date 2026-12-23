@@ -119,7 +119,7 @@ public sealed class SearchService
     /// <returns>A list of <see cref="PostResponse" /> containing the search results that match the specified criteria.</returns>
     /// <exception cref="ArgumentNullException">Thrown when the provided <paramref name="request" /> is null.</exception>
     /// <exception cref="ValidationException">Thrown when the search request fails validation.</exception>
-    public async Task<List<PostResponse>> SearchPosts(
+    public async Task<SearchPage<PostResponse>> SearchPosts(
         SearchPostRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -136,17 +136,20 @@ public sealed class SearchService
         var currentUserProfileId = await _userService.GetCurrentUserProfileIdOrEmptyAsync();
 
         var queryEmbeddings = await _embeddingService.GenerateEmbedding(request.Query);
+        var size = request.Limit ?? _defaultLimit;
 
         var posts = await _dbContext.PublicPosts()
             .Where(p => p.Embedding != null &&
                 p.Embedding.CosineDistance(queryEmbeddings) < _cosineDistanceThreshold)
             .OrderBy(p => p.Embedding.CosineDistance(queryEmbeddings))
-            .Take(request.Limit ?? _defaultLimit)
+            .ThenBy(p => p.Id) // a stable order, so pages never overlap or skip (#480)
+            .Skip(Offset(request.Page, size))
+            .Take(size + 1)
             .SelectPublicPostResponse(currentUserProfileId, _dbContext.PublicComments())
             .ToListAsync(cancellationToken);
 
         _logger.LogInformation("Search for posts completed successfully with {Count} results", posts.Count);
-        return posts;
+        return ToPage(posts, request.Page, size);
     }
 
     /// <summary>
@@ -167,7 +170,7 @@ public sealed class SearchService
     /// <exception cref="ArgumentNullException">
     ///     Thrown if the provided request is null.
     /// </exception>
-    public async Task<List<SearchUserResponse>> SearchUsers(
+    public async Task<SearchPage<SearchUserResponse>> SearchUsers(
         SearchUserRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -182,6 +185,7 @@ public sealed class SearchService
         }
 
         var normalizedQuery = request.Query.ToLower(CultureInfo.CurrentCulture).Trim();
+        var size = request.Limit ?? _defaultLimit;
 
         // Public profiles only, matched on name and username. Contact data is neither returned nor a search key,
         // so anonymous callers cannot probe for members by email.
@@ -190,7 +194,6 @@ public sealed class SearchService
                 EF.Functions.ToTsVector("english", p.FirstName + " " + p.LastName)
                     .Matches(EF.Functions.PhraseToTsQuery("english", request.Query)) ||
                 (p.Username != null && p.Username.Contains(normalizedQuery)))
-            .Take(request.Limit ?? _defaultLimit)
             .Select(p => new SearchUserResponse
             {
                 Id = p.Id,
@@ -203,11 +206,15 @@ public sealed class SearchService
                 Rank = EF.Functions.ToTsVector("english", p.FirstName + " " + p.LastName)
                     .Rank(EF.Functions.PhraseToTsQuery("english", normalizedQuery))
             })
+            // Rank the whole match set before paging (it used to sort an arbitrary first page), with a tiebreak.
             .OrderByDescending(p => p.Rank)
+            .ThenBy(p => p.Id)
+            .Skip(Offset(request.Page, size))
+            .Take(size + 1)
             .ToListAsync(cancellationToken);
 
         _logger.LogInformation("Search for users completed successfully with {Count} results", users.Count);
-        return users;
+        return ToPage(users, request.Page, size);
     }
 
     /// <summary>
@@ -228,7 +235,7 @@ public sealed class SearchService
     /// <exception cref="ValidationException">
     ///     Thrown when the <paramref name="request" /> validation fails.
     /// </exception>
-    public async Task<List<JobPostingResponse>> SearchJobs(
+    public async Task<SearchPage<JobPostingResponse>> SearchJobs(
         SearchJobPostsRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -245,6 +252,7 @@ public sealed class SearchService
         var userProfileId = await _userService.GetCurrentUserProfileIdOrEmptyAsync();
 
         var queryEmbedding = await _embeddingService.GenerateEmbedding(request.Query);
+        var size = request.Limit ?? _defaultLimit;
 
         var query = _dbContext.PublicJobPostings()
             .FullyPopulatedJobPostingQuery()
@@ -274,10 +282,27 @@ public sealed class SearchService
         var jobPosts = await query
             .Where(j => j.Embedding != null && j.Embedding.CosineDistance(queryEmbedding) < _cosineDistanceThreshold)
             .OrderBy(j => j.Embedding.CosineDistance(queryEmbedding))
-            .Take(request.Limit ?? _defaultLimit)
+            .ThenBy(j => j.Id)
+            .Skip(Offset(request.Page, size))
+            .Take(size + 1)
             .SelectJopPostingResponseFromFullJobPosting(userProfileId)
             .ToListAsync(cancellationToken);
 
-        return jobPosts;
+        return ToPage(jobPosts, request.Page, size);
+    }
+
+    /// <summary>Rows before the requested 1-based page.</summary>
+    private static int Offset(int? page, int size) => ((page ?? 1) - 1) * size;
+
+    /// <summary>A page from up to <paramref name="size" /> + 1 rows; the extra row only signals that more exist.</summary>
+    private static SearchPage<T> ToPage<T>(List<T> rows, int? page, int size)
+    {
+        var hasMore = rows.Count > size;
+        if (hasMore)
+        {
+            rows.RemoveAt(rows.Count - 1);
+        }
+
+        return new SearchPage<T>(rows, page ?? 1, hasMore);
     }
 }

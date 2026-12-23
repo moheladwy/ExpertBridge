@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using ExpertBridge.Contract.Responses;
 using FluentValidation;
 
 namespace ExpertBridge.Contract.Requests.SearchPost;
@@ -29,6 +30,14 @@ public class SearchPostRequestValidator : AbstractValidator<SearchPostRequest>
             RuleFor(x => x.Limit)
                 .GreaterThan(0).WithMessage("Limit must be greater than 0")
                 .LessThanOrEqualTo(100).WithMessage("Limit cannot exceed 100");
+        });
+
+        When(x => x.Page.HasValue, () =>
+        {
+            RuleFor(x => x.Page)
+                .GreaterThan(0).WithMessage("Page must be greater than 0")
+                .LessThanOrEqualTo(SearchPaging.MaxPage)
+                .WithMessage($"Page cannot exceed {SearchPaging.MaxPage}");
         });
     }
 }

@@ -25,4 +25,10 @@ public sealed class SearchUserRequest
     ///     Gets or sets the maximum number of search results to return.
     /// </summary>
     public int? Limit { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the 1-based page of results to return (#480); omitted means the first page. The response's
+    ///     <c>X-Next-Page</c> header names the next one while <c>X-Has-More</c> is <c>true</c>.
+    /// </summary>
+    public int? Page { get; set; }
 }

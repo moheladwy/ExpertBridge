@@ -1,3 +1,4 @@
+using System.Globalization;
 using ExpertBridge.Api.Services;
 using ExpertBridge.Contract.Requests.SearchJobPosts;
 using ExpertBridge.Contract.Requests.SearchPost;
@@ -53,7 +54,7 @@ public sealed class SearchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return await _searchService.SearchPosts(request, cancellationToken);
+        return WithPageHeaders(await _searchService.SearchPosts(request, cancellationToken));
     }
 
     /// <summary>
@@ -69,7 +70,7 @@ public sealed class SearchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return await _searchService.SearchUsers(request, cancellationToken);
+        return WithPageHeaders(await _searchService.SearchUsers(request, cancellationToken));
     }
 
     /// <summary>
@@ -91,6 +92,21 @@ public sealed class SearchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return await _searchService.SearchJobs(request, cancellationToken);
+        return WithPageHeaders(await _searchService.SearchJobs(request, cancellationToken));
+    }
+
+    /// <summary>
+    ///     Reports paging in headers so the body stays the list existing callers read (#480): <c>X-Has-More</c> is
+    ///     <c>true</c> or <c>false</c>, and <c>X-Next-Page</c> names the next page while there is one.
+    /// </summary>
+    private List<T> WithPageHeaders<T>(SearchPage<T> page)
+    {
+        Response.Headers["X-Has-More"] = page.HasMore ? "true" : "false";
+        if (page.HasMore)
+        {
+            Response.Headers["X-Next-Page"] = (page.Page + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return page.Items;
     }
 }

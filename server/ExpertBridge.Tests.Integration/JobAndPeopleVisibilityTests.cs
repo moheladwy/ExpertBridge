@@ -66,8 +66,8 @@ public sealed class JobAndPeopleVisibilityTests(PostgresFixture database)
         suggested.Select(j => j.JobPostingId).ShouldContain(seed.VisibleJob);
         suggested.Select(j => j.JobPostingId).ShouldNotContain(seed.HiddenJob);
 
-        var found = await CreateSearchService(db, seed.Embedding)
-            .SearchJobs(new SearchJobPostsRequest { Query = "visibility", Limit = 100 });
+        var found = (await CreateSearchService(db, seed.Embedding)
+            .SearchJobs(new SearchJobPostsRequest { Query = "visibility", Limit = 100 })).Items;
         found.Select(j => j.Id).ShouldContain(seed.VisibleJob);
         found.Select(j => j.Id).ShouldNotContain(seed.HiddenJob);
     }
@@ -98,14 +98,14 @@ public sealed class JobAndPeopleVisibilityTests(PostgresFixture database)
         await using var db = database.CreateContext();
         var search = CreateSearchService(db, seed.Embedding);
 
-        var byUsername = await search.SearchUsers(new SearchUserRequest { Query = seed.Prefix, Limit = 50 });
+        var byUsername = (await search.SearchUsers(new SearchUserRequest { Query = seed.Prefix, Limit = 50 })).Items;
         byUsername.Select(u => u.Id).ShouldBe([seed.Viewer, seed.VisibleAuthor], ignoreOrder: true);
         JsonSerializer.Serialize(byUsername).ShouldNotContain("@corp.example");
         JsonSerializer.Serialize(byUsername).ShouldNotContain("+2010");
 
         // The email local part is unique to the visible author; contact data is not a search key.
         (await search.SearchUsers(new SearchUserRequest { Query = seed.MailToken(seed.VisibleAuthor), Limit = 50 }))
-            .ShouldBeEmpty();
+            .Items.ShouldBeEmpty();
     }
 
     [Fact]
