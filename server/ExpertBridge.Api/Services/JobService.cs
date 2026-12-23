@@ -327,16 +327,15 @@ public sealed partial class JobService
     ///     **Filter Criteria:**
     ///     - AuthorId = userProfile.Id (offers created by this user)
     ///     - IsDeclined = false (not declined)
-    ///     - IsAccepted = false (not accepted)
+    ///     Accepted offers stay listed with their <c>JobId</c>, so the hirer can open the project (#479).
     ///     **Use Case:**
-    ///     Displays offers awaiting contractor response in client's dashboard.
+    ///     Displays the client's pending and accepted offers in their dashboard.
     /// </remarks>
     public async Task<List<JobOfferResponse>> GetMyOffersAsync(Profile userProfile)
     {
         var offers = await _dbContext.JobOffers
             .Include(o => o.Worker)
-            .Where(o => o.AuthorId == userProfile.Id
-                        && !o.IsDeclined && !o.IsAccepted)
+            .Where(o => o.AuthorId == userProfile.Id && !o.IsDeclined)
             .SelectJobOfferResponseFromEntity()
             .ToListAsync();
 
@@ -373,26 +372,16 @@ public sealed partial class JobService
     private const string OfferDeclined = "declined";
 
     /// <summary>
-    ///     Updates the status of a job offer (accept or decline) by the contractor.
+    ///     Declines a received job offer.
     /// </summary>
-    /// <param name="jobOfferId">The unique identifier of the job offer.</param>
-    /// <param name="worker">The profile of the contractor responding to the offer.</param>
-    /// <param name="request">The status update request containing "accepted" or other status.</param>
-    /// <returns>
-    ///     A task representing the asynchronous operation, containing the updated <see cref="JobOfferResponse" />.
-    /// </returns>
-    /// <exception cref="JobOfferNotFoundException">
-    ///     Thrown when the offer doesn't exist or the worker is not the intended recipient.
-    /// </exception>
+    /// <param name="jobOfferId">The offer to decline.</param>
+    /// <param name="worker">The worker the offer was sent to.</param>
+    /// <param name="request">The status update request; only <c>"declined"</c> is accepted here.</param>
+    /// <returns>The declined offer.</returns>
     /// <remarks>
-    ///     **Status Logic:**
-    ///     - "accepted": Sets IsAccepted=true, IsDeclined=false
-    ///     - "declined": Sets IsDeclined=true
-    ///     - Any other value is rejected with a validation error before the offer is read or changed
-    ///     **Authorization:**
-    ///     Only the intended worker (WorkerId) can update the offer status.
-    ///     Accepting routes through the same job creation path as <see cref="AcceptOfferAsync"/> so the accepted
-    ///     response flag and the linked job remain consistent. Declining only updates the response flags.
+    ///     <c>"accepted"</c> is a validation error: acceptance has one endpoint, <see cref="AcceptOfferAsync" />
+    ///     (<c>PATCH /jobs/offers/{id}/accept</c>), which returns the created project (#479). Only the intended worker
+    ///     can decline, and an offer that already has a project can't be declined.
     /// </remarks>
     public async Task<JobOfferResponse> UpdateJobOfferStatusAsync(
         string jobOfferId,
@@ -415,17 +404,17 @@ public sealed partial class JobService
         {
             throw new ValidationException([
                 new FluentValidation.Results.ValidationFailure(nameof(request.Status),
-                    $"Status must be \"{OfferAccepted}\" or \"{OfferDeclined}\".")
+                    $"Status must be \"{OfferDeclined}\"; accept with PATCH /api/jobs/offers/{{offerId}}/accept.")
             ]);
         }
 
+        // Acceptance has one endpoint, PATCH /jobs/offers/{id}/accept, which returns the created project (#479).
         if (request.Status == OfferAccepted)
         {
-            await AcceptOfferAsync(worker, jobOfferId);
-            var accepted = await WorkerOffers(_dbContext, worker.Id, jobOfferId).AsNoTracking()
-                .Include(o => o.Author).Include(o => o.Worker).SingleOrDefaultAsync()
-                ?? throw new JobOfferNotFoundException("Job offer not found.");
-            return accepted.SelectJobOfferResponseFromEntity();
+            throw new ValidationException([
+                new FluentValidation.Results.ValidationFailure(nameof(request.Status),
+                    "Accept an offer with PATCH /api/jobs/offers/{offerId}/accept; this endpoint only declines.")
+            ]);
         }
 
         var offer = await WorkerOffers(_dbContext, worker.Id, jobOfferId)

@@ -66,6 +66,8 @@ export type Offer = {
   budget: number;
   area: string;
   state: "pending" | "accepted" | "declined";
+  /** The project an accepted offer created (#479); null otherwise or when the API omits it. */
+  jobId: string | null;
   createdAt: string | null;
   author: Person;
   worker: Person;
@@ -303,6 +305,7 @@ export function projectOffer(v: unknown): Offer {
         : o.isDeclined === true
           ? "declined"
           : "pending",
+    jobId: entityId(o.jobId) ? o.jobId : null,
     createdAt: date(o.createdAt),
     author: person(o.author),
     worker: person(o.worker),

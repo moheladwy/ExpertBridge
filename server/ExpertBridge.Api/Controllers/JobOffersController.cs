@@ -43,6 +43,11 @@ public sealed class JobOffersController : ControllerBase
         return await _jobService.GetReceivedOffersAsync(userProfile);
     }
 
+    /// <summary>Declines a received offer (<c>{"status":"declined"}</c>).</summary>
+    /// <remarks>
+    ///     <c>"accepted"</c> is refused with 400: accept with <c>PATCH /api/jobs/offers/{offerId}/accept</c>, which
+    ///     returns the created project.
+    /// </remarks>
     [HttpPatch("offers/{offerId}/status")]
     public async Task<JobOfferResponse> UpdateJobStatus(
         string offerId, [FromBody] UpdateJobStatusRequest request)
@@ -59,6 +64,7 @@ public sealed class JobOffersController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Accepts a received offer and returns the created project; the only way to accept an offer.</summary>
     [HttpPatch("offers/{offerId}/accept")]
     public async Task<JobResponse> AcceptOffer([FromRoute] string offerId, CancellationToken ct)
     {

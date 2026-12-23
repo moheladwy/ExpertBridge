@@ -13,7 +13,7 @@ namespace ExpertBridge.Contract.Requests.CreateJobOffer;
 /// <remarks>
 ///     Validates Title, Description, Area, Budget, and WorkerId against entity constraints
 ///     from JobOffer entity to ensure data integrity during direct job offer creation.
-///     Includes XSS prevention, budget range validation, and GUID format validation.
+///     Includes XSS prevention, budget range validation, and GUID format validation of the worker ID.
 /// </remarks>
 public partial class CreateJobOfferRequestValidator : AbstractValidator<CreateJobOfferRequest>
 {
@@ -48,8 +48,9 @@ public partial class CreateJobOfferRequestValidator : AbstractValidator<CreateJo
             .NotEmpty().WithMessage("Area cannot be empty")
             .MaximumLength(GlobalEntitiesConstraints.MaxIdLength)
             .WithMessage($"Area cannot be longer than {GlobalEntitiesConstraints.MaxIdLength} characters")
-            .Must(area => GuidRegex().IsMatch(area ?? string.Empty))
-            .WithMessage("Area must be a valid GUID format");
+            // A free-text location, as for job postings; no API exposes area IDs (#467).
+            .Must(area => !HtmlTagRegex().IsMatch(area ?? string.Empty))
+            .WithMessage("Area cannot contain HTML tags");
 
         RuleFor(x => x.Budget)
             .GreaterThanOrEqualTo(0)

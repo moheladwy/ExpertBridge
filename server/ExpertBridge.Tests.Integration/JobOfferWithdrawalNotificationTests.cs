@@ -52,8 +52,6 @@ public sealed class JobOfferWithdrawalNotificationTests(PostgresFixture database
     [Theory]
     [InlineData("direct", false)]
     [InlineData("direct", true)]
-    [InlineData("legacy", false)]
-    [InlineData("legacy", true)]
     [InlineData("decline", false)]
     [InlineData("decline", true)]
     [InlineData("withdraw", true)]
@@ -270,5 +268,6 @@ public sealed class JobOfferWithdrawalNotificationTests(PostgresFixture database
 
     private static Task<HttpResponseMessage> CompeteAsync(HttpClient client, JobOffer offer, string action) => action == "direct"
         ? client.PatchAsync($"{PathFor(offer)}/accept", null)
-        : client.PatchAsJsonAsync($"{PathFor(offer)}/status", new { status = action == "legacy" ? "accepted" : "declined" });
+        // Acceptance through /status is refused since #479, so the competing writers are /accept and a decline.
+        : client.PatchAsJsonAsync($"{PathFor(offer)}/status", new { status = "declined" });
 }
