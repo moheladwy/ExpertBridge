@@ -264,7 +264,8 @@ public sealed class UserService
                 : await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 
-        if (string.IsNullOrWhiteSpace(request.ProfilePictureUrl))
+        // Copy a Google photo into our bucket now rather than at the next 10-hour sweep (#474).
+        if (GooglePhotoUrl.IsGooglePhoto(request.ProfilePictureUrl))
         {
             await _publishEndpoint.Publish(new MoveProfileImageFromGoogleToS3Message { ProfileId = profile.Id },
                 cancellationToken);
@@ -285,9 +286,11 @@ public sealed class UserService
         user.FirstName = request.FirstName ?? user.FirstName;
         user.LastName = request.LastName ?? user.LastName;
         user.IsEmailVerified = identity.IsEmailVerified;
+        var filledGooglePhoto = false;
         if (string.IsNullOrWhiteSpace(user.Profile.ProfilePictureUrl))
         {
             user.Profile.ProfilePictureUrl = request.ProfilePictureUrl;
+            filledGooglePhoto = GooglePhotoUrl.IsGooglePhoto(request.ProfilePictureUrl);
         }
 
         // A repeat of the same sync writes nothing and says so.
@@ -297,8 +300,15 @@ public sealed class UserService
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+        if (filledGooglePhoto)
+        {
+            await _publishEndpoint.Publish(new MoveProfileImageFromGoogleToS3Message { ProfileId = user.Profile.Id },
+                cancellationToken);
+        }
+
         return UserBindingResult.Bound(user, UserBindingResponse.Updated);
     }
+
 
     /// <summary>
     ///     Retrieves the Profile of the current authenticated user, throwing an exception if not authenticated.
