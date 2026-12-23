@@ -4,7 +4,7 @@ Use this process only for an existing ExpertBridge account with no trusted Fireb
 
 ## Cutover fallback and rollout gate
 
-Until legacy accounts are reconciled, the API setting `OwnerDelete:AllowVerifiedEmailFallback` (environment variable `OwnerDelete__AllowVerifiedEmailFallback`, default `true`) lets an **unbound** caller delete their own posts and comments when the validated Firebase token has `email_verified=true` and its `email` claim matches exactly one user, compared case-insensitively over **all** users including deleted ones; that user must not be deleted, must store exactly the same email (ordinal), must have an active profile and no binding, and if its legacy `ProviderId` is set it must equal the token subject. The deletion still goes through the audited owner command with that user's `User.Id`. A bound identity always uses its binding and never this fallback; a match that is bound to another identity, ambiguous (including a deleted or case-variant twin), deleted, inexact, has a different legacy `ProviderId`, or is missing gets `401` with `code: account_verification_required`. The fallback never creates a binding and is not ownership evidence for this procedure. It does trust Firebase's current verified email for that one action, so keep the window short.
+Until legacy accounts are reconciled, the API setting `OwnerDelete:AllowVerifiedEmailFallback` (environment variable `OwnerDelete__AllowVerifiedEmailFallback`, default `true`) lets an **unbound** caller delete their own posts and comments when the validated Firebase token has `email_verified=true` and its `email` claim matches exactly one user, compared case-insensitively over **all** users including deleted ones; that user must not be deleted, must store exactly the same email (ordinal), must have an active profile and no binding, and if its legacy `ProviderId` is set it must equal the token subject. The deletion still goes through the audited owner command with that user's `User.Id`. A bound identity always uses its binding and never this fallback; a match that is bound to another identity, ambiguous (including a deleted or case-variant twin), deleted, inexact, has a different legacy `ProviderId`, or is missing gets `403` with `code: account_verification_required` (#476; it was `401` before, and a `401` now always means a missing, invalid, expired or unverified session). The fallback never creates a binding and is not ownership evidence for this procedure. It does trust Firebase's current verified email for that one action, so keep the window short.
 
 Measure what is left before turning the fallback off (read-only; returns counts only, no identities):
 
@@ -15,7 +15,7 @@ psql -X -q -f deployment/postgresql/unbound-active-users.sql
 - `unbound_active_users`: active users with an active profile and no binding. These users depend on the fallback to delete.
 - `unbound_ambiguous_email_users`: the subset whose email is shared (case-insensitively) with any other user, deleted users included. The fallback already rejects them; they need this reviewed reconciliation.
 
-Track both after each reconciliation batch. Set `OwnerDelete__AllowVerifiedEmailFallback=false` and restart the API only when `unbound_active_users` is `0`, or when every remaining account is knowingly accepted as unable to delete (they then receive `401`, and the client asks them to contact support). An integration test runs this exact file against the migrated schema.
+Track both after each reconciliation batch. Set `OwnerDelete__AllowVerifiedEmailFallback=false` and restart the API only when `unbound_active_users` is `0`, or when every remaining account is knowingly accepted as unable to delete (they then receive `403` with `code: account_verification_required`, and the client asks them to contact support). An integration test runs this exact file against the migrated schema.
 
 ## Independent approval first
 
@@ -54,3 +54,5 @@ The local harness uses disposable PostgreSQL 18 with synthetic account, identity
 ```sh
 python3 deployment/postgresql/test-firebase-binding-reconcile.py -v
 ```
+
+**Version pairing:** the coded `403` (and the coded `409 profile_not_provisioned` for a session with no profile) arrived in #476. Clients built before #476 show a generic error for the `403`. When rolling back a frontend, restore one built from #476 or later, or roll the API back with it.
