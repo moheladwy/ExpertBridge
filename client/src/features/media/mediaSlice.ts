@@ -1,5 +1,6 @@
 import { apiSlice } from "../api/apiSlice";
 import { PresignedUrl, UploadMediaRequest } from "./types";
+import { presignedPutHeaders } from "./uploadHeaders";
 
 export const mediaApiSlice = apiSlice.injectEndpoints({
 	endpoints: (builder) => ({
@@ -39,18 +40,7 @@ export const mediaApiSlice = apiSlice.injectEndpoints({
 						request.mediaList.map((file, i) =>
 							fetch(presignedUrls[i].url, {
 								method: "PUT",
-								headers: {
-									"x-amz-meta-file-name": metadata[i].name,
-									"x-amz-meta-file-size": metadata[i].size,
-									"x-amz-meta-file-type": metadata[i].type,
-									"x-amz-meta-file-extension":
-										metadata[i].extension,
-									"x-amz-meta-file-key": presignedUrls[i].key,
-									"x-amz-meta-cache-control":
-										"public,max-age=31536000",
-									"x-amz-meta-max-size": "157286400",
-									"Cache-Control": "public,max-age=31536000",
-								},
+								headers: presignedPutHeaders(presignedUrls[i], metadata[i]),
 								body: file.file,
 							})
 						)

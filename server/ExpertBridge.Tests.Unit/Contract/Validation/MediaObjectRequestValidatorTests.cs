@@ -278,6 +278,17 @@ public sealed class MediaObjectRequestValidatorTests
         pdfResult.ShouldNotHaveAnyValidationErrors();
     }
 
+    [Theory]
+    [InlineData("image/jpg")]
+    [InlineData(" video/mp4 ")]
+    public async Task Should_Fail_For_A_Non_Canonical_Spelling_Because_The_Type_Is_Stored_As_Sent(string type)
+    {
+        // Presign normalises image/jpg, but an attachment stores its type verbatim, so it must be canonical (#477).
+        var result = await _validator.TestValidateAsync(new MediaObjectRequest { Key = "k", Type = type });
+
+        result.ShouldHaveValidationErrorFor(x => x.Type).WithErrorMessage(MediaUploadPolicy.UnsupportedTypeMessage);
+    }
+
     [Fact]
     public async Task Should_Fail_When_Type_Is_Unsupported_Video_Format()
     {

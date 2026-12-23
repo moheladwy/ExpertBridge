@@ -48,7 +48,8 @@ public sealed class AwsSettings
     public string BucketUrl { get; set; } = string.Empty;
 
     /// <summary>
-    ///     Gets or sets the maximum allowed file size in bytes for uploads to prevent storage abuse.
+    ///     Not used for uploads: the limit is MediaUploadPolicy.MaxFileSizeBytes (#477). Kept so existing
+    ///     configuration still binds.
     /// </summary>
     public long MaxFileSize { get; set; }
 

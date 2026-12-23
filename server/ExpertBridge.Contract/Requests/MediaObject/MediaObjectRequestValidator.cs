@@ -10,31 +10,16 @@ namespace ExpertBridge.Contract.Requests.MediaObject;
 /// </summary>
 public class MediaObjectRequestValidator : AbstractValidator<MediaObjectRequest>
 {
-    private static readonly string[] AllowedTypes =
-    {
-        "image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm", "application/pdf"
-    };
-
     public MediaObjectRequestValidator()
     {
         RuleFor(x => x.Type)
             .NotEmpty().WithMessage("Media type is required")
-            .Must(BeAllowedMediaType).WithMessage($"Media type must be one of: {string.Join(", ", AllowedTypes)}");
+            .Must(MediaUploadPolicy.IsCanonicalAttachable).WithMessage(MediaUploadPolicy.UnsupportedTypeMessage);
 
         RuleFor(x => x.Key)
             .NotEmpty().WithMessage("Media key is required")
             .MaximumLength(500).WithMessage("Media key cannot exceed 500 characters")
             .Must(BeSafeFileName).WithMessage("Media key contains invalid characters");
-    }
-
-    private static bool BeAllowedMediaType(string? type)
-    {
-        if (string.IsNullOrEmpty(type))
-        {
-            return false;
-        }
-
-        return AllowedTypes.Contains(type, StringComparer.OrdinalIgnoreCase);
     }
 
     private static bool BeSafeFileName(string? key)

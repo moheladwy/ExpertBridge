@@ -22,8 +22,8 @@ export const uploadAccept = [
 ].join(",");
 /** GeneratePresignedUrlsRequestValidator: at most ten files per request and per item. */
 export const maxAttachments = 10;
-/** GeneratePresignedUrlsRequestValidator.MaxFileSizeBytes (100 MiB). */
-export const presignValidatorMaxBytes = 100 * 1024 * 1024;
+// MediaUploadPolicy.MaxFileSizeBytes: the presign validator and the signer share it (#477).
+export const presignValidatorMaxBytes = 150 * 1024 * 1024;
 
 export function normalizeContentType(type: string) {
   const t = type.trim().toLowerCase();
@@ -65,10 +65,9 @@ export function attachmentList(media: { key: string; type: string }[]) {
 }
 
 /**
- * Storage settings for presigned uploads. S3Service signs `Cache-Control`,
- * `x-amz-meta-cache-control` and `x-amz-meta-max-size` from AwsS3__CacheControl and
- * AwsS3__MaxFileSize, so the browser must send those exact deployed values. The local upload limit
- * is separate: the smaller of the presign validator limit and the signer limit.
+ * Storage settings for presigned uploads. Since #477 the API returns every signed header value
+ * with the presigned URL and the upload echoes those; these build settings are the fallback for
+ * an API that doesn't. The local upload limit is the smaller of the API's limit and the setting.
  */
 export type MediaPolicy = {
   storage: string;
@@ -84,7 +83,7 @@ export type MediaSettings = {
 };
 
 // Printable ASCII without surrounding whitespace: fetch and SigV4 both trim header values.
-function headerValue(value: string) {
+export function headerValue(value: string) {
   if (
     !value.length ||
     value.length > 256 ||

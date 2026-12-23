@@ -27,4 +27,10 @@ public sealed class PresignedUrlResponse
     ///     This key should be used to reference the uploaded file after the upload completes.
     /// </remarks>
     public string Key { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the headers the upload must send with exactly these values: every header the URL was signed
+    ///     with apart from <c>host</c> (#477). Empty for download URLs.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Headers { get; set; } = new Dictionary<string, string>();
 }
