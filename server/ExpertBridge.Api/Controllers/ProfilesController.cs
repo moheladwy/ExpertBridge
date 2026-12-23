@@ -44,9 +44,13 @@ public sealed class ProfilesController : ControllerBase
     /// </summary>
     /// <returns>The <see cref="ProfileResponse" />for the authenticated user.</returns>
     /// <response code="200">Returns the user's profile.</response>
-    /// <response code="401">If the user is not authenticated.</response>
-    /// <response code="404">If the user's profile is not found.</response>
-    /// <exception cref="UnauthorizedGetMyProfileException">Thrown when the user profile is not found.</exception>
+    /// <response code="401">If the request is not authenticated (missing, invalid or expired token).</response>
+    /// <response code="409">
+    ///     If the session is valid but has no provisioned profile yet: problem <c>code</c>
+    ///     <c>profile_not_provisioned</c>, with <c>Retry-After</c>. Provision with <c>PUT /api/users</c>, then retry.
+    /// </response>
+    /// <exception cref="UnauthorizedException">Thrown when the request is not authenticated.</exception>
+    /// <exception cref="ProfileNotProvisionedException">Thrown when the session has no provisioned profile yet.</exception>
     /// <exception cref="OperationCanceledException">Thrown when the operation is canceled via the cancellation token.</exception>
     [HttpGet]
     public async Task<ProfileResponse> GetProfile(CancellationToken cancellationToken = default)

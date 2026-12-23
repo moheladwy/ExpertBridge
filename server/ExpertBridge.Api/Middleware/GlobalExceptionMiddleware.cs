@@ -11,6 +11,9 @@ namespace ExpertBridge.Api.Middleware;
 
 internal sealed class GlobalExceptionMiddleware
 {
+    /// <summary>Seconds a client should wait before retrying after <c>profile_not_provisioned</c>.</summary>
+    internal const string ProfileNotProvisionedRetryAfterSeconds = "2";
+
     private readonly RequestDelegate _next;
 
     public GlobalExceptionMiddleware(RequestDelegate next)
@@ -48,24 +51,23 @@ internal sealed class GlobalExceptionMiddleware
             await Results.NotFound(ex.Message)
                 .ExecuteAsync(httpContext);
         }
-        catch (UnauthorizedGetMyProfileException ex)
+        catch (ProfileNotProvisionedException ex)
         {
-            Log.Error(
-                ex,
-                "Could not process the request with TraceId: {TraceId}\n" +
-                "Endpoint: {Endpoint}\n" +
-                "Exception: {Exception}\n" +
-                "TargetSite: {TargetSite}",
-                Activity.Current?.Id,
+            // An account state, not an authentication failure: the token is valid, so this is never a 401 (#476).
+            Log.Warning(
+                "Request {Endpoint} with TraceId: {TraceId} has a valid session without a provisioned profile.",
                 httpContext.GetEndpoint()?.DisplayName,
-                ex.Message,
-                ex.TargetSite);
+                Activity.Current?.Id);
 
+            httpContext.Response.Headers.RetryAfter = ProfileNotProvisionedRetryAfterSeconds;
             await Results.Problem(
                     ex.Message,
-                    title: "You are not authorized to get your profile.",
-                    statusCode: StatusCodes.Status419AuthenticationTimeout,
-                    extensions: new Dictionary<string, object?> { { "traceId", Activity.Current?.Id } }
+                    title: "Profile not provisioned.",
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?>
+                    {
+                        { "code", ProfileNotProvisionedException.Code }, { "traceId", Activity.Current?.Id }
+                    }
                 )
                 .ExecuteAsync(httpContext);
         }

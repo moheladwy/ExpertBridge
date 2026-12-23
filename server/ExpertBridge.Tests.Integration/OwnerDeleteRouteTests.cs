@@ -63,8 +63,8 @@ public sealed class OwnerDeleteRouteTests(PostgresFixture database)
         using var sync = await api.PutUserAsync(token, legacy.Email, legacy.Subject);
         sync.StatusCode.ShouldBe(HttpStatusCode.OK, await sync.Content.ReadAsStringAsync());
 
-        await ExpectAsync(api, path, token, HttpStatusCode.Unauthorized);
-        await ExpectAsync(api, path + "-missing", token, HttpStatusCode.Unauthorized);
+        await ExpectAsync(api, path, token, HttpStatusCode.Forbidden);
+        await ExpectAsync(api, path + "-missing", token, HttpStatusCode.Forbidden);
         await AssertUnaffectedAsync(kind, targetId);
     }
 
@@ -171,9 +171,10 @@ public sealed class OwnerDeleteRouteTests(PostgresFixture database)
         var subject = rejection is FallbackRejection.ProviderIdMismatch or FallbackRejection.AccountBoundElsewhere
             ? Guid.NewGuid().ToString("N") : owner.Subject;
         var token = api.Token(subject, email, emailVerified: rejection != FallbackRejection.UnverifiedEmail);
-        var code = rejection == FallbackRejection.UnverifiedEmail ? null : VerificationRequired;
-        await ExpectAsync(api, path, token, HttpStatusCode.Unauthorized, code);
-        await ExpectAsync(api, path + "-missing", token, HttpStatusCode.Unauthorized, code);
+        // An unverified email is rejected as a bad session (bare 401); every other case is the coded 403.
+        var expected = rejection == FallbackRejection.UnverifiedEmail ? HttpStatusCode.Unauthorized : HttpStatusCode.Forbidden;
+        await ExpectAsync(api, path, token, expected);
+        await ExpectAsync(api, path + "-missing", token, expected);
         await AssertUnaffectedAsync(kind, targetId);
     }
 
@@ -197,7 +198,7 @@ public sealed class OwnerDeleteRouteTests(PostgresFixture database)
 
         // The token's identity is bound, so its email (now the legacy owner's) is never consulted.
         var token = api.Token(bound.Subject, legacy.Email);
-        await ExpectAsync(api, path, token, boundProfileDeleted ? HttpStatusCode.Unauthorized : HttpStatusCode.NoContent);
+        await ExpectAsync(api, path, token, boundProfileDeleted ? HttpStatusCode.Forbidden : HttpStatusCode.NoContent);
         await AssertUnaffectedAsync(kind, targetId);
     }
 
@@ -221,36 +222,35 @@ public sealed class OwnerDeleteRouteTests(PostgresFixture database)
         foreach (var token in rejected)
         {
             // Missing, expired or otherwise invalid sessions are a generic 401: the client asks to sign in again.
-            await ExpectAsync(api, path, token, HttpStatusCode.Unauthorized, unauthorizedCode: null);
+            await ExpectAsync(api, path, token, HttpStatusCode.Unauthorized);
         }
 
         // The global email-verified middleware rejects an unverified email first, also without the account code.
-        await ExpectAsync(api, path, api.Token(owner.Subject, owner.Email, emailVerified: false), HttpStatusCode.Unauthorized,
-            unauthorizedCode: null);
+        await ExpectAsync(api, path, api.Token(owner.Subject, owner.Email, emailVerified: false), HttpStatusCode.Unauthorized);
 
         await AssertUnaffectedAsync(kind, targetId);
     }
 
-    /// <summary>The 401 code for a signed-in caller whose account cannot be resolved (as opposed to a bad/expired token).</summary>
+    /// <summary>
+    ///     The 403 code for a signed-in caller whose account cannot be resolved. A 401 always means a bad, expired or
+    ///     unverified session and never carries it (#476).
+    /// </summary>
     private const string VerificationRequired = "account_verification_required";
 
-    private static async Task ExpectAsync(OwnerDeleteApi api, string path, string? token, HttpStatusCode expected,
-        string? unauthorizedCode = VerificationRequired)
+    private static async Task ExpectAsync(OwnerDeleteApi api, string path, string? token, HttpStatusCode expected)
     {
         using var response = await api.SendAsync(HttpMethod.Delete, path, token);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.ShouldBe(expected, body);
         if (expected == HttpStatusCode.Unauthorized)
         {
-            if (unauthorizedCode is null)
-            {
-                body.ShouldNotContain(VerificationRequired);
-            }
-            else
-            {
-                using var json = System.Text.Json.JsonDocument.Parse(body);
-                json.RootElement.GetProperty("code").GetString().ShouldBe(unauthorizedCode);
-            }
+            body.ShouldNotContain(VerificationRequired);
+        }
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            json.RootElement.GetProperty("code").GetString().ShouldBe(VerificationRequired);
+            json.RootElement.GetProperty("status").GetInt32().ShouldBe(403);
         }
         if (expected == HttpStatusCode.NoContent)
         {

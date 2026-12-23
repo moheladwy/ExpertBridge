@@ -128,6 +128,53 @@ test("419 permits one binding attempt and a single authoritative reread, not a m
     );
   }
 });
+test("the API's coded 409 for an unprovisioned session (#476) recovers like 419", async () => {
+  const { SessionOwner } = await import("../src/browser/session");
+  const { bootstrap } = await import("../src/browser/bootstrap");
+  const unprovisioned = () =>
+    Response.json(
+      { status: 409, code: "profile_not_provisioned" },
+      { status: 409, headers: { "Retry-After": "2" } },
+    );
+  for (const [replies, kind, sent] of [
+    [
+      [
+        unprovisioned,
+        () => Response.json(profile),
+        () => Response.json(profile),
+      ],
+      "ready",
+      ["GET", "PUT", "GET"],
+    ],
+    [
+      [unprovisioned, () => Response.json({}, { status: 409 }), unprovisioned],
+      "conflict",
+      ["GET", "PUT", "GET"],
+    ],
+    [
+      [() => Response.json({ title: "Conflict" }, { status: 409 })],
+      "conflict",
+      ["GET"],
+    ],
+  ] as const) {
+    const attempts: string[] = [];
+    const result = await bootstrap(
+      new SessionOwner().begin(identity("one")),
+      origin,
+      {
+        send: async (r) => {
+          attempts.push(r.method);
+          return (
+            replies[attempts.length - 1] ??
+            (() => new Response(null, { status: 500 }))
+          )();
+        },
+      },
+    );
+    assert.equal(result.kind, kind);
+    assert.deepEqual(attempts, sent);
+  }
+});
 test("switch while provisioning cancels A without a follow-up read or a stale result for B", async () => {
   const { SessionOwner, ExpiredSession } =
     await import("../src/browser/session");

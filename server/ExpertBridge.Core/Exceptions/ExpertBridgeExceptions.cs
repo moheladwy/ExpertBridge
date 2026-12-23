@@ -353,33 +353,34 @@ public class UnauthorizedException : Exception
 }
 
 /// <summary>
-///     Represents an exception that is thrown when attempting to access a user's profile without proper authentication.
+///     Thrown when a request carries a valid session that is not (yet) bound to an application user with a profile.
 /// </summary>
-public sealed class UnauthorizedGetMyProfileException : UnauthorizedException
+/// <remarks>
+///     This is an account state, not an authentication failure: the global exception middleware answers
+///     <c>409 Conflict</c> with problem <c>code</c> <see cref="Code" /> and a <c>Retry-After</c> hint. The client
+///     provisions the account (<c>PUT /api/users</c>) or waits for a provisioning call in flight, then retries.
+///     A bare 401 stays reserved for a missing, invalid or expired token.
+/// </remarks>
+public sealed class ProfileNotProvisionedException : Exception
 {
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="UnauthorizedGetMyProfileException" /> class.
-    /// </summary>
-    public UnauthorizedGetMyProfileException()
+    /// <summary>The problem <c>code</c> clients match on.</summary>
+    public const string Code = "profile_not_provisioned";
+
+    /// <summary>Initializes a new instance of the <see cref="ProfileNotProvisionedException" /> class.</summary>
+    public ProfileNotProvisionedException() : base("The signed-in account has no provisioned profile yet.")
     {
     }
 
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="UnauthorizedGetMyProfileException" /> class with a specified error
-    ///     message.
-    /// </summary>
+    /// <summary>Initializes a new instance with a specified error message.</summary>
     /// <param name="message">The message that describes the error.</param>
-    public UnauthorizedGetMyProfileException(string message) : base(message)
+    public ProfileNotProvisionedException(string message) : base(message)
     {
     }
 
-    /// <summary>
-    ///     Initializes a new instance of the <see cref="UnauthorizedGetMyProfileException" /> class with a specified error
-    ///     message and inner exception.
-    /// </summary>
+    /// <summary>Initializes a new instance with a specified error message and inner exception.</summary>
     /// <param name="message">The message that describes the error.</param>
     /// <param name="innerException">The exception that is the cause of the current exception.</param>
-    public UnauthorizedGetMyProfileException(string? message, Exception? innerException) : base(message, innerException)
+    public ProfileNotProvisionedException(string? message, Exception? innerException) : base(message, innerException)
     {
     }
 }

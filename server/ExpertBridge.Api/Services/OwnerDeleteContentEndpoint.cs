@@ -42,8 +42,9 @@ public sealed class OwnerDeleteContentEndpoint(ExpertBridgeDbContext db, OwnerDe
     }
 
     /// <summary>
-    ///     The 401 problem <c>code</c> for a valid, email-verified session that resolves to no single bound or unambiguous
-    ///     account. Clients show the "needs verification" message only for this code; other 401s mean the session is bad.
+    ///     The 403 problem <c>code</c> for a valid, email-verified session that resolves to no single bound or unambiguous
+    ///     account. It is a 403, not a 401: the session is fine and must not be signed out. A 401 from this endpoint is
+    ///     always a missing, invalid, expired or unverified session, with no code.
     /// </summary>
     public const string VerificationRequiredCode = "account_verification_required";
 
@@ -51,11 +52,11 @@ public sealed class OwnerDeleteContentEndpoint(ExpertBridgeDbContext db, OwnerDe
     {
         var problem = new ProblemDetails
         {
-            Status = StatusCodes.Status401Unauthorized,
+            Status = StatusCodes.Status403Forbidden,
             Title = "Account verification required."
         };
         problem.Extensions["code"] = VerificationRequiredCode;
-        return new ObjectResult(problem) { StatusCode = StatusCodes.Status401Unauthorized };
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status403Forbidden };
     }
 
     /// <summary>Returns the stable application <see cref="User" /> ID, or null when the caller cannot be resolved.</summary>

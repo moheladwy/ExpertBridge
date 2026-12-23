@@ -32,6 +32,7 @@ const baseQueryWithRetry = retry(
     }
 
     if (
+      result.error?.status === 403 || // forbidden, e.g. owner delete's account-verification refusal
       result.error?.status === 404 ||
       result.error?.status === 400 ||
       result.error?.status === 429 || // too many requests

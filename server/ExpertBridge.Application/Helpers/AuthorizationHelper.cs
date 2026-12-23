@@ -1,5 +1,6 @@
 ﻿using System.Security.Claims;
 using ExpertBridge.Core.Entities.Users;
+using ExpertBridge.Core.Exceptions;
 using ExpertBridge.Data.DatabaseContexts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -79,6 +80,30 @@ public sealed class AuthorizationHelper
         var user = await UsersForPrincipal(_dbContext, _httpContextAccessor.HttpContext?.User)
             .Include(u => u.Profile)
             .FirstOrDefaultAsync();
+        return user;
+    }
+
+    /// <summary>
+    ///     Retrieves the current user and their profile, or explains why there is none.
+    /// </summary>
+    /// <returns>The current <see cref="User" />, with a non-null <see cref="User.Profile" />.</returns>
+    /// <exception cref="UnauthorizedException">The request is not authenticated (no or invalid token).</exception>
+    /// <exception cref="ProfileNotProvisionedException">
+    ///     The session is valid but resolves to no user with a profile yet (an account state, answered as 409).
+    /// </exception>
+    public async Task<User> GetCurrentUserWithProfileOrThrowAsync()
+    {
+        if (_httpContextAccessor.HttpContext?.User.Identity?.IsAuthenticated != true)
+        {
+            throw new UnauthorizedException("User is not authenticated.");
+        }
+
+        var user = await GetCurrentUserAsync();
+        if (user?.Profile == null)
+        {
+            throw new ProfileNotProvisionedException();
+        }
+
         return user;
     }
 

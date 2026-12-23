@@ -76,6 +76,8 @@ internal sealed class OwnerDeleteApi : IAsyncDisposable
             sp.GetRequiredService<ILogger<PostService>>(), null!, null!, null!, null!));
         builder.Services.AddScoped(sp => new CommentService(sp.GetRequiredService<ExpertBridgeDbContext>(), null!, null!, null!,
             sp.GetRequiredService<ILogger<CommentService>>(), null!, null!, null!));
+        builder.Services.AddScoped(sp => new ProfileService(sp.GetRequiredService<ExpertBridgeDbContext>(),
+            sp.GetRequiredService<ILogger<ProfileService>>(), null!, null!, null!, sp.GetRequiredService<AuthorizationHelper>()));
 
         var app = builder.Build();
         app.UseMiddleware<GlobalExceptionMiddleware>();
