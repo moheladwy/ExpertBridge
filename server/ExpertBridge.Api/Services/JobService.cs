@@ -327,16 +327,15 @@ public sealed partial class JobService
     ///     **Filter Criteria:**
     ///     - AuthorId = userProfile.Id (offers created by this user)
     ///     - IsDeclined = false (not declined)
-    ///     - IsAccepted = false (not accepted)
+    ///     Accepted offers stay listed with their <c>JobId</c>, so the hirer can open the project (#479).
     ///     **Use Case:**
-    ///     Displays offers awaiting contractor response in client's dashboard.
+    ///     Displays the client's pending and accepted offers in their dashboard.
     /// </remarks>
     public async Task<List<JobOfferResponse>> GetMyOffersAsync(Profile userProfile)
     {
         var offers = await _dbContext.JobOffers
             .Include(o => o.Worker)
-            .Where(o => o.AuthorId == userProfile.Id
-                        && !o.IsDeclined && !o.IsAccepted)
+            .Where(o => o.AuthorId == userProfile.Id && !o.IsDeclined)
             .SelectJobOfferResponseFromEntity()
             .ToListAsync();
 
@@ -405,7 +404,7 @@ public sealed partial class JobService
         {
             throw new ValidationException([
                 new FluentValidation.Results.ValidationFailure(nameof(request.Status),
-                    $"Status must be \"{OfferAccepted}\" or \"{OfferDeclined}\".")
+                    $"Status must be \"{OfferDeclined}\"; accept with PATCH /api/jobs/offers/{{offerId}}/accept.")
             ]);
         }
 

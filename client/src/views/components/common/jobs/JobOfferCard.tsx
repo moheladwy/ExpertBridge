@@ -108,7 +108,18 @@ const JobOfferCard = ({
 					{offer.description}
 				</p>
 				<div className="flex gap-2 flex-wrap">
-					{type === "received" && onStatusUpdate && (
+					{offer.isAccepted && offer.jobId && (
+						<Button
+							size="sm"
+							variant="default"
+							onClick={() => navigate(`/my-jobs/${offer.jobId}`)}
+							className="flex items-center gap-1.5 rounded-full px-4"
+						>
+							<CheckCircle className="h-4 w-4" />
+							Open project
+						</Button>
+					)}
+					{type === "received" && onStatusUpdate && !offer.isAccepted && (
 						<>
 							<Button
 								size="sm"
@@ -141,7 +152,7 @@ const JobOfferCard = ({
 							</Button>
 						</>
 					)}
-					{type === "sent" && onDelete && (
+					{type === "sent" && onDelete && !offer.isAccepted && (
 						<Button
 							size="sm"
 							variant="destructive"

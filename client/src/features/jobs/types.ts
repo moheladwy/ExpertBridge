@@ -16,6 +16,10 @@ export interface JobOfferResponse {
 	area: string;
 	createdAt: string;
 	author: Author;
+	isAccepted?: boolean;
+	isDeclined?: boolean;
+	/** The project an accepted offer created (#479). */
+	jobId?: string | null;
 }
 
 export interface JobResponse {
