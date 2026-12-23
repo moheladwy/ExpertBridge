@@ -112,9 +112,20 @@ public sealed class UserService
     /// <returns>The binding, with outcome <c>unchanged</c>.</returns>
     /// <exception cref="UnauthorizedException">The request is not authenticated.</exception>
     /// <exception cref="ProfileNotProvisionedException">The session has no bound user with a profile.</exception>
-    internal async Task<UserBindingResponse> GetBindingAsync()
+    internal async Task<UserBindingResponse> GetBindingAsync(VerifiedFirebaseIdentity identity)
     {
-        var user = await _authHelper.GetCurrentUserWithProfileOrThrowAsync();
+        ArgumentNullException.ThrowIfNull(identity);
+
+        // Only the exact issuer and subject: an unbound legacy account that merely shares the email is not a binding.
+        var user = await AuthorizationHelper.UsersBoundTo(_dbContext, identity)
+            .AsNoTracking()
+            .Include(u => u.Profile)
+            .FirstOrDefaultAsync();
+        if (user?.Profile == null)
+        {
+            throw new ProfileNotProvisionedException();
+        }
+
         return UserBindingResult.Bound(user, UserBindingResponse.Unchanged).ToResponse();
     }
 
@@ -157,6 +168,15 @@ public sealed class UserService
             return await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 
+        // An account bound to exactly this identity but soft-deleted is account_deleted, whatever the email is now.
+        if (await _dbContext.Users.IgnoreQueryFilters().AnyAsync(u => u.IsDeleted &&
+                u.FirebaseIdentityBinding != null &&
+                u.FirebaseIdentityBinding.Issuer == identity.FirebaseIssuer &&
+                u.FirebaseIdentityBinding.Subject == identity.FirebaseSubject, cancellationToken))
+        {
+            return UserBindingResult.Refused(UserBindingProblemCodes.AccountDeleted);
+        }
+
         // Historical email and ProviderId can identify a collision, but neither establishes a Firebase binding.
         // Include inactive users and compare case variants conservatively rather than creating replacements.
         var comparableEmail = email.ToLowerInvariant();
@@ -166,6 +186,13 @@ public sealed class UserService
             .Take(2).ToListAsync(cancellationToken);
         if (emailMatches.Count != 0)
         {
+            // Every email-matched path needs a proven address; until then, reveal nothing about the other account's
+            // state (deleted, ambiguous or bound elsewhere).
+            if (!identity.IsEmailVerified)
+            {
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailNotVerified);
+            }
+
             var user = emailMatches[0];
             if (emailMatches.Count != 1 || !string.Equals(user.Email, email, StringComparison.Ordinal))
             {
@@ -181,11 +208,6 @@ public sealed class UserService
             if (binding != null && (binding.Issuer != identity.FirebaseIssuer || binding.Subject != identity.FirebaseSubject))
             {
                 return UserBindingResult.Refused(UserBindingProblemCodes.EmailBoundToOtherIdentity);
-            }
-
-            if (binding == null && !identity.IsEmailVerified)
-            {
-                return UserBindingResult.Refused(UserBindingProblemCodes.EmailNotVerified);
             }
 
             // Preserve legacy profile sync with a verified email, but do not change its provider or create a binding.
@@ -223,14 +245,22 @@ public sealed class UserService
             await _dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException
-            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_Users_Email" or "IX_Users_ProviderId" or
-                "IX_FirebaseIdentityBindings_Issuer_Subject" })
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_Users" or "IX_Users_Email" or
+                "IX_Users_ProviderId" or "IX_FirebaseIdentityBindings_Issuer_Subject" })
         {
             // Concurrent registration or commit retry: resolve only the authenticated pair, never the colliding fields.
             _dbContext.ChangeTracker.Clear();
             existing = await boundUsers.SingleOrDefaultAsync(cancellationToken);
+            // A retried commit that had in fact succeeded finds the row this call inserted: that is a creation.
+            if (existing != null && existing.Id == newUser.Id)
+            {
+                return UserBindingResult.Bound(existing, UserBindingResponse.Created);
+            }
+
             return existing == null
-                ? UserBindingResult.Refused(UserBindingProblemCodes.EmailBoundToOtherIdentity)
+                ? UserBindingResult.Refused(identity.IsEmailVerified
+                    ? UserBindingProblemCodes.EmailBoundToOtherIdentity
+                    : UserBindingProblemCodes.EmailNotVerified)
                 : await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 

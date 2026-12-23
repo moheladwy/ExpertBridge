@@ -41,7 +41,8 @@ public sealed class EmailVerifiedMiddleware
 
     private static bool IsAccountBindingRequest(HttpRequest request)
     {
-        var path = request.Path.Value;
+        // Routing ignores a trailing slash, so the exemption must too.
+        var path = request.Path.Value?.TrimEnd('/');
         if (string.IsNullOrEmpty(path))
         {
             return false;
