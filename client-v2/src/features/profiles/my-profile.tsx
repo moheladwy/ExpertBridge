@@ -243,9 +243,11 @@ function Editor({
             member.session,
             member.origin,
             sent,
+            undefined,
+            base,
           );
           draft.discard();
-          done(saved, unsavedFields(sent, saved));
+          done(saved, unsavedFields(sent, saved, base));
         } catch (error) {
           const { failureCopy, ApiFailure } = await import("@/browser/api");
           setMessage(

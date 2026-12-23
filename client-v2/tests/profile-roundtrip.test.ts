@@ -154,6 +154,30 @@ test("J32: only the username can't be cleared; clearing job title or bio sends a
   assert.equal(Object.hasOwn(body, "username"), false);
 });
 
+test("untouched job title and bio are left out, so a newer value saved elsewhere survives (#472)", () => {
+  const own = contract.projectOwnProfile(stored);
+  const base = contract.toProfileForm({ ...own, bio: "", jobTitle: "" });
+  const untouched = contract.profileBody(
+    { ...base, firstName: "Renamed" },
+    base,
+  );
+  assert.equal(Object.hasOwn(untouched, "bio"), false);
+  assert.equal(Object.hasOwn(untouched, "jobTitle"), false);
+  const edited = contract.profileBody({ ...base, bio: "New bio" }, base);
+  assert.equal(edited.bio, "New bio");
+  const filled = contract.toProfileForm(own);
+  assert.equal(contract.profileBody({ ...filled, bio: " " }, filled).bio, "");
+  // Left-out fields aren't reported as unsaved whatever the readback holds.
+  assert.deepEqual(
+    contract.unsavedFields(
+      { ...base, firstName: "Renamed" },
+      { ...own, firstName: "Renamed" },
+      base,
+    ),
+    [],
+  );
+});
+
 test("J32: a readback that ignored a change is reported, not called saved", () => {
   const own = contract.projectOwnProfile(stored);
   const sent = {
