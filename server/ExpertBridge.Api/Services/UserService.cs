@@ -1,6 +1,7 @@
 ﻿using ExpertBridge.Application.Helpers;
 using ExpertBridge.Contract.Messages;
 using ExpertBridge.Contract.Requests.UpdateUserRequest;
+using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.Profiles;
 using ExpertBridge.Core.Entities.Users;
 using ExpertBridge.Core.Exceptions;
@@ -105,6 +106,30 @@ public sealed class UserService
     }
 
     /// <summary>
+    ///     Reads the caller's account binding without writing anything (<c>GET /api/users/binding</c>), so a client
+    ///     can confirm a binding after a lost <c>PUT /api/users</c> reply instead of replaying the write.
+    /// </summary>
+    /// <returns>The binding, with outcome <c>unchanged</c>.</returns>
+    /// <exception cref="UnauthorizedException">The request is not authenticated.</exception>
+    /// <exception cref="ProfileNotProvisionedException">The session has no bound user with a profile.</exception>
+    internal async Task<UserBindingResponse> GetBindingAsync(VerifiedFirebaseIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+
+        // Only the exact issuer and subject: an unbound legacy account that merely shares the email is not a binding.
+        var user = await AuthorizationHelper.UsersBoundTo(_dbContext, identity)
+            .AsNoTracking()
+            .Include(u => u.Profile)
+            .FirstOrDefaultAsync();
+        if (user?.Profile == null)
+        {
+            throw new ProfileNotProvisionedException();
+        }
+
+        return UserBindingResult.Bound(user, UserBindingResponse.Unchanged).ToResponse();
+    }
+
+    /// <summary>
     ///     Updates a user entity in the database based on the provided request data.
     /// </summary>
     /// <param name="request">
@@ -113,7 +138,8 @@ public sealed class UserService
     /// <param name="identity">The validated Firebase identity, never request data.</param>
     /// <param name="cancellationToken">The request cancellation token.</param>
     /// <returns>
-    ///     The updated user entity, or null if an ambiguous or unavailable account needs reconciliation.
+    ///     The bound user with what this call did (<c>created</c>, <c>updated</c> or <c>unchanged</c>), or the
+    ///     <see cref="UserBindingProblemCodes" /> code of the refusal when an account needs reconciliation.
     /// </returns>
     /// <exception cref="System.ArgumentNullException">
     ///     Thrown when the provided request is null.
@@ -123,7 +149,7 @@ public sealed class UserService
     /// </exception>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1304:Specify CultureInfo",
         Justification = "EF translates parameterless ToLower to PostgreSQL lower for detecting legacy case variants.")]
-    internal async Task<User?> UpdateUserAsync(UpdateUserRequest request, VerifiedFirebaseIdentity identity,
+    internal async Task<UserBindingResult> UpdateUserAsync(UpdateUserRequest request, VerifiedFirebaseIdentity identity,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -142,6 +168,15 @@ public sealed class UserService
             return await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 
+        // An account bound to exactly this identity but soft-deleted is account_deleted, whatever the email is now.
+        if (await _dbContext.Users.IgnoreQueryFilters().AnyAsync(u => u.IsDeleted &&
+                u.FirebaseIdentityBinding != null &&
+                u.FirebaseIdentityBinding.Issuer == identity.FirebaseIssuer &&
+                u.FirebaseIdentityBinding.Subject == identity.FirebaseSubject, cancellationToken))
+        {
+            return UserBindingResult.Refused(UserBindingProblemCodes.AccountDeleted);
+        }
+
         // Historical email and ProviderId can identify a collision, but neither establishes a Firebase binding.
         // Include inactive users and compare case variants conservatively rather than creating replacements.
         var comparableEmail = email.ToLowerInvariant();
@@ -151,21 +186,28 @@ public sealed class UserService
             .Take(2).ToListAsync(cancellationToken);
         if (emailMatches.Count != 0)
         {
-            var user = emailMatches[0];
-            if (emailMatches.Count != 1 || user.IsDeleted || !string.Equals(user.Email, email, StringComparison.Ordinal))
+            // Every email-matched path needs a proven address; until then, reveal nothing about the other account's
+            // state (deleted, ambiguous or bound elsewhere).
+            if (!identity.IsEmailVerified)
             {
-                return null;
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailNotVerified);
+            }
+
+            var user = emailMatches[0];
+            if (emailMatches.Count != 1 || !string.Equals(user.Email, email, StringComparison.Ordinal))
+            {
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailAmbiguous);
+            }
+
+            if (user.IsDeleted)
+            {
+                return UserBindingResult.Refused(UserBindingProblemCodes.AccountDeleted);
             }
 
             var binding = user.FirebaseIdentityBinding;
             if (binding != null && (binding.Issuer != identity.FirebaseIssuer || binding.Subject != identity.FirebaseSubject))
             {
-                return null;
-            }
-
-            if (binding == null && !identity.IsEmailVerified)
-            {
-                return null;
+                return UserBindingResult.Refused(UserBindingProblemCodes.EmailBoundToOtherIdentity);
             }
 
             // Preserve legacy profile sync with a verified email, but do not change its provider or create a binding.
@@ -203,13 +245,23 @@ public sealed class UserService
             await _dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException
-            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_Users_Email" or "IX_Users_ProviderId" or
-                "IX_FirebaseIdentityBindings_Issuer_Subject" })
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_Users" or "IX_Users_Email" or
+                "IX_Users_ProviderId" or "IX_FirebaseIdentityBindings_Issuer_Subject" })
         {
             // Concurrent registration or commit retry: resolve only the authenticated pair, never the colliding fields.
             _dbContext.ChangeTracker.Clear();
             existing = await boundUsers.SingleOrDefaultAsync(cancellationToken);
-            return existing == null ? null : await UpdateExistingAsync(existing, request, identity, cancellationToken);
+            // A retried commit that had in fact succeeded finds the row this call inserted: that is a creation.
+            if (existing != null && existing.Id == newUser.Id)
+            {
+                return UserBindingResult.Bound(existing, UserBindingResponse.Created);
+            }
+
+            return existing == null
+                ? UserBindingResult.Refused(identity.IsEmailVerified
+                    ? UserBindingProblemCodes.EmailBoundToOtherIdentity
+                    : UserBindingProblemCodes.EmailNotVerified)
+                : await UpdateExistingAsync(existing, request, identity, cancellationToken);
         }
 
         if (string.IsNullOrWhiteSpace(request.ProfilePictureUrl))
@@ -218,15 +270,15 @@ public sealed class UserService
                 cancellationToken);
         }
 
-        return newUser;
+        return UserBindingResult.Bound(newUser, UserBindingResponse.Created);
     }
 
-    private async Task<User?> UpdateExistingAsync(User user, UpdateUserRequest request, VerifiedFirebaseIdentity identity,
-        CancellationToken cancellationToken)
+    private async Task<UserBindingResult> UpdateExistingAsync(User user, UpdateUserRequest request,
+        VerifiedFirebaseIdentity identity, CancellationToken cancellationToken)
     {
         if (user.Profile is null || user.Profile.IsDeleted)
         {
-            return null;
+            return UserBindingResult.Refused(UserBindingProblemCodes.ProfileDeleted);
         }
 
         user.PhoneNumber = request.PhoneNumber ?? user.PhoneNumber;
@@ -238,8 +290,14 @@ public sealed class UserService
             user.Profile.ProfilePictureUrl = request.ProfilePictureUrl;
         }
 
+        // A repeat of the same sync writes nothing and says so.
+        if (!_dbContext.ChangeTracker.HasChanges())
+        {
+            return UserBindingResult.Bound(user, UserBindingResponse.Unchanged);
+        }
+
         await _dbContext.SaveChangesAsync(cancellationToken);
-        return user;
+        return UserBindingResult.Bound(user, UserBindingResponse.Updated);
     }
 
     /// <summary>
