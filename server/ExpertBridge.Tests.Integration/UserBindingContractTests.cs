@@ -106,6 +106,8 @@ public sealed class UserBindingContractTests(PostgresFixture database)
                     (await db.Profiles.Where(p => p.Email == email)
                         .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsDeleted, true))).ShouldBe(1);
                 break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(code), code, "No arrangement for this refusal code.");
         }
 
         using var refused = await api.PutUserAsync(api.Token(subject, email, emailVerified), email, subject,
