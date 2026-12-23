@@ -480,6 +480,7 @@ public sealed class PostQueriesTests : IDisposable
         result.Language.ShouldBe("en");
         result.CreatedAt.ShouldNotBeNull(); // CreatedAt is auto-stamped by DbContext
         result.LastModified.ShouldBe(updatedDate);
+        result.EditedAt.ShouldBe(updatedDate);
         result.Author.ShouldNotBeNull();
         result.Author.FirstName.ShouldBe("John");
         result.Author.LastName.ShouldBe("Doe");

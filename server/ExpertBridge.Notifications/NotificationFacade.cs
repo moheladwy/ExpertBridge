@@ -63,14 +63,21 @@ public sealed class NotificationFacade
             {
                 RecipientId = comment.Post?.AuthorId ?? comment.JobPosting?.AuthorId,
                 Message = $"{comment.Author.FirstName} commented on your post: {comment.Content}",
-                ActionUrl =
-                    $"/{(comment.PostId != null ? "posts" : "jobPostings")}/{comment.PostId ?? comment.JobPostingId}/#comment-{comment.Id}",
+                ActionUrl = CommentUrl(comment),
                 IconUrl = comment.Author.ProfilePictureUrl,
                 IconActionUrl = $"/profile/{comment.AuthorId}",
                 SenderId = comment.AuthorId
             });
         }
     }
+
+    /// <summary>
+    ///     The client route of a comment's thread with the comment as fragment: <c>/posts/{id}#comment-{id}</c> or
+    ///     <c>/job/{id}#comment-{id}</c> (#469).
+    /// </summary>
+    private static string CommentUrl(Comment comment) => comment.PostId != null
+        ? $"/posts/{comment.PostId}#comment-{comment.Id}"
+        : $"/job/{comment.JobPostingId}#comment-{comment.Id}";
 
     public async Task NotifyNewReplyAsync(Comment comment)
     {
@@ -81,8 +88,7 @@ public sealed class NotificationFacade
             {
                 RecipientId = comment.Post?.AuthorId ?? comment.JobPosting?.AuthorId,
                 Message = $"{comment.Author.FirstName} replied to a comment on your post: {comment.Content}",
-                ActionUrl =
-                    $"/{(comment.PostId != null ? "posts" : "jobPostings")}/{comment.PostId ?? comment.JobPostingId}/#comment-{comment.Id}",
+                ActionUrl = CommentUrl(comment),
                 IconUrl = comment.Author.ProfilePictureUrl,
                 IconActionUrl = $"/profile/{comment.AuthorId}",
                 SenderId = comment.AuthorId
@@ -96,8 +102,7 @@ public sealed class NotificationFacade
             {
                 RecipientId = comment.ParentComment.AuthorId,
                 Message = $"{comment.Author.FirstName} replied to your comment: {comment.Content}",
-                ActionUrl =
-                    $"/{(comment.PostId != null ? "posts" : "jobPostings")}/{comment.PostId ?? comment.JobPostingId}/#comment-{comment.Id}",
+                ActionUrl = CommentUrl(comment),
                 IconUrl = comment.Author.ProfilePictureUrl,
                 IconActionUrl = $"/profile/{comment.AuthorId}",
                 SenderId = comment.AuthorId
@@ -125,8 +130,7 @@ public sealed class NotificationFacade
         {
             RecipientId = vote.Comment.AuthorId,
             Message = $"Your comment \"{vote.Comment.Content}\" recieved a new vote",
-            ActionUrl =
-                $"{(vote.Comment.PostId != null ? "posts" : "jobPostings")}/{vote.Comment.PostId ?? vote.Comment.JobPostingId}/#comment-{vote.Comment.Id}",
+            ActionUrl = CommentUrl(vote.Comment),
             IconUrl = vote.Comment.Author.ProfilePictureUrl,
             IconActionUrl = "/profile",
             SenderId = vote.ProfileId
@@ -229,7 +233,7 @@ public sealed class NotificationFacade
             Message =
                 $"Your comment has been restored after being reviewed by the site admins.\nComment: {comment.Content}",
             IconUrl = comment.Post?.Author.ProfilePictureUrl ?? comment.JobPosting?.Author.ProfilePictureUrl,
-            ActionUrl = $"/posts/{comment.PostId ?? comment.JobPostingId}/#comment-{comment.Id}"
+            ActionUrl = CommentUrl(comment)
         });
     }
 

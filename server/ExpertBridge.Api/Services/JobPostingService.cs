@@ -10,6 +10,7 @@ using ExpertBridge.Contract.Requests.MediaObject;
 using ExpertBridge.Contract.Responses;
 using ExpertBridge.Core.Entities.JobApplications;
 using ExpertBridge.Core.Entities.JobPostings;
+using ExpertBridge.Core.Entities.JobStatuses;
 using ExpertBridge.Core.Entities.JobPostingsVotes;
 using ExpertBridge.Core.Entities.Media.JobPostingMedia;
 using ExpertBridge.Core.Entities.Profiles;
@@ -893,11 +894,26 @@ public sealed class JobPostingService
                 .Select(j => j.Id)
                 .ToListAsync()).ToHashSet();
 
+        // Completed jobs each applicant worked (#478), counted in one grouped query; soft-deleted jobs don't count.
+        var applicantIds = jobPosting.JobApplications.Select(a => a.ApplicantId).Distinct().ToList();
+        var jobsDone = applicantIds.Count == 0
+            ? []
+            : await _dbContext.Jobs
+                .Where(j => applicantIds.Contains(j.WorkerId) && j.Status == JobStatusEnum.Completed)
+                .GroupBy(j => j.WorkerId)
+                .Select(g => new { WorkerId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.WorkerId, x => x.Count);
+
         return jobPosting.JobApplications
             .Select(a =>
             {
                 var response = a.SelectJobApplicationResponseFromEntity();
                 response.JobAvailable = response.JobId is not null && visibleJobIds.Contains(response.JobId);
+                if (response.Applicant is not null)
+                {
+                    response.Applicant.JobsDone = jobsDone.GetValueOrDefault(a.ApplicantId);
+                }
+
                 return response;
             })
             .ToList();

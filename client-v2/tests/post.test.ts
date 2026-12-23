@@ -85,3 +85,31 @@ test("guest projection returns only public text; binds replies to this post and 
   assert.throws(() => projectPost(id, { ...post, id: "other" }));
   assert.throws(() => projectPost(id, { ...post, title: null }));
 });
+
+test("an explicit editedAt wins over the lastModified inference (#481)", async () => {
+  const { editedTime } = await import("../src/contracts/post");
+  const created = "2026-12-01T10:00:00Z";
+  // A real edit within a minute of posting is still an edit.
+  assert.equal(
+    editedTime(created, { editedAt: "2026-12-01T10:00:20Z" }),
+    "2026-12-01T10:00:20Z",
+  );
+  // editedAt: null means never edited, whatever lastModified says.
+  assert.equal(
+    editedTime(created, {
+      editedAt: null,
+      lastModified: "2026-12-02T10:00:00Z",
+    }),
+    null,
+  );
+  assert.equal(editedTime(created, { editedAt: "garbage" }), null);
+  // An API without editedAt falls back to the 60-second inference.
+  assert.equal(
+    editedTime(created, { lastModified: "2026-12-02T10:00:00Z" }),
+    "2026-12-02T10:00:00Z",
+  );
+  assert.equal(
+    editedTime(created, { lastModified: "2026-12-01T10:00:30Z" }),
+    null,
+  );
+});

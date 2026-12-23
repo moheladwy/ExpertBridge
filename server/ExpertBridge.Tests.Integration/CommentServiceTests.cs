@@ -463,6 +463,30 @@ public sealed class CommentServiceTests
     }
 
     [Fact]
+    public async Task EditingContent_SetsEditedAt_AndANoOpEditLeavesIt()
+    {
+        // #481: a new comment has no edit time; a real edit sets it; re-sending the same content doesn't move it.
+        var s = await SeedThreadAsync(roots: 1, repliesPerRoot: 0);
+        var root = s.Id("r0");
+        await using var db = _db.CreateContext();
+        var author = await db.Profiles.AsNoTracking().SingleAsync(p => p.Id == s.AuthorId);
+        (await db.Comments.AsNoTracking().SingleAsync(c => c.Id == root)).UpdatedAt.ShouldBeNull();
+
+        var before = DateTime.UtcNow.AddSeconds(-1);
+        var edited = (await CreateService(db).EditCommentAsync(root, new() { Content = "Edited answer" }, author))
+            .ShouldNotBeNull();
+        var editedAt = edited.EditedAt.ShouldNotBeNull();
+        editedAt.ShouldBeGreaterThan(before);
+        edited.LastModified.ShouldBe(editedAt);
+
+        await using var again = _db.CreateContext();
+        var unchanged = await CreateService(again).EditCommentAsync(root, new() { Content = "Edited answer" }, author);
+        unchanged.ShouldNotBeNull().EditedAt.ShouldBe(editedAt);
+        await using var read = _db.CreateContext();
+        (await read.Comments.AsNoTracking().SingleAsync(c => c.Id == root)).UpdatedAt.ShouldBe(editedAt);
+    }
+
+    [Fact]
     public async Task VisibilityMutationDoesNotSaveVoteWhenAncestorHideCommitsAfterLookup()
     {
         var seed = await SeedThreadAsync(roots: 1, repliesPerRoot: 1);

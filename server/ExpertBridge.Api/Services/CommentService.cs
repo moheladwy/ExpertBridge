@@ -675,6 +675,7 @@ public sealed class CommentService
             var content = request.Content?.Trim();
             if (string.IsNullOrEmpty(content) || comment.Content == content) return (long?)null;
             comment.Content = content;
+            comment.UpdatedAt = DateTime.UtcNow; // the author-edit time, as for posts and job postings (#481)
             await _dbContext.SaveChangesAsync();
             return comment.ModerationGeneration;
         });

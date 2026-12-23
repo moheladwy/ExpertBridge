@@ -43,9 +43,16 @@ public sealed record PostResponse
     public DateTime? CreatedAt { get; set; }
 
     /// <summary>
-    ///     Gets or sets the date and time when the post was last modified.
+    ///     Gets or sets the date and time when the post was last modified. Same value as <see cref="EditedAt" />;
+    ///     kept for existing clients.
     /// </summary>
     public DateTime? LastModified { get; set; }
+
+    /// <summary>
+    ///     Gets or sets when the author last changed the post's content, or <see langword="null" /> if it was never
+    ///     edited (#481).
+    /// </summary>
+    public DateTime? EditedAt { get; set; }
 
     /// <summary>
     ///     Gets or sets the number of upvotes the post has received.

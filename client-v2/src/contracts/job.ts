@@ -1,5 +1,5 @@
 import {
-  editedAfter,
+  editedTime,
   projectMedia,
   projectTags,
   publicHandle,
@@ -186,7 +186,7 @@ export function projectJobPosting(v: unknown): JobPosting {
     downvotes: count(j.downvotes ?? 0),
     comments: count(j.comments ?? 0),
     tags: projectTags(j.tags, optional(j.language, 20)),
-    editedAt: editedAfter(date(j.createdAt), j.lastModified),
+    editedAt: editedTime(date(j.createdAt), j),
   };
 }
 
