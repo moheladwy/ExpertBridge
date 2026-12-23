@@ -40,6 +40,7 @@ public static class JobOfferQueries
             Budget = j.Budget,
             IsAccepted = j.IsAccepted,
             IsDeclined = j.IsDeclined,
+            JobId = j.JobId,
             CreatedAt = j.CreatedAt,
             Area = j.Area,
             Author = j.Author.SelectAuthorResponseFromProfile(),

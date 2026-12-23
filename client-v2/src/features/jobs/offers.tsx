@@ -258,11 +258,16 @@ function Inbox({ member }: { member: Member }) {
                     </button>
                   </div>
                 )}
-                {offer.state === "accepted" && (
-                  <Link className="action" href="/my-jobs">
-                    Open my jobs
-                  </Link>
-                )}
+                {offer.state === "accepted" &&
+                  (offer.jobId ? (
+                    <Link className="action" href={"/my-jobs/" + offer.jobId}>
+                      Open the project
+                    </Link>
+                  ) : (
+                    <Link className="action" href="/my-jobs">
+                      Open my jobs
+                    </Link>
+                  ))}
               </article>
             );
           })

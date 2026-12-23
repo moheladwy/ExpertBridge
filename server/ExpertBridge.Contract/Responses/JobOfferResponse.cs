@@ -44,6 +44,12 @@ public sealed class JobOfferResponse
     public bool IsDeclined { get; set; }
 
     /// <summary>
+    ///     Gets or sets the ID of the project created when the offer was accepted, or <see langword="null" /> while
+    ///     it is pending or declined. Offers are only returned to their author and worker.
+    /// </summary>
+    public string? JobId { get; set; }
+
+    /// <summary>
     ///     Gets or sets the date and time when the job offer was created.
     /// </summary>
     public DateTime? CreatedAt { get; set; }

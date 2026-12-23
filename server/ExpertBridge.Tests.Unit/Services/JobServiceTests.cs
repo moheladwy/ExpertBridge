@@ -90,16 +90,38 @@ public sealed class JobServiceTests
         firstResult.Id.ShouldBe(retryResult.Id);
         firstResult.Status.ShouldBe(JobStatusEnum.Accepted);
         firstResult.StartedAt.ShouldBeNull();
-        var offerResponse = await service.UpdateJobOfferStatusAsync(
-            offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" });
+        db.ChangeTracker.Clear();
+        // The worker's received list shows the accepted offer with its project (#479).
+        var offerResponse = (await service.GetReceivedOffersAsync(worker)).Single(o => o.Id == offer.Id);
         offerResponse.IsAccepted.ShouldBeTrue();
         offerResponse.IsDeclined.ShouldBeFalse();
+        offerResponse.JobId.ShouldBe(firstResult.Id);
         db.ChangeTracker.Clear();
         var persistedOffer = await db.JobOffers.SingleAsync(o => o.Id == offer.Id);
         persistedOffer.IsAccepted.ShouldBeTrue();
         persistedOffer.IsDeclined.ShouldBeFalse();
         db.Jobs.Count().ShouldBe(1);
         ((PublishEndpointProxy)(object)publisher).PublishedMessages.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task UpdateJobOfferStatusAsync_RefusesAcceptance_WhichOnlyTheAcceptEndpointPerforms()
+    {
+        using var db = InMemoryDbContextFixture.Create();
+        var hirer = CreateProfile("status-accept-hirer");
+        var worker = CreateProfile("status-accept-worker");
+        var offer = await SeedOfferAsync(db, hirer, worker);
+        var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
+
+        var error = await Should.ThrowAsync<FluentValidation.ValidationException>(() =>
+            service.UpdateJobOfferStatusAsync(offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" }));
+
+        error.Errors.ShouldContain(e => e.ErrorMessage.Contains("/accept", StringComparison.Ordinal));
+        db.ChangeTracker.Clear();
+        db.Jobs.Count().ShouldBe(0);
+        var persisted = await db.JobOffers.SingleAsync(o => o.Id == offer.Id);
+        persisted.IsAccepted.ShouldBeFalse();
+        (await service.GetReceivedOffersAsync(worker)).Single().JobId.ShouldBeNull();
     }
 
     [Fact]
@@ -162,7 +184,7 @@ public sealed class JobServiceTests
         var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
 
         var error = await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(() =>
-            service.UpdateJobOfferStatusAsync(offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" }));
+            service.AcceptOfferAsync(worker, offer.Id));
 
         error.Message.ShouldContain("legacy offer");
         db.Jobs.Count().ShouldBe(1);
@@ -188,7 +210,7 @@ public sealed class JobServiceTests
         var service = CreateService(db, DispatchProxy.Create<IPublishEndpoint, PublishEndpointProxy>());
 
         await Should.ThrowAsync<ExpertBridge.Core.Exceptions.BadHttpRequestException>(() =>
-            service.UpdateJobOfferStatusAsync(offer.Id, worker, new UpdateJobStatusRequest { Status = "accepted" }));
+            service.AcceptOfferAsync(worker, offer.Id));
 
         db.ChangeTracker.Clear();
         db.Jobs.Single().Id.ShouldBe(legacyJob.Id);

@@ -528,29 +528,41 @@ public sealed class CreateJobOfferRequestValidatorTests
     }
 
     [Theory]
+    [InlineData("Maadi, Cairo")]
+    [InlineData("Remote")]
     [InlineData("not-a-guid")]
-    [InlineData("123456")]
-    [InlineData("550e8400-e29b-41d4-a716")]
-    [InlineData("550e8400-e29b-41d4-a716-446655440000-extra")]
-    [InlineData("550e8400-e29b-41d4-a716-44665544000g")]
-    public async Task Should_Fail_When_Area_Is_Not_Valid_GUID(string invalidGuid)
+    public async Task Should_Pass_When_Area_Is_A_Free_Text_Location(string area)
     {
-        // Arrange
+        // The area is the location the hirer types; no API exposes area IDs (#467).
         var request = new CreateJobOfferRequest
         {
             Title = "Developer",
             Description = "Description",
-            Area = invalidGuid,
+            Area = area,
             Budget = 5000m,
             WorkerId = "660e8400-e29b-41d4-a716-446655440001"
         };
 
-        // Act
         var result = await _validator.TestValidateAsync(request);
 
-        // Assert
-        result.ShouldHaveValidationErrorFor(x => x.Area)
-            .WithErrorMessage("Area must be a valid GUID format");
+        result.ShouldNotHaveValidationErrorFor(x => x.Area);
+    }
+
+    [Fact]
+    public async Task Should_Fail_When_Area_Contains_Script_Tags()
+    {
+        var request = new CreateJobOfferRequest
+        {
+            Title = "Developer",
+            Description = "Description",
+            Area = "<script>alert(1)</script>",
+            Budget = 5000m,
+            WorkerId = "660e8400-e29b-41d4-a716-446655440001"
+        };
+
+        var result = await _validator.TestValidateAsync(request);
+
+        result.ShouldHaveValidationErrorFor(x => x.Area).WithErrorMessage("Area cannot contain HTML tags");
     }
 
     [Fact]
@@ -845,7 +857,7 @@ public sealed class CreateJobOfferRequestValidatorTests
         {
             Title = string.Empty,
             Description = "<script>xss</script>",
-            Area = "not-a-guid",
+            Area = "<b>Cairo</b>",
             Budget = -500m,
             WorkerId = "invalid"
         };

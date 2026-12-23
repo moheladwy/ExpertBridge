@@ -101,6 +101,17 @@ test("offer limits follow CreateJobOfferRequestValidator: 500 title, 1000 descri
   assert.equal(long.title.length, 500);
 });
 
+test("an accepted offer carries its project ID; anything else has none (#479)", () => {
+  const project = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  const base = { id: K, title: "t", description: "d", budget: 1, area: "A" };
+  assert.equal(
+    projectOffer({ ...base, isAccepted: true, jobId: project }).jobId,
+    project,
+  );
+  assert.equal(projectOffer({ ...base, isAccepted: true }).jobId, null);
+  assert.equal(projectOffer({ ...base, jobId: "../admin" }).jobId, null);
+});
+
 test("the typed location is sent as-is: no area ID is invented (#467)", async () => {
   const calls: Request[] = [];
   const send = async (req: Request) => {
