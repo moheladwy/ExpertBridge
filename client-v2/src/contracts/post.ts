@@ -120,6 +120,21 @@ export function editedAfter(created: string | null, modified: unknown) {
   return Date.parse(modified) - Date.parse(created) > 60_000 ? modified : null;
 }
 
+/**
+ * When the author last edited the content. The API's explicit `editedAt` (#481; null = never
+ * edited) wins; an API without it falls back to inferring an edit from `lastModified`.
+ */
+export function editedTime(
+  created: string | null,
+  row: Record<string, unknown>,
+) {
+  if (!("editedAt" in row)) return editedAfter(created, row.lastModified);
+  const edited = row.editedAt;
+  return typeof edited === "string" && !Number.isNaN(Date.parse(edited))
+    ? edited
+    : null;
+}
+
 export function projectFeedPost(value: unknown): FeedPost {
   const p = record(value);
   const id = String(p.id ?? "");
@@ -155,7 +170,7 @@ export function projectFeedPost(value: unknown): FeedPost {
       jobTitle: optional(a?.jobTitle, 80),
     },
     createdAt: created,
-    editedAt: editedAfter(created, p.lastModified),
+    editedAt: editedTime(created, p),
     upvotes: count(p.upvotes),
     downvotes: count(p.downvotes),
     replies: count(p.comments ?? 0),

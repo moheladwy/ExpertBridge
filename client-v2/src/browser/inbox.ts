@@ -14,9 +14,9 @@ export type Notice = {
   href: string | null;
 };
 // Thread parents a comment fragment may point into, with the client route each one opens.
-// The API emits /posts/:id and /jobPostings/:id (no client route serves the latter); /job and
-// /jobs are the client's own job aliases. Only the API's two spellings may be relative
-// (comment votes emit posts/:id/#comment-:id, NotificationFacade.cs:128-129).
+// The API emits /posts/:id#comment-:id and /job/:id#comment-:id (#469). Notices stored before
+// that use /jobPostings/:id/#comment-:id, and comment-vote notices were relative
+// (posts/:id/#comment-:id); only those two legacy spellings may be relative.
 const threadParents: Record<string, { route: string; relative: boolean }> = {
   posts: { route: "/posts/", relative: true },
   jobPostings: { route: "/job/", relative: true },

@@ -62,9 +62,16 @@ public record CommentResponse
     public DateTime CreatedAt { get; set; }
 
     /// <summary>
-    ///     Gets or sets the date and time when the comment was last modified.
+    ///     Gets or sets the date and time when the comment was last modified. Same value as <see cref="EditedAt" />;
+    ///     kept for existing clients.
     /// </summary>
     public DateTime? LastModified { get; set; }
+
+    /// <summary>
+    ///     Gets or sets when the author last changed the comment's content, or <see langword="null" /> if it was never
+    ///     edited (#481).
+    /// </summary>
+    public DateTime? EditedAt { get; set; }
 
     /// <summary>
     ///     Gets or sets the collection of nested reply comments.

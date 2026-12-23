@@ -250,6 +250,7 @@ public sealed class CommentQueriesTests : IDisposable
         // Assert
         result.CreatedAt.ShouldNotBe(default);
         result.LastModified.ShouldBe(new DateTime(2024, 1, 16, 14, 45, 0, DateTimeKind.Utc));
+        result.EditedAt.ShouldBe(new DateTime(2024, 1, 16, 14, 45, 0, DateTimeKind.Utc));
     }
 
     [Fact]

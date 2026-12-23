@@ -105,6 +105,7 @@ public static class JobPostingQueries
             Author = p.Author.SelectAuthorResponseFromProfile(),
             CreatedAt = p.CreatedAt.Value,
             LastModified = p.UpdatedAt,
+            EditedAt = p.UpdatedAt,
             // RelevanceScore = p.Embedding?.CosineDistance(queryEmbedding) ?? 0,
             Id = p.Id,
             Upvotes = p.Votes.Count(v => v.IsUpvote),

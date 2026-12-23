@@ -1,5 +1,5 @@
 import {
-  editedAfter,
+  editedTime,
   projectMedia,
   projectTags,
   publicHandle,
@@ -69,7 +69,7 @@ export function projectPost(id: string, value: unknown) {
     by: author(p.author).name,
     author: author(p.author),
     createdAt,
-    editedAt: editedAfter(createdAt, p.lastModified),
+    editedAt: editedTime(createdAt, p),
     votes: count(p.upvotes) - count(p.downvotes),
     tags: projectTags(p.tags, language),
   };
@@ -98,7 +98,7 @@ export function threadComment(input: unknown): ThreadComment {
     by: by.name,
     author: by,
     createdAt,
-    editedAt: editedAfter(createdAt, row.lastModified),
+    editedAt: editedTime(createdAt, row),
     content: text(row.content),
     votes: n(row.upvotes) - n(row.downvotes),
   };

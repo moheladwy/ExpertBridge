@@ -9,13 +9,15 @@ const comment = "8f5a6c1e-1b2c-4d3e-8f90-123456789abc";
 
 test("rooted and relative comment links resolve to the canonical thread anchor", () => {
   for (const [input, expected] of [
-    // NotificationFacade comment, reply and reply-to-reply notices (rooted).
+    // The links NotificationFacade emits since #469: already canonical.
+    [`/posts/${post}#comment-${comment}`, `/posts/${post}#comment-${comment}`],
+    [`/job/${job}#comment-${comment}`, `/job/${job}#comment-${comment}`],
+    // Notices stored before #469 (rooted, and relative for comment votes) still resolve.
     [`/posts/${post}/#comment-${comment}`, `/posts/${post}#comment-${comment}`],
     [
       `/jobPostings/${job}/#comment-${comment}`,
       `/job/${job}#comment-${comment}`,
     ],
-    // Comment vote notices are relative (NotificationFacade.cs:128-129).
     [`posts/${post}/#comment-${comment}`, `/posts/${post}#comment-${comment}`],
     [
       `jobPostings/${job}/#comment-${comment}`,
