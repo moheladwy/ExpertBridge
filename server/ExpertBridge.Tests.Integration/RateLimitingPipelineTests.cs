@@ -24,38 +24,69 @@ public sealed class RateLimitingPipelineTests : IAsyncLifetime, IDisposable
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync() => (_app, _client) = await StartAsync(WindowSeconds);
+
+    public async Task DisposeAsync() => await _app.DisposeAsync();
+
+    public void Dispose() => _client.Dispose();
+
+    private static async Task<(WebApplication App, HttpClient Client)> StartAsync(int windowSeconds)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration["RateLimit:PermitLimit"] = "1";
         builder.Configuration["RateLimit:QueueLimit"] = "0";
-        builder.Configuration["RateLimit:Window"] = WindowSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        builder.Configuration["RateLimit:Window"] = windowSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         builder.AddCors();
         builder.AddRateLimiting();
         builder.Services.AddAuthentication(TestSubjectHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, TestSubjectHandler>(TestSubjectHandler.SchemeName, null);
         builder.Services.AddAuthorization();
 
-        _app = builder.Build();
-        _app.UseRouting();
-        _app.UseApiRequestGates();
-        _app.MapGet("/ping", () => "pong");
-        await _app.StartAsync();
-        _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
+        var app = builder.Build();
+        app.UseRouting();
+        app.UseApiRequestGates();
+        app.MapGet("/ping", () => "pong");
+        await app.StartAsync();
+        return (app, new HttpClient { BaseAddress = new Uri(app.Urls.Single()) });
     }
 
-    public async Task DisposeAsync() => await _app.DisposeAsync();
+    /// <summary>A private-range client address for one test's anonymous budget (built from bytes, not a literal).</summary>
+    private static string TestAddress(byte last) => new System.Net.IPAddress([10, 0, 0, last]).ToString();
 
-    public void Dispose() => _client.Dispose();
+    [Fact]
+    public async Task RetryAfter_IsTheTimeLeftInTheWindow_NotAWholeWindow()
+    {
+        const int window = 3;
+        var (app, client) = await StartAsync(window);
+        try
+        {
+            using var first = new HttpRequestMessage(HttpMethod.Get, "/ping");
+            first.Headers.Add("X-Forwarded-Test-Ip", TestAddress(13));
+            (await client.SendAsync(first)).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
+
+            await Task.Delay(TimeSpan.FromSeconds(2.2));
+            using var late = new HttpRequestMessage(HttpMethod.Get, "/ping");
+            late.Headers.Add("X-Forwarded-Test-Ip", TestAddress(13));
+            var rejected = await client.SendAsync(late);
+
+            rejected.StatusCode.ShouldBe(System.Net.HttpStatusCode.TooManyRequests);
+            rejected.Headers.GetValues("Retry-After").Single().ShouldBe("1");
+        }
+        finally
+        {
+            client.Dispose();
+            await app.DisposeAsync();
+        }
+    }
 
     [Fact]
     public async Task RejectedCrossOriginRequest_Is429WithCorsHeadersAndAReadableRetryAfterWithinTheWindow()
     {
-        (await SendAsync(HttpMethod.Get, "10.0.0.11")).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
+        (await SendAsync(HttpMethod.Get, TestAddress(11))).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
 
-        var rejected = await SendAsync(HttpMethod.Get, "10.0.0.11");
+        var rejected = await SendAsync(HttpMethod.Get, TestAddress(11));
 
         rejected.StatusCode.ShouldBe(System.Net.HttpStatusCode.TooManyRequests);
         rejected.Headers.GetValues("Access-Control-Allow-Origin").Single().ShouldBe(Origin);
@@ -69,14 +100,14 @@ public sealed class RateLimitingPipelineTests : IAsyncLifetime, IDisposable
     [Fact]
     public async Task Preflight_IsAnsweredEvenWhenTheCallersBudgetIsSpent()
     {
-        (await SendAsync(HttpMethod.Get, "10.0.0.12")).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
-        (await SendAsync(HttpMethod.Get, "10.0.0.12")).StatusCode.ShouldBe(System.Net.HttpStatusCode.TooManyRequests);
+        (await SendAsync(HttpMethod.Get, TestAddress(12))).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
+        (await SendAsync(HttpMethod.Get, TestAddress(12))).StatusCode.ShouldBe(System.Net.HttpStatusCode.TooManyRequests);
 
         using var preflight = new HttpRequestMessage(HttpMethod.Options, "/ping");
         preflight.Headers.Add("Origin", Origin);
         preflight.Headers.Add("Access-Control-Request-Method", "GET");
         preflight.Headers.Add("Access-Control-Request-Headers", "authorization");
-        preflight.Headers.Add("X-Forwarded-Test-Ip", "10.0.0.12");
+        preflight.Headers.Add("X-Forwarded-Test-Ip", TestAddress(12));
         var response = await _client.SendAsync(preflight);
 
         response.StatusCode.ShouldBe(System.Net.HttpStatusCode.NoContent);

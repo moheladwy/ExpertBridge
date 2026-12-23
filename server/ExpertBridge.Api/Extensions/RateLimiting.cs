@@ -35,16 +35,15 @@ internal static class RateLimiting
         builder.Services.AddRateLimiter(options =>
         {
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
-                RateLimitPartition.GetFixedWindowLimiter(
+                RateLimitPartition.Get(
                     PartitionKey(httpContext),
-                    partition => new FixedWindowRateLimiterOptions
+                    partition => new DeadlineFixedWindowLimiter(new FixedWindowRateLimiterOptions
                     {
-                        AutoReplenishment = true,
                         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                         PermitLimit = rateLimitOptions.PermitLimit,
                         QueueLimit = rateLimitOptions.QueueLimit,
                         Window = window
-                    }));
+                    })));
 
             options.OnRejected = async (context, cancellationToken) =>
             {
