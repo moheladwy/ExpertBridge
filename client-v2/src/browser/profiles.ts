@@ -134,7 +134,8 @@ function searchTerm(query: string) {
   if (!searchable(q)) throw new ApiFailure("invalid");
   return q;
 }
-// The API applies Take(limit) without paging, so request its maximum (the legacy value).
+// The API pages search results (#480: page, X-Has-More, X-Next-Page); these read the first page
+// at its maximum size until search gets "show more" beyond it.
 const limit = String(searchLimit);
 export async function searchPosts(
   session: Session | null,

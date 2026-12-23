@@ -157,7 +157,7 @@ public sealed class PublicVisibilityCacheTests(PostgresFixture database)
             var user = new UserService(new AuthorizationHelper(db, accessor), db, null!, null!);
             var search = new SearchService(db, new FixedEmbedding(seed.Embedding), user, NullLogger<SearchService>.Instance,
                 new SearchPostRequestValidator(), null!, null!);
-            var results = await search.SearchPosts(new SearchPostRequest { Query = "visibility", Limit = 1 });
+            var results = (await search.SearchPosts(new SearchPostRequest { Query = "visibility", Limit = 1 })).Items;
             results.Select(p => p.Id).ShouldBe([seed.SourceId]);
             results.Single().Comments.ShouldBe(1);
         }

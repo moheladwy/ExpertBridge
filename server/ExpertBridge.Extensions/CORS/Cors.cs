@@ -50,7 +50,7 @@ public static class Cors
                 policy.AllowAnyOrigin()
                     .AllowAnyMethod()
                     .AllowAnyHeader()
-                    .WithExposedHeaders("Retry-After");
+                    .WithExposedHeaders("Retry-After", "X-Has-More", "X-Next-Page");
             });
 
             options.AddPolicy(CorsPolicyNames.SignalRClients, policy =>
@@ -64,7 +64,7 @@ public static class Cors
                     )
                     .AllowAnyMethod()
                     .AllowAnyHeader()
-                    .WithExposedHeaders("Retry-After")
+                    .WithExposedHeaders("Retry-After", "X-Has-More", "X-Next-Page")
                     .AllowCredentials();
             });
         });
