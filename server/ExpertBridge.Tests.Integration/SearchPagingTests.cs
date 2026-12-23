@@ -108,6 +108,36 @@ public sealed class SearchPagingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task TheLastAllowedPage_NeverAdvertisesAPageBeyondTheCap()
+    {
+        var (prefix, embedding) = Seed();
+        await using (var db = database.CreateContext())
+        {
+            var author = Member(prefix + "-author", "Post", "Author");
+            db.Add(author);
+            // Enough matches that page MaxPage, at one result per page, still has more after it.
+            for (var i = 0; i < ExpertBridge.Contract.Responses.SearchPaging.MaxPage + 1; i++)
+                db.Add(new Post
+                {
+                    Id = $"{prefix}-cap-{i:D4}", AuthorId = author.Id, Title = "T", Content = "C",
+                    Embedding = Near(embedding, i)
+                });
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = database.CreateContext();
+        var controller = Controller(read, embedding);
+        var items = await controller.SearchPosts(new SearchPostRequest
+        {
+            Query = "paging", Limit = 1, Page = ExpertBridge.Contract.Responses.SearchPaging.MaxPage
+        });
+
+        items.Count.ShouldBe(1);
+        Headers(controller).HasMore.ShouldBe("false");
+        Headers(controller).NextPage.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task AFirstPageWithoutPage_IsUnchangedForExistingCallers()
     {
         var (prefix, embedding) = Seed();
@@ -175,7 +205,8 @@ public sealed class SearchPagingTests(PostgresFixture database)
     private static (string Prefix, Vector Embedding) Seed()
     {
         var vector = new float[1024];
-        vector[Interlocked.Increment(ref _axis) % 1024] = 1;
+        // Two axes per test (the query axis and its tilt axis), so no test's rows match another's query.
+        vector[Interlocked.Add(ref _axis, 2) % 1024] = 1;
         return ("pg" + Guid.NewGuid().ToString("N")[..10], new Vector(vector));
     }
 

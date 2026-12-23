@@ -297,12 +297,14 @@ public sealed class SearchService
     /// <summary>A page from up to <paramref name="size" /> + 1 rows; the extra row only signals that more exist.</summary>
     private static SearchPage<T> ToPage<T>(List<T> rows, int? page, int size)
     {
-        var hasMore = rows.Count > size;
-        if (hasMore)
+        var current = page ?? 1;
+        var more = rows.Count > size;
+        if (more)
         {
             rows.RemoveAt(rows.Count - 1);
         }
 
-        return new SearchPage<T>(rows, page ?? 1, hasMore);
+        // Never advertise a page the validators would refuse.
+        return new SearchPage<T>(rows, current, more && current < SearchPaging.MaxPage);
     }
 }
